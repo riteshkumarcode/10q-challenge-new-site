@@ -8,10 +8,12 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
+import { selectPostgresEngine } from '../db-engine-policy';
 
 let pgliteInstance: any = null;
 let pgPoolInstance: any = null;
 let schemaInitialized = false;
+let schemaInitPromise: Promise<void> | null = null;
 
 export interface ContentDbClient {
   query<T = any>(sql: string, params?: any[]): Promise<{ rows: T[]; rowCount: number }>;
@@ -23,7 +25,10 @@ export interface ContentDbClient {
  */
 export async function ensureContentSchema(client: ContentDbClient): Promise<void> {
   if (schemaInitialized) return;
+  // Concurrent first callers share one in-flight initialisation.
+  if (schemaInitPromise) return schemaInitPromise;
 
+  schemaInitPromise = (async () => {
   try {
     const check = await client.query(
       `SELECT to_regclass('content.blogs') AS tbl_exists;`
@@ -78,19 +83,37 @@ export async function ensureContentSchema(client: ContentDbClient): Promise<void
       }
     }
 
+    // Never mark a schema-less database as initialised (e.g. migration file not found).
+    const verify = await client.query(
+      `SELECT to_regclass('content.blogs') AS blogs_exists, to_regclass('content.blog_preview_tokens') AS tokens_exists;`
+    );
+    if (!verify.rows[0]?.blogs_exists || !verify.rows[0]?.tokens_exists) {
+      throw new Error('Content schema is incomplete after initialization (content.blogs or content.blog_preview_tokens is missing).');
+    }
+
     schemaInitialized = true;
   } catch (err: any) {
-    console.error('[ContentDb] Schema initialization warning:', err.message);
+    console.error('[ContentDb] Schema initialization failed:', err.message);
+    // Fail closed and allow a later call to retry.
+    schemaInitPromise = null;
+    throw err;
   }
+  })();
+
+  return schemaInitPromise;
 }
 
 export async function getContentDb(): Promise<ContentDbClient> {
-  const databaseUrl = process.env.DATABASE_URL;
+  // Fail closed: throws in production unless PostgreSQL (or an explicit PGlite opt-in) is configured.
+  const selection = selectPostgresEngine('ContentDb');
+  const databaseUrl = selection.engine === 'postgres' ? selection.connectionString : undefined;
 
   // 1. If external PostgreSQL connection string is provided, use pg.Pool
   if (databaseUrl && databaseUrl.startsWith('postgres')) {
     if (!pgPoolInstance) {
       const { Pool } = await import('pg');
+      // Re-check after the await: concurrent first calls must share one pool.
+      if (!pgPoolInstance) {
       const isLocalhost = databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1');
       let sslConfig: any = false;
       if (!isLocalhost) {
@@ -112,6 +135,7 @@ export async function getContentDb(): Promise<ContentDbClient> {
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 10000,
       });
+      }
     }
 
     const client: ContentDbClient = {
@@ -151,12 +175,16 @@ export async function getContentDb(): Promise<ContentDbClient> {
   // 2. Otherwise, use isolated local PostgreSQL 16 engine via PGlite
   if (!pgliteInstance) {
     const { PGlite } = await import('@electric-sql/pglite');
+    // Re-check after the await: concurrent first calls must never open more than one
+    // PGlite engine on the same data directory.
+    if (!pgliteInstance) {
     const baseDir = process.env.CONTENT_DATA_STORE_DIR || process.env.DATA_STORE_DIR || process.cwd();
     const dataDir = path.join(baseDir, 'database', 'pg_content_dev');
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
     pgliteInstance = new PGlite(dataDir);
+    }
   }
 
   const db = pgliteInstance;
@@ -188,6 +216,7 @@ export async function getContentDb(): Promise<ContentDbClient> {
 
 export async function closeContentDb(): Promise<void> {
   schemaInitialized = false;
+  schemaInitPromise = null;
   if (pgliteInstance) {
     await pgliteInstance.close();
     pgliteInstance = null;

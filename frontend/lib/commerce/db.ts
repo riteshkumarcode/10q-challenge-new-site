@@ -9,6 +9,7 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import { assertSafeDatabaseTarget } from '../db-guard';
+import { selectPostgresEngine } from '../db-engine-policy';
 
 let pgliteInstance: any = null;
 let pgPoolInstance: any = null;
@@ -19,12 +20,16 @@ export interface CommerceDbClient {
 }
 
 export async function getCommerceDb(): Promise<CommerceDbClient> {
-  const databaseUrl = process.env.DATABASE_URL;
+  // Fail closed: throws in production unless PostgreSQL (or an explicit PGlite opt-in) is configured.
+  const selection = selectPostgresEngine('CommerceDb');
+  const databaseUrl = selection.engine === 'postgres' ? selection.connectionString : undefined;
 
   // 1. If external PostgreSQL connection string is provided, use pg.Pool
   if (databaseUrl && databaseUrl.startsWith('postgres')) {
     if (!pgPoolInstance) {
       const { Pool } = await import('pg');
+      // Re-check after the await: concurrent first calls must share one pool.
+      if (!pgPoolInstance) {
       const isLocalhost = databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1');
       let sslConfig: any = false;
       if (!isLocalhost) {
@@ -42,6 +47,7 @@ export async function getCommerceDb(): Promise<CommerceDbClient> {
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 10000,
       });
+      }
     }
     return {
       async query(sql: string, params?: any[]) {
@@ -77,6 +83,9 @@ export async function getCommerceDb(): Promise<CommerceDbClient> {
   // 2. Otherwise, use isolated local PostgreSQL 16 engine via PGlite
   if (!pgliteInstance) {
     const { PGlite } = await import('@electric-sql/pglite');
+    // Re-check after the await: concurrent first calls must never open more than one
+    // PGlite engine on the same data directory.
+    if (!pgliteInstance) {
     const isIsolatedMode = process.env.TEST_DATABASE_MODE === 'isolated';
     let dataDir: string;
 
@@ -99,6 +108,7 @@ export async function getCommerceDb(): Promise<CommerceDbClient> {
     }
 
     pgliteInstance = new PGlite(dataDir);
+    }
     await pgliteInstance.waitReady;
   }
 
