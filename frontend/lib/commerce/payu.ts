@@ -14,6 +14,8 @@ export interface PayUVerificationResult {
   errorMessage?: string;
   gatewayPaymentId?: string; // mihpayid
   verifiedAmountPaise?: number;
+  /** Lower-cased status from PayU verify_payment when it was obtained (e.g. 'success', 'failure', 'pending'). */
+  gatewayStatus?: string;
   rawCallback?: any;
   rawVerification?: any;
 }
@@ -32,6 +34,13 @@ export class PayUService {
 
     if (process.env.NODE_ENV === 'production' && isLiveProductionHost) {
       return 'production';
+    }
+    // Fail closed: a production server must never fall into sandbox mode implicitly
+    // (sandbox uses public PayU test credentials). Set PAYU_ENV explicitly.
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        '[PayUService] Configuration Error: PAYU_ENV must be set explicitly to "production" or "sandbox" when NODE_ENV=production.'
+      );
     }
     return 'sandbox';
   }
@@ -157,62 +166,66 @@ export class PayUService {
   }
 
   /**
-   * Validate Reverse SHA-512 Hash on PayU Callback
-   * Formula: sha512(SALT|status|udf5|udf4|udf3|udf2|udf1|email|firstname|productinfo|amount|txnid|key)
-   * With additionalCharges: sha512(additionalCharges|SALT|status|...)
+   * Validate Reverse SHA-512 Hash on PayU Callback (PayU documented response hash).
+   * Formula: sha512(SALT|status||||||udf5|udf4|udf3|udf2|udf1|email|firstname|productinfo|amount|txnid|key)
+   *   (the five empty slots between status and udf5 are udf10..udf6, mirroring the request hash)
+   * With additional charges: sha512(additional_charges|SALT|status||||||udf5|...|key)
+   * Source: https://docs.payu.in/docs/generate-hash-merchant-hosted
    */
   public static verifyCallbackHash(payload: Record<string, any>): boolean {
     const key = this.getKey();
     const salt = this.getSalt();
+    const field = (v: any): string => (v === undefined || v === null ? '' : String(v));
 
-    const {
-      hash,
-      status = '',
-      udf5 = '',
-      udf4 = '',
-      udf3 = '',
-      udf2 = '',
-      udf1 = '',
-      email = '',
-      firstname = '',
-      productinfo = '',
-      amount = '',
-      txnid = '',
-      key: receivedKey = '',
-      additionalCharges,
-    } = payload;
+    const hash = field(payload.hash).toLowerCase();
+    const status = field(payload.status);
+    const txnid = field(payload.txnid);
+    const amount = field(payload.amount);
 
-    if (!hash || receivedKey !== key) {
+    // Required fields; SHA-512 hex digest only.
+    if (!/^[0-9a-f]{128}$/.test(hash) || !status || !txnid || !amount) {
+      return false;
+    }
+    if (field(payload.key) !== key) {
       return false;
     }
 
     const baseSequence = [
       salt,
       status,
-      udf5,
-      udf4,
-      udf3,
-      udf2,
-      udf1,
-      email,
-      firstname,
-      productinfo,
+      '', '', '', '', '', // udf10 - udf6 (empty)
+      field(payload.udf5),
+      field(payload.udf4),
+      field(payload.udf3),
+      field(payload.udf2),
+      field(payload.udf1),
+      field(payload.email),
+      field(payload.firstname),
+      field(payload.productinfo),
       amount,
       txnid,
       key,
     ].join('|');
 
-    const calculatedSequence = additionalCharges
-      ? `${additionalCharges}|${baseSequence}`
-      : baseSequence;
+    const additionalCharges = field(payload.additionalCharges ?? payload.additional_charges);
+    const calculatedSequence = additionalCharges ? `${additionalCharges}|${baseSequence}` : baseSequence;
 
-    const calculatedHash = crypto.createHash('sha512').update(calculatedSequence).digest('hex').toLowerCase();
-    return calculatedHash === String(hash).toLowerCase();
+    const expected = Buffer.from(crypto.createHash('sha512').update(calculatedSequence).digest('hex'), 'hex');
+    const received = Buffer.from(hash, 'hex');
+    return expected.length === received.length && crypto.timingSafeEqual(expected, received);
   }
 
   private static mockVerifyPaymentFn: ((txnid: string) => Promise<any | null>) | null = null;
 
+  /**
+   * TEST-ONLY seam. A mock verifier may only be installed and used in isolated
+   * automated tests (TEST_DATABASE_MODE=isolated). It is never reachable via env
+   * flags or HTTP, and it is refused anywhere else.
+   */
   public static setMockVerifyPayment(fn: ((txnid: string) => Promise<any | null>) | null): void {
+    if (fn && process.env.TEST_DATABASE_MODE !== 'isolated') {
+      throw new Error('[PayUService] Mock verify_payment is only permitted when TEST_DATABASE_MODE=isolated.');
+    }
     this.mockVerifyPaymentFn = fn;
   }
 
@@ -222,6 +235,9 @@ export class PayUService {
    */
   public static async callVerifyPayment(txnid: string): Promise<any | null> {
     if (this.mockVerifyPaymentFn) {
+      if (process.env.TEST_DATABASE_MODE !== 'isolated') {
+        throw new Error('[PayUService] Mock verify_payment is only permitted when TEST_DATABASE_MODE=isolated.');
+      }
       return await this.mockVerifyPaymentFn(txnid);
     }
 
@@ -252,35 +268,16 @@ export class PayUService {
       }
 
       const data = await res.json();
-      if (data.status !== 1 || !data.transaction_details || !data.transaction_details[txnid]) {
-        if (
-          this.getEnvironment() === 'sandbox' &&
-          (this.getKey() === 'gtKFFx' ||
-            process.env.PAYU_SANDBOX_MOCK === 'true' ||
-            process.env.PAYU_BYPASS_VERIFY_POSTSERVICE === 'true')
-        ) {
-          return {
-            status: 'success',
-            txnid,
-            amt: undefined,
-            mihpayid: `PAYU_SANDBOX_${crypto.createHash('md5').update(txnid).digest('hex').substring(0, 16)}`,
-          };
-        }
+      const details = data && data.status === 1 && data.transaction_details ? data.transaction_details[txnid] : null;
+      // Fail closed: a missing, failed or malformed verification response is NEVER a success.
+      // (No simulated/fabricated results in any environment, including sandbox.)
+      if (!details || typeof details !== 'object') {
         return null;
       }
-
-      return data.transaction_details[txnid];
+      return details;
     } catch (err: any) {
-      console.warn('[PayU PostService verify_payment warning]', err.message);
-      // In sandbox mode with standard test merchant key gtKFFx or test flag, return simulated transaction details
-      if (this.getEnvironment() === 'sandbox' && (this.getKey() === 'gtKFFx' || process.env.PAYU_SANDBOX_MOCK === 'true')) {
-        return {
-          status: 'success',
-          txnid,
-          amt: undefined,
-          mihpayid: `PAYU_SANDBOX_${crypto.createHash('md5').update(txnid).digest('hex').substring(0, 16)}`,
-        };
-      }
+      // Fail closed: network/HTTP/parse errors mean "not verified".
+      console.warn('[PayU PostService verify_payment warning]', err?.message);
       return null;
     }
   }
@@ -290,9 +287,25 @@ export class PayUService {
    */
   public static async verifyCallbackEndToEnd(
     callbackPayload: Record<string, any>,
-    expectedOrder: { id: string; netPayableAmountPaise: number },
-    expectedAttempt: { id: string; attemptedAmountPaise: number }
+    expectedOrder: { id: string; netPayableAmountPaise: number; currency: string },
+    expectedAttempt: { id: string; attemptedAmountPaise: number; merchantTxnId: string }
   ): Promise<PayUVerificationResult> {
+    // 0. Server-side correlation and currency (before any gateway call)
+    if (String(expectedOrder.currency || '').toUpperCase() !== 'INR') {
+      return {
+        isValid: false,
+        errorCode: 'CURRENCY_MISMATCH',
+        errorMessage: 'Order currency is not INR; PayU settlement is INR-only.',
+      };
+    }
+    if (!expectedAttempt.merchantTxnId || String(callbackPayload.txnid || '') !== expectedAttempt.merchantTxnId) {
+      return {
+        isValid: false,
+        errorCode: 'TXNID_ATTEMPT_MISMATCH',
+        errorMessage: 'Callback txnid does not match the server-generated transaction ID of this payment attempt.',
+      };
+    }
+
     // 1. Verify Reverse Hash
     if (!this.verifyCallbackHash(callbackPayload)) {
       return {
@@ -324,19 +337,23 @@ export class PayUService {
       };
     }
 
-    // 3. Status checks
-    if (verifyDetails.status !== 'success') {
+    // 3. Status checks — only an exact PayU "success" is a success. Pending, failure,
+    //    "Not Found", empty or unknown statuses are all "not verified".
+    const gatewayStatus = String(verifyDetails.status ?? '').trim().toLowerCase();
+    if (gatewayStatus !== 'success') {
       return {
         isValid: false,
         errorCode: 'GATEWAY_NON_SUCCESS',
-        errorMessage: `PayU authoritative status is "${verifyDetails.status}".`,
+        errorMessage: `PayU authoritative status is not success.`,
+        gatewayStatus,
         rawCallback: callbackPayload,
         rawVerification: verifyDetails,
       };
     }
 
     // 4. Cross-Verification of txnid and mihpayid
-    if (verifyDetails.txnid !== txnid) {
+    //    (transaction_details is keyed by txnid; if PayU also echoes txnid it must match)
+    if (verifyDetails.txnid !== undefined && verifyDetails.txnid !== null && String(verifyDetails.txnid) !== txnid) {
       return {
         isValid: false,
         errorCode: 'TXNID_MISMATCH',
@@ -346,20 +363,54 @@ export class PayUService {
       };
     }
 
-    const mihpayid = String(verifyDetails.mihpayid || callbackPayload.mihpayid || '').trim();
-    if (!mihpayid) {
+    // The gateway payment ID must come from the server-to-server verification. The callback's
+    // mihpayid is NOT covered by the reverse hash, so it is only cross-checked, never trusted.
+    const mihpayid = String(verifyDetails.mihpayid ?? verifyDetails.mihpayupid ?? '').trim();
+    if (!mihpayid || mihpayid.toLowerCase() === 'not found') {
       return {
         isValid: false,
         errorCode: 'MISSING_MIHPAYID',
-        errorMessage: 'PayU payment ID (mihpayid) is missing.',
+        errorMessage: 'PayU verify_payment did not return a payment ID (mihpayid).',
+        rawCallback: callbackPayload,
+        rawVerification: verifyDetails,
+      };
+    }
+    const callbackMihpayid = String(callbackPayload.mihpayid ?? '').trim();
+    if (callbackMihpayid && callbackMihpayid !== mihpayid) {
+      return {
+        isValid: false,
+        errorCode: 'MIHPAYID_MISMATCH',
+        errorMessage: 'Callback mihpayid does not match the PayU-verified payment ID.',
         rawCallback: callbackPayload,
         rawVerification: verifyDetails,
       };
     }
 
-    // 5. Exact Integer-Paise Amount Validation
-    const callbackPaise = PricingEngine.toPaise(callbackPayload.amount);
-    const verifiedPaise = verifyDetails.amt !== undefined ? PricingEngine.toPaise(verifyDetails.amt) : callbackPaise;
+    // 5. Exact Integer-Paise Amount Validation — the verified amount is mandatory
+    //    (never fall back to the client-posted callback amount).
+    if (verifyDetails.amt === undefined || verifyDetails.amt === null || String(verifyDetails.amt).trim() === '') {
+      return {
+        isValid: false,
+        errorCode: 'VERIFIED_AMOUNT_MISSING',
+        errorMessage: 'PayU verify_payment did not return the transaction amount.',
+        rawCallback: callbackPayload,
+        rawVerification: verifyDetails,
+      };
+    }
+    let callbackPaise: number;
+    let verifiedPaise: number;
+    try {
+      callbackPaise = PricingEngine.toPaise(callbackPayload.amount);
+      verifiedPaise = PricingEngine.toPaise(verifyDetails.amt);
+    } catch {
+      return {
+        isValid: false,
+        errorCode: 'INVALID_AMOUNT_FORMAT',
+        errorMessage: 'Callback or verified amount is not a valid INR amount.',
+        rawCallback: callbackPayload,
+        rawVerification: verifyDetails,
+      };
+    }
 
     if (callbackPaise !== verifiedPaise) {
       return {
@@ -419,6 +470,7 @@ export class PayUService {
       isValid: true,
       gatewayPaymentId: mihpayid,
       verifiedAmountPaise: verifiedPaise,
+      gatewayStatus,
       rawCallback: callbackPayload,
       rawVerification: verifyDetails,
     };

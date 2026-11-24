@@ -39,20 +39,34 @@ export async function POST(req: NextRequest) {
       return NextResponse.redirect(`${appUrl}/payment-failure?reason=ATTEMPT_NOT_FOUND`, { status: 303 });
     }
 
+    // The payment attempt must belong to this order (checked before any gateway call).
+    if (attempt.orderId !== order.id) {
+      console.error('[PayU Callback] Attempt does not belong to order:', { orderId, paymentAttemptId });
+      const db = await getCommerceDb();
+      await db.query(
+        `INSERT INTO commerce.payment_anomalies (order_id, payment_attempt_id, anomaly_type, severity, raw_payload)
+         VALUES ($1, $2, 'ATTEMPT_ORDER_MISMATCH', 'CRITICAL', $3);`,
+        [order.id, attempt.id, JSON.stringify(PayUService.sanitizeForLog(payload))]
+      );
+      return NextResponse.redirect(`${appUrl}/payment-failure?reason=ATTEMPT_ORDER_MISMATCH`, { status: 303 });
+    }
+
     // 3. Authoritative Server-to-Server Verification (verify_payment + Hash + Correlation)
     const expectedOrder = {
       id: order.id,
       netPayableAmountPaise: Math.round(order.netPayableAmount * 100),
+      currency: order.currency,
     };
     const expectedAttempt = {
       id: attempt.id,
       attemptedAmountPaise: Math.round(attempt.attemptedAmount * 100),
+      merchantTxnId: attempt.merchantTxnId,
     };
 
     const verification = await PayUService.verifyCallbackEndToEnd(payload, expectedOrder, expectedAttempt);
 
     if (!verification.isValid) {
-      console.error('[PayU Callback Authoritative Verification FAILED]:', PayUService.sanitizeForLog(verification));
+      console.error('[PayU Callback Authoritative Verification FAILED]:', verification.errorCode);
       const db = await getCommerceDb();
       await db.query(
         `INSERT INTO commerce.payment_anomalies (order_id, payment_attempt_id, anomaly_type, severity, raw_payload)
@@ -60,8 +74,11 @@ export async function POST(req: NextRequest) {
         [order.id, attempt.id, verification.errorCode || 'VERIFICATION_FAILED', JSON.stringify(PayUService.sanitizeForLog(payload))]
       );
 
-      // Update attempt status to FAILED
-      await OrderService.updateAttemptStatus(attempt.id, 'FAILED', PayUService.sanitizeForLog(payload));
+      // Only a PayU-confirmed failure marks the attempt FAILED. Forged/unverifiable/pending
+      // callbacks must not mutate payment state (and a SUCCESS attempt is never downgraded).
+      if (verification.errorCode === 'GATEWAY_NON_SUCCESS' && verification.gatewayStatus === 'failure') {
+        await OrderService.updateAttemptStatus(attempt.id, 'FAILED', PayUService.sanitizeForLog(payload));
+      }
 
       return NextResponse.redirect(
         `${appUrl}/payment-failure?reason=${verification.errorCode || 'VERIFICATION_FAILED'}&orderId=${order.orderNumber}`,
@@ -78,7 +95,11 @@ export async function POST(req: NextRequest) {
       paymentAttemptId: attempt.id,
       gatewayPaymentId,
       verifiedAmount,
-      rawPayload: { callback: payload, verification: verification.rawVerification },
+      rawPayload: {
+        callback: PayUService.sanitizeForLog(payload),
+        verification: PayUService.sanitizeForLog(verification.rawVerification),
+      },
+      merchantTxnId: attempt.merchantTxnId,
     });
 
     if (!settlementResult.success) {

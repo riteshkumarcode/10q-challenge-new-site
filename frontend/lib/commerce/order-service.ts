@@ -259,23 +259,78 @@ export class OrderService {
     verifiedAmount: number;
     gatewayTimestamp?: Date;
     rawPayload: any;
+    /** Server-generated merchant txnid the gateway verified; must match the attempt. */
+    merchantTxnId: string;
   }): Promise<{ success: boolean; statusCode: string; paymentId?: string; anomalyId?: string }> {
     const db = await getCommerceDb();
 
-    const res = await db.query(
-      `SELECT success, status_code, payment_id, anomaly_id 
-       FROM commerce.settle_payment_authoritative($1, $2, $3, $4, $5, $6);`,
-      [
-        params.orderId,
-        params.paymentAttemptId,
-        params.gatewayPaymentId,
-        params.verifiedAmount,
-        params.gatewayTimestamp || new Date(),
-        JSON.stringify(params.rawPayload),
-      ]
-    );
+    // Atomic pre-settlement guard + authoritative stored procedure in ONE transaction.
+    // The order row is locked first (the procedure re-locks the same row in this
+    // transaction), so status/currency/txnid checks cannot race a refund or another
+    // settlement. The stored procedure itself is unchanged.
+    const row = await db.transaction(async (tx) => {
+      const orderRes = await tx.query(
+        `SELECT id, status, currency FROM commerce.orders WHERE id = $1 FOR UPDATE;`,
+        [params.orderId]
+      );
+      const attemptRes = await tx.query(
+        `SELECT id, merchant_txn_id, currency FROM commerce.payment_attempts WHERE id = $1 AND order_id = $2;`,
+        [params.paymentAttemptId, params.orderId]
+      );
+      const order = orderRes.rows[0];
+      const attempt = attemptRes.rows[0];
 
-    const row = res.rows[0];
+      let guardCode: string | null = null;
+      if (order && attempt) {
+        if (!['PENDING_PAYMENT', 'PAID'].includes(String(order.status))) {
+          guardCode = 'ORDER_NOT_PAYABLE';
+        } else if (String(order.currency || 'INR').toUpperCase() !== 'INR' || String(attempt.currency || 'INR').toUpperCase() !== 'INR') {
+          guardCode = 'CURRENCY_MISMATCH';
+        } else if (!params.merchantTxnId || attempt.merchant_txn_id !== params.merchantTxnId) {
+          guardCode = 'TXNID_ATTEMPT_MISMATCH';
+        } else {
+          // A PayU payment ID can settle exactly one order. Concurrent settlements for
+          // DIFFERENT orders lock different order rows, so serialise on the payment ID itself
+          // with a transaction-scoped advisory lock (released at COMMIT/ROLLBACK). Without it,
+          // READ COMMITTED lets both transactions pass this check and both settle.
+          await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0));`, [`payu-gateway-payment:${params.gatewayPaymentId}`]);
+          const reuse = await tx.query(
+            `SELECT 1 FROM commerce.payments WHERE gateway_payment_id = $1 AND order_id <> $2 LIMIT 1;`,
+            [params.gatewayPaymentId, params.orderId]
+          );
+          if (reuse.rows.length > 0) guardCode = 'GATEWAY_PAYMENT_ID_REUSED';
+        }
+      }
+      // (Missing order / attempt is handled — and recorded — by the stored procedure.)
+
+      if (guardCode) {
+        const anomalyRes = await tx.query(
+          `INSERT INTO commerce.payment_anomalies (order_id, payment_attempt_id, anomaly_type, severity, raw_payload, detected_at)
+           VALUES ($1, $2, $3, 'CRITICAL', $4, NOW()) RETURNING id;`,
+          [
+            params.orderId,
+            params.paymentAttemptId,
+            guardCode,
+            JSON.stringify({ orderStatus: order.status, gatewayPaymentId: params.gatewayPaymentId }),
+          ]
+        );
+        return { success: false, status_code: guardCode, payment_id: null, anomaly_id: anomalyRes.rows[0]?.id ?? null };
+      }
+
+      const res = await tx.query(
+        `SELECT success, status_code, payment_id, anomaly_id
+         FROM commerce.settle_payment_authoritative($1, $2, $3, $4, $5, $6);`,
+        [
+          params.orderId,
+          params.paymentAttemptId,
+          params.gatewayPaymentId,
+          params.verifiedAmount,
+          params.gatewayTimestamp || new Date(),
+          JSON.stringify(params.rawPayload),
+        ]
+      );
+      return res.rows[0];
+    });
     const isSuccess = Boolean(row.success);
 
     if (isSuccess) {
@@ -444,9 +499,9 @@ export class OrderService {
   public static async updateAttemptStatus(attemptId: string, status: string, rawResponse?: any): Promise<void> {
     const db = await getCommerceDb();
     await db.query(
-      `UPDATE commerce.payment_attempts 
-       SET status = $1, raw_response = $2, completed_at = NOW() 
-       WHERE id = $3;`,
+      `UPDATE commerce.payment_attempts
+       SET status = $1, raw_response = $2, completed_at = NOW()
+       WHERE id = $3 AND status <> 'SUCCESS';`, // a settled attempt is never downgraded
       [status, rawResponse ? JSON.stringify(rawResponse) : null, attemptId]
     );
   }
