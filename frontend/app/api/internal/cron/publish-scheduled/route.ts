@@ -2,20 +2,37 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { SchedulerService } from '@/lib/content/scheduler-service';
 import { RevalidationService } from '@/lib/content/revalidation-service';
+import {
+  resolveInternalSecret,
+  secretsMatch,
+  logInternalSecretErrorOnce,
+  INTERNAL_AUTH_MISCONFIGURED_BODY,
+} from '@/lib/internal-secrets';
 
 export const dynamic = 'force-dynamic';
 
-function verifyCronAuth(req: NextRequest): boolean {
-  const cronSecret = process.env.CRON_SECRET || 'dev-cron-secret-10q';
+function verifyCronAuth(req: NextRequest, cronSecret: string): boolean {
   const authHeader = req.headers.get('authorization') || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.substring(7) : '';
   const customHeader = req.headers.get('x-cron-secret');
 
-  return token === cronSecret || customHeader === cronSecret;
+  // Constant-time comparison; either header may carry the secret (unchanged contract).
+  const bearerOk = secretsMatch(token, cronSecret);
+  const headerOk = secretsMatch(customHeader, cronSecret);
+  return bearerOk || headerOk;
 }
 
 export async function POST(req: NextRequest) {
-  if (!verifyCronAuth(req)) {
+  let cronSecret: string;
+  try {
+    cronSecret = resolveInternalSecret('CRON_SECRET');
+  } catch (err) {
+    // Fail closed: never run the scheduler without a valid configured secret.
+    logInternalSecretErrorOnce(err);
+    return NextResponse.json(INTERNAL_AUTH_MISCONFIGURED_BODY, { status: 500 });
+  }
+
+  if (!verifyCronAuth(req, cronSecret)) {
     return NextResponse.json({ success: false, error: 'Unauthorized: invalid cron credentials.' }, { status: 401 });
   }
 

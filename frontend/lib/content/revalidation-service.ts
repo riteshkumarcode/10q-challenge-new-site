@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import { getContentDb } from './db';
 import { RevalidationEvent, RevalidationStatus } from './types';
 import { generateHmacSignature } from './security';
+import { resolveInternalSecret } from '../internal-secrets';
 
 export class RevalidationService {
   /**
@@ -115,8 +116,11 @@ export class RevalidationService {
     workerId = `reval-${crypto.randomUUID()}`,
     batchSize = 10,
     baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
-    secret = process.env.INTERNAL_REVALIDATION_SECRET || 'dev-reval-secret-key-10q'
+    secret?: string
   ): Promise<{ processed: number; delivered: number; failed: number }> {
+    // Resolve (fail closed in production) BEFORE claiming events, so a misconfigured
+    // server never claims outbox events only to mark them failed.
+    const signingSecret = secret ?? resolveInternalSecret('INTERNAL_REVALIDATION_SECRET');
     const events = await this.claimPendingEvents(workerId, batchSize);
     let delivered = 0;
     let failed = 0;
@@ -131,7 +135,7 @@ export class RevalidationService {
         });
 
         const timestamp = Date.now().toString();
-        const signature = generateHmacSignature(`${timestamp}:${payload}`, secret);
+        const signature = generateHmacSignature(`${timestamp}:${payload}`, signingSecret);
 
         const res = await fetch(`${baseUrl}/api/internal/cache/revalidate-outbox`, {
           method: 'POST',

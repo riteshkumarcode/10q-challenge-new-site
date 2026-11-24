@@ -1,11 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { revalidatePath } from 'next/cache';
 import { verifyHmacSignature } from '@/lib/content/security';
+import {
+  resolveInternalSecret,
+  logInternalSecretErrorOnce,
+  INTERNAL_AUTH_MISCONFIGURED_BODY,
+} from '@/lib/internal-secrets';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
-  const secret = process.env.INTERNAL_REVALIDATION_SECRET || 'dev-reval-secret-key-10q';
+  let secret: string;
+  try {
+    secret = resolveInternalSecret('INTERNAL_REVALIDATION_SECRET');
+  } catch (err) {
+    // Fail closed: never verify (or revalidate) against a missing/weak/default secret.
+    logInternalSecretErrorOnce(err);
+    return NextResponse.json(INTERNAL_AUTH_MISCONFIGURED_BODY, { status: 500 });
+  }
+
   const timestamp = req.headers.get('x-internal-timestamp');
   const signature = req.headers.get('x-internal-signature');
 
@@ -33,7 +46,8 @@ export async function POST(req: NextRequest) {
   }
 
   const payloadToVerify = `${timestamp}:${rawBody}`;
-  if (!verifyHmacSignature(payloadToVerify, signature, secret)) {
+  // Canonical HMAC-SHA256 hex only (Buffer.from(hex) would otherwise ignore trailing junk).
+  if (!/^[0-9a-fA-F]{64}$/.test(signature) || !verifyHmacSignature(payloadToVerify, signature, secret)) {
     return NextResponse.json(
       { success: false, error: 'Unauthorized: invalid HMAC signature.' },
       { status: 401 }
