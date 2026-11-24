@@ -136,6 +136,11 @@ export async function validateSessionAndUser(token: string): Promise<{
     return { valid: false, reason: 'Session has expired.' };
   }
 
+  // Bind the session to the token subject: a token may only use a session issued to the same user.
+  if (Number(session.userId) !== Number(payload.userId)) {
+    return { valid: false, reason: 'Session does not belong to this user.' };
+  }
+
   // Validate user in database
   const user = AuthDb.findUserById(payload.userId);
   if (!user) {

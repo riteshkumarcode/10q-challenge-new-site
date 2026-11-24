@@ -4,10 +4,54 @@
 export const AUTH_COOKIE_NAME = process.env.AUTH_COOKIE_NAME || '10q_auth_token';
 export const CSRF_COOKIE_NAME = process.env.CSRF_COOKIE_NAME || '10q_csrf_token';
 
-const DEFAULT_SECRET = '10QChallenge_SecureKey_SuperSecret_2026_Minimum256BitsLongRequired!';
+// Development-only fallback. It is public (committed to source control) and must
+// NEVER be accepted in production — see getJwtSecret().
+const DEVELOPMENT_FALLBACK_SECRET = '10QChallenge_SecureKey_SuperSecret_2026_Minimum256BitsLongRequired!';
+
+// HS256 key: require at least 32 characters (>= 256 bits of ASCII key material).
+export const MIN_PRODUCTION_JWT_SECRET_LENGTH = 32;
+
+export class JwtConfigurationError extends Error {
+  constructor(message: string) {
+    super(`[FAIL-CLOSED JWT GUARD] ${message}`);
+    this.name = 'JwtConfigurationError';
+  }
+}
+
+let hasLoggedConfigurationError = false;
 
 function getJwtSecret(): string {
-  return process.env.JWT_SECRET || process.env.SESSION_SECRET || DEFAULT_SECRET;
+  // Precedence and exact key bytes are unchanged so existing tokens stay valid.
+  const configured = process.env.JWT_SECRET || process.env.SESSION_SECRET || '';
+
+  if (process.env.NODE_ENV === 'production') {
+    if (!configured || configured.trim().length === 0) {
+      throw new JwtConfigurationError(
+        'JWT_SECRET (or SESSION_SECRET) is not configured. Authentication is disabled until a secret is set.'
+      );
+    }
+    if (configured === DEVELOPMENT_FALLBACK_SECRET) {
+      throw new JwtConfigurationError(
+        'The configured JWT secret equals the public development fallback. Configure a unique production secret.'
+      );
+    }
+    if (configured.trim().length < MIN_PRODUCTION_JWT_SECRET_LENGTH) {
+      throw new JwtConfigurationError(
+        `The configured JWT secret is shorter than ${MIN_PRODUCTION_JWT_SECRET_LENGTH} characters.`
+      );
+    }
+    return configured;
+  }
+
+  return configured || DEVELOPMENT_FALLBACK_SECRET;
+}
+
+function logConfigurationErrorOnce(error: unknown): void {
+  if (error instanceof JwtConfigurationError && !hasLoggedConfigurationError) {
+    hasLoggedConfigurationError = true;
+    // Message never contains the secret value.
+    console.error(error.message);
+  }
 }
 
 export interface JwtPayload {
@@ -112,6 +156,8 @@ export async function verifyJwt(token: string): Promise<JwtPayload | null> {
 
     return payload;
   } catch (error) {
+    // Fail closed: configuration errors and malformed tokens both yield "no valid token".
+    logConfigurationErrorOnce(error);
     return null;
   }
 }
