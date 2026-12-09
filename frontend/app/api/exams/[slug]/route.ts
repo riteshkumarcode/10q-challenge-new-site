@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { toPublicContent } from '@/lib/site/public-content';
 import { getExamBySlugOrId } from '@/lib/db/exams';
 import { getPublicCourses } from '@/lib/db/courses';
 
@@ -38,10 +39,10 @@ export async function GET(
 
     return NextResponse.json({
       success: true,
-      data: {
+      data: toPublicContent({
         ...exam,
         courses,
-      },
+      }),
       timestamp: new Date().toISOString(),
     });
   } catch (error: any) {

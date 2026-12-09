@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { toPublicContent } from '@/lib/site/public-content';
 import { getPublicCourses } from '@/lib/db/courses';
 
 export const dynamic = 'force-dynamic';
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: courses,
+      data: toPublicContent(courses),
       count: courses.length,
       timestamp: new Date().toISOString(),
     });

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { toPublicContent } from '@/lib/site/public-content';
 import { getCourseBySlugOrId } from '@/lib/db/courses';
 import { getCourseWithDynamicCurriculum } from '@/lib/db/curriculum';
 
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ slug
 
     return NextResponse.json({
       success: true,
-      data: course,
+      data: toPublicContent(course),
       timestamp: new Date().toISOString(),
     });
   } catch (error: any) {

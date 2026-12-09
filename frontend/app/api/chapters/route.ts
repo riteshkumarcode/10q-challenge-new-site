@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { toPublicContent } from '@/lib/site/public-content';
 import { getChaptersByCourseAndSubject, readChaptersFromDb } from '@/lib/db/chapters';
 
 export const dynamic = 'force-dynamic';
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
       const chapters = getChaptersByCourseAndSubject(courseId, subjectId);
       return NextResponse.json({
         success: true,
-        data: chapters,
+        data: toPublicContent(chapters),
         count: chapters.length,
       });
     }
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      data: active,
+      data: toPublicContent(active),
       count: active.length,
     });
   } catch (error: any) {
