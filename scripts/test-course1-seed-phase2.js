@@ -3,7 +3,8 @@
 // 10Q CHALLENGE — Course 1 seed (owner-approved 2026-12-04): present but INACTIVE in fresh environments
 //   * a fresh persistent store seeded from data/courses.json (or frontend/data/courses.json) keeps
 //     Course 1 archived: not public, not purchasable; Course 2 unaffected
-//   * Course 1 identity (id, slug, title, exam, prices) unchanged versus HEAD; record not deleted
+//   * Course 1 archived in the current catalogue; identity (id, slug, title, exam, prices) unchanged versus
+//     the pre-archive baseline fabf0e7 (last release with Course 1 active); record not deleted
 //   * historical references to Course 1 in seed data are not removed; the development commerce
 //     database (read from a disposable byte copy) still holds its Course 1 orders / payments
 //   * legacy SQL seed inserts Course 1 with isActive = false
@@ -87,10 +88,20 @@ if (process.argv[2] === '--probe') {
   await test('data/courses.json and frontend/data/courses.json are identical', () => {
     assert(fs.readFileSync(path.join(repoRoot, 'data', 'courses.json')).equals(fs.readFileSync(path.join(frontendDir, 'data', 'courses.json'))));
   });
-  await test('Course 1 identity unchanged versus HEAD (id, slug, title, exam, prices); only state fields and earlier copy edits differ', () => {
-    const head = JSON.parse(execFileSync('git', ['show', 'HEAD:data/courses.json'], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 << 20 }));
+  // The archive is committed (bd9a29bb), so HEAD already holds the archived record. Identity is checked
+  // against the last release commit in which Course 1 was still ACTIVE (fabf0e7, Phase 4.8 release).
+  const PRE_ARCHIVE_BASELINE = 'fabf0e7c5d89dba91edbf67076cf3e6744d20a50';
+  await test('Course 1 archived in the current catalogue (isActive false, archivedAt and archiveReason set)', () => {
+    for (const rel of [path.join('data', 'courses.json'), path.join('frontend', 'data', 'courses.json')]) {
+      const c1 = JSON.parse(fs.readFileSync(path.join(repoRoot, rel), 'utf8')).find((c) => Number(c.id) === 1);
+      assert(c1 && c1.isActive === false && c1.archivedAt && !Number.isNaN(Date.parse(c1.archivedAt)) && c1.archiveReason, `${rel}: ${JSON.stringify(c1 && { isActive: c1.isActive, archivedAt: c1.archivedAt })}`);
+    }
+  });
+  await test('Course 1 identity unchanged versus the pre-archive baseline fabf0e7 (id, slug, title, exam, prices); only state fields and earlier copy edits differ', () => {
+    const head = JSON.parse(execFileSync('git', ['show', `${PRE_ARCHIVE_BASELINE}:data/courses.json`], { cwd: repoRoot, encoding: 'utf8', maxBuffer: 64 << 20 }));
     const wt = JSON.parse(fs.readFileSync(path.join(repoRoot, 'data', 'courses.json'), 'utf8'));
     const h = head.find((c) => Number(c.id) === 1), w = wt.find((c) => Number(c.id) === 1);
+    assert(h && h.isActive !== false && !h.archivedAt, 'baseline is not a pre-archive commit (Course 1 already inactive there)');
     for (const k of ['id', 'slug', 'title', 'exam', 'examId', 'price', 'discountedPrice', 'originalPrice']) assert(JSON.stringify(h[k]) === JSON.stringify(w[k]), `${k} changed`);
     const changed = Object.keys({ ...h, ...w }).filter((k) => JSON.stringify(h[k]) !== JSON.stringify(w[k])).sort();
     const allowed = ['isActive', 'archivedAt', 'archiveReason', 'updatedAt', 'shortDescription', 'additionalDetails', 'metaDescription'];
