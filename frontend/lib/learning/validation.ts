@@ -6,6 +6,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { storeFilePaths } from '../storage/runtime-store';
 
 interface CanonicalCourse {
   id: number;
@@ -44,12 +45,11 @@ interface CanonicalTopic {
 }
 
 function loadJson<T>(filename: string): T[] {
-  const persistentDir = process.env.DATA_STORE_DIR;
-  const candidates = [
-    ...(persistentDir ? [path.join(persistentDir, filename), path.join(persistentDir, 'data', filename)] : []),
+  // Phase 3.1E: the authoritative store only (application folder in development only).
+  const candidates = storeFilePaths(filename, () => [
     path.join(process.cwd(), 'data', filename),
     path.join(process.cwd(), 'frontend', 'data', filename),
-  ];
+  ]);
 
   for (const targetPath of candidates) {
     if (fs.existsSync(targetPath)) {
@@ -87,6 +87,20 @@ export class AcademicHierarchyValidator {
    */
   static getChapters(): CanonicalChapter[] {
     return loadJson<CanonicalChapter>('chapters.json');
+  }
+
+  /**
+   * R10: chapter of a content item. Chapter Master id first; the chapter-NAME match is used only
+   * for items without an id and only when the name is unique (no cross-course name collisions).
+   */
+  static resolveContentChapter(item: { chapterId?: unknown; chapter?: unknown }): CanonicalChapter | null {
+    const chapters = this.getChapters();
+    const id = Number((item as any)?.chapterId);
+    if (Number.isInteger(id) && id > 0) return chapters.find((c) => Number(c.id) === id) || null;
+    const name = String((item as any)?.chapter || '').trim().toLowerCase();
+    if (!name) return null;
+    const byName = chapters.filter((c) => String(c.chapterName || '').trim().toLowerCase() === name);
+    return byName.length === 1 ? byName[0] : null;
   }
 
   /**
@@ -235,15 +249,11 @@ export class AcademicHierarchyValidator {
       }
 
       // Check chapter linkage
-      const matchingChapter = chapters.find(
-        (ch) =>
-          ch.chapterName.trim().toLowerCase() === video.chapter.trim().toLowerCase() ||
-          (video as any).chapterId === ch.id
-      );
+      const matchingChapter = this.resolveContentChapter(video);
 
-      if (matchingChapter && Number(matchingChapter.courseId) !== numericCourseId) {
+      if (!matchingChapter || Number(matchingChapter.courseId) !== numericCourseId) {
         throw new Error(
-          `Hierarchy mismatch: Video "${video.title}" belongs to Course #${matchingChapter.courseId}, not Course #${numericCourseId}.`
+          `Hierarchy mismatch: Video "${video.title}" belongs to Course #${matchingChapter ? matchingChapter.courseId : 'unknown (unbound)'}, not Course #${numericCourseId}.`
         );
       }
 
@@ -265,13 +275,11 @@ export class AcademicHierarchyValidator {
       }
 
       // Check chapter linkage
-      const matchingChapter = chapters.find(
-        (ch) => ch.chapterName.trim().toLowerCase() === doc.chapter.trim().toLowerCase()
-      );
+      const matchingChapter = this.resolveContentChapter(doc);
 
-      if (matchingChapter && Number(matchingChapter.courseId) !== numericCourseId) {
+      if (!matchingChapter || Number(matchingChapter.courseId) !== numericCourseId) {
         throw new Error(
-          `Hierarchy mismatch: Document "${doc.title}" belongs to Course #${matchingChapter.courseId}, not Course #${numericCourseId}.`
+          `Hierarchy mismatch: Document "${doc.title}" belongs to Course #${matchingChapter ? matchingChapter.courseId : 'unknown (unbound)'}, not Course #${numericCourseId}.`
         );
       }
 

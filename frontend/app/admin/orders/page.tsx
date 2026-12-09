@@ -228,7 +228,7 @@ export default function AdminOrdersPage() {
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="text-[11px] font-bold text-indigo-600 uppercase tracking-wider">Total Collections</div>
+          <div className="text-[11px] font-bold text-indigo-600 uppercase tracking-wider">Settled Collections</div>
           <div className="text-xl font-black text-indigo-600 mt-1">
             ₹{metrics.totalRevenue.toLocaleString('en-IN')}
           </div>
@@ -259,7 +259,7 @@ export default function AdminOrdersPage() {
         </div>
 
         <div className="flex items-center gap-2 w-full md:w-auto overflow-x-auto pb-1 md:pb-0">
-          {['ALL', 'PAID', 'PENDING_PAYMENT', 'PARTIALLY_REFUNDED', 'REFUNDED', 'FAILED'].map((st) => (
+          {['ALL', 'PAID', 'PENDING_PAYMENT', 'EXPIRED', 'CANCELLED', 'PARTIALLY_REFUNDED', 'REFUNDED', 'FAILED'].map((st) => (
             <button
               key={st}
               onClick={() => setStatusFilter(st)}

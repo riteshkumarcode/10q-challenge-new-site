@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCouponById, updateCoupon, deleteCoupon } from '@/lib/db/coupons';
+import { getCouponById, updateCoupon, deleteCoupon, isCouponId } from '@/lib/db/coupons';
 import { requireAdmin } from '@/lib/auth/serverAuth';
 
 export const dynamic = 'force-dynamic';
@@ -15,13 +15,14 @@ export async function GET(
 
   try {
     const { id } = await params;
-    const couponId = Number(id);
+    const couponId = String(id);
 
-    if (!couponId || isNaN(couponId)) {
-      return NextResponse.json({ success: false, error: 'Valid numeric coupon ID required.' }, { status: 400 });
+    // Phase 4.3: coupons live in PostgreSQL (commerce.coupons); their ID is a UUID.
+    if (!isCouponId(couponId)) {
+      return NextResponse.json({ success: false, error: 'Valid coupon ID required.' }, { status: 400 });
     }
 
-    const coupon = getCouponById(couponId);
+    const coupon = await getCouponById(couponId);
     if (!coupon) {
       return NextResponse.json({ success: false, error: 'Coupon not found.' }, { status: 404 });
     }
@@ -44,10 +45,11 @@ export async function PUT(
 
   try {
     const { id } = await params;
-    const couponId = Number(id);
+    const couponId = String(id);
 
-    if (!couponId || isNaN(couponId)) {
-      return NextResponse.json({ success: false, error: 'Valid numeric coupon ID required.' }, { status: 400 });
+    // Phase 4.3: coupons live in PostgreSQL (commerce.coupons); their ID is a UUID.
+    if (!isCouponId(couponId)) {
+      return NextResponse.json({ success: false, error: 'Valid coupon ID required.' }, { status: 400 });
     }
 
     const body = await req.json();
@@ -80,10 +82,11 @@ export async function DELETE(
 
   try {
     const { id } = await params;
-    const couponId = Number(id);
+    const couponId = String(id);
 
-    if (!couponId || isNaN(couponId)) {
-      return NextResponse.json({ success: false, error: 'Valid numeric coupon ID required.' }, { status: 400 });
+    // Phase 4.3: coupons live in PostgreSQL (commerce.coupons); their ID is a UUID.
+    if (!isCouponId(couponId)) {
+      return NextResponse.json({ success: false, error: 'Valid coupon ID required.' }, { status: 400 });
     }
 
     const result = await deleteCoupon(couponId);
@@ -94,7 +97,10 @@ export async function DELETE(
     return NextResponse.json({
       success: true,
       data: result.coupon,
-      message: 'Coupon deleted successfully.',
+      retained: !!result.retained,
+      message: result.retained
+        ? 'Coupon has redemption history: it was deactivated and kept for the financial record.'
+        : 'Coupon deleted successfully.',
     });
   } catch (error: any) {
     console.error('[DELETE /api/admin/coupons/[id] Exception]', error);

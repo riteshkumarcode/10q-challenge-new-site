@@ -9,6 +9,7 @@ const http = require('http');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { DatabaseSync } = require('node:sqlite');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -345,7 +346,7 @@ async function runStage2Tests() {
     const loginARes = await probeUrl(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: TEST_CREDS.designatedStudent.password }),
     });
     assert(loginARes.status === 200, 'Student A logged in successfully');
     const cookieA = getCookieHeader(loginARes);
@@ -354,7 +355,7 @@ async function runStage2Tests() {
     const loginBRes = await probeUrl(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'student.isolation.test@example.com', password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: 'student.isolation.test@example.com', password: TEST_CREDS.isolationStudent.password }),
     });
     assert(loginBRes.status === 200, 'Student B logged in successfully');
     const cookieB = getCookieHeader(loginBRes);
@@ -363,7 +364,7 @@ async function runStage2Tests() {
     const loginZeroRes = await probeUrl(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'student.zero.enrollment@example.com', password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: 'student.zero.enrollment@example.com', password: TEST_CREDS.zeroEnrollmentStudent.password }),
     });
     assert(loginZeroRes.status === 200, 'Student Zero logged in successfully');
     const cookieZero = getCookieHeader(loginZeroRes);

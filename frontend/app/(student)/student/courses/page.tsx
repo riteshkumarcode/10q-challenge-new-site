@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { AccessNotices } from '@/components/student/AccessNotices';
 import Image from 'next/image';
 import {
   GraduationCap,
@@ -139,6 +140,7 @@ export default function MyCoursesPage() {
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto pb-12">
+      <AccessNotices />
       {/* 1. PAGE HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>

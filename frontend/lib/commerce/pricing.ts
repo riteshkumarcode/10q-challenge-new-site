@@ -7,6 +7,8 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { storeFilePaths } from '../storage/runtime-store';
+import { parseProductKey, testSeriesCatalogueEntry } from './products';
 
 export interface CalculatedOrderPrice {
   courseId: string;
@@ -56,7 +58,7 @@ export class PricingEngine {
    * 2. Must not be expired (expiryDate >= today)
    */
   public static isPurchasable(course: any): { purchasable: boolean; reason?: string } {
-    if (course.isActive === false) {
+    if (course.isActive === false || String(course.status || '').toLowerCase() === 'archived') {
       return {
         purchasable: false,
         reason: 'This course is archived and no longer accepting new enrollments.',
@@ -78,16 +80,20 @@ export class PricingEngine {
    * Authoritative lookup of course in Course Master JSON
    */
   public static getAuthoritativeCourse(courseId: string): any {
-    const cwd = process.cwd();
-    const pathsToTry: string[] = [];
-    if (process.env.DATA_STORE_DIR) {
-      pathsToTry.push(path.join(process.env.DATA_STORE_DIR, 'courses.json'));
+    // Test-series products (key "TS:<paperId>") are priced from the test-series store only.
+    const product = parseProductKey(courseId);
+    if (product && product.type === 'TEST_SERIES') {
+      const entry = testSeriesCatalogueEntry(product.id);
+      if (!entry) throw new Error(`COURSE_NOT_FOUND: Test series "${courseId}" does not exist.`);
+      return entry;
     }
-    pathsToTry.push(
+    const cwd = process.cwd();
+    // Phase 3.1E: the authoritative course store only (application folder in development only).
+    const pathsToTry: string[] = storeFilePaths('courses.json', () => [
       path.join(cwd, 'data', 'courses.json'),
       path.join(cwd, 'frontend', 'data', 'courses.json'),
-      path.join(cwd, '..', 'data', 'courses.json')
-    );
+      path.join(cwd, '..', 'data', 'courses.json'),
+    ]);
 
     let foundCourse: any = null;
     for (const p of pathsToTry) {

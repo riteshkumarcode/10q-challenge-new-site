@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/serverAuth';
-import { checkRateLimit } from '@/lib/auth/rateLimiter';
+import { consumeRateLimit } from '@/lib/auth/rateLimiter';
 import { StudentNotesService } from '@/lib/notes/service';
 
 export const dynamic = 'force-dynamic';
@@ -46,7 +46,7 @@ export async function PATCH(
     return NextResponse.json({ success: false, error: 'Invalid note ID.' }, { status: 400 });
   }
 
-  const rl = checkRateLimit(`note_patch_${auth.user.id}`, 120, 60 * 1000);
+  const rl = consumeRateLimit(`note_patch_${auth.user.id}`, 120, 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: 'Too many updates. Please wait a moment.' },

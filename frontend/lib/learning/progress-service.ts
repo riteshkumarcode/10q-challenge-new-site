@@ -30,12 +30,15 @@ import {
   ClassroomSubject,
   ClassroomCurriculumData,
 } from './types';
+import { resolveStudentUuid } from '../identity/student-uuid';
 
 export class LearningProgressService {
   /**
    * Verifies whether a student has an active, settled enrollment for a specific course.
-   * Only 'SETTLED' settlement_status with access_state in ('ACTIVE', 'PROVISIONED') qualify.
-   * Revoked, expired, pending, or unverified records strictly do NOT qualify.
+   * Qualify (access_state ACTIVE or PROVISIONED): SETTLED purchases; UNVERIFIED_HISTORICAL legacy
+   * enrolments (existing historical access is preserved until investigated); Super Admin
+   * complimentary grants (COMPLIMENTARY_GRANT / NOT_APPLICABLE). Revoked, suspended, expired and
+   * pending records do NOT qualify.
    */
   static async isStudentEligibleForCourse(userId: number, courseId: number): Promise<boolean> {
     const numericUserId = Number(userId);
@@ -50,7 +53,8 @@ export class LearningProgressService {
       `SELECT 1 FROM commerce.enrollments
        WHERE user_id = $1
          AND course_id = $2
-         AND settlement_status IN ('SETTLED', 'UNVERIFIED_HISTORICAL')
+         AND (settlement_status IN ('SETTLED', 'UNVERIFIED_HISTORICAL')
+              OR (enrollment_source = 'COMPLIMENTARY_GRANT' AND settlement_status = 'NOT_APPLICABLE'))
          AND access_state IN ('ACTIVE', 'PROVISIONED')
        LIMIT 1;`,
       [numericUserId, String(numericCourseId)]
@@ -72,7 +76,8 @@ export class LearningProgressService {
     const res = await db.query(
       `SELECT DISTINCT course_id FROM commerce.enrollments
        WHERE user_id = $1
-         AND settlement_status IN ('SETTLED', 'UNVERIFIED_HISTORICAL')
+         AND (settlement_status IN ('SETTLED', 'UNVERIFIED_HISTORICAL')
+              OR (enrollment_source = 'COMPLIMENTARY_GRANT' AND settlement_status = 'NOT_APPLICABLE'))
          AND access_state IN ('ACTIVE', 'PROVISIONED');`,
       [numericUserId]
     );
@@ -105,6 +110,7 @@ export class LearningProgressService {
     const { userId, courseId, topicId, status, idempotencyKey, metadata, skipEnrollmentCheck } = params;
 
     const numericUserId = Number(userId);
+    const studentUuid = resolveStudentUuid(numericUserId); // Phase 4.3 (D-13), written on INSERT only
     if (isNaN(numericUserId) || numericUserId <= 0) {
       throw new Error(`Invalid user ID: ${userId}`);
     }
@@ -230,10 +236,10 @@ export class LearningProgressService {
         const insertRes = await tx.query(
           `INSERT INTO learning.student_topic_progress (
             user_id, course_id, subject_id, chapter_id, topic_id,
-            status, started_at, completed_at, last_activity_at, updated_at
+            status, started_at, completed_at, last_activity_at, updated_at, student_uuid
           ) VALUES (
             $1, $2, $3, $4, $5,
-            $6, NOW(), CASE WHEN $7 THEN NOW() ELSE NULL END, NOW(), NOW()
+            $6, NOW(), CASE WHEN $7 THEN NOW() ELSE NULL END, NOW(), NOW(), $8
           ) RETURNING *;`,
           [
             numericUserId,
@@ -243,6 +249,7 @@ export class LearningProgressService {
             verifiedHierarchy.topicId,
             status,
             isCompleted,
+            studentUuid,
           ]
         );
         const row = insertRes.rows[0];
@@ -270,9 +277,9 @@ export class LearningProgressService {
           const eventSql = `
             INSERT INTO learning.student_learning_events (
               user_id, course_id, event_type, subject_id, chapter_id, topic_id,
-              event_at, idempotency_key, metadata
+              event_at, idempotency_key, metadata, student_uuid
             ) VALUES (
-              $1, $2, $3, $4, $5, $6, NOW(), $7, $8
+              $1, $2, $3, $4, $5, $6, NOW(), $7, $8, $9
             )
             ON CONFLICT (idempotency_key) DO NOTHING
             RETURNING id;
@@ -287,6 +294,7 @@ export class LearningProgressService {
             verifiedHierarchy.topicId,
             idempotencyKey || null,
             metadata ? JSON.stringify(metadata) : null,
+            studentUuid,
           ]);
 
           eventRecorded = eventRes.rowCount > 0;
@@ -300,9 +308,9 @@ export class LearningProgressService {
         const activitySql = `
           INSERT INTO learning.student_course_activity (
             user_id, course_id, last_accessed_subject_id, last_accessed_chapter_id,
-            last_accessed_topic_id, last_activity_at
+            last_accessed_topic_id, last_activity_at, student_uuid
           ) VALUES (
-            $1, $2, $3, $4, $5, NOW()
+            $1, $2, $3, $4, $5, NOW(), $6
           )
           ON CONFLICT (user_id, course_id) DO UPDATE SET
             last_accessed_subject_id = EXCLUDED.last_accessed_subject_id,
@@ -317,6 +325,7 @@ export class LearningProgressService {
           verifiedHierarchy.subjectId,
           verifiedHierarchy.chapterId,
           verifiedHierarchy.topicId,
+          studentUuid,
         ]);
       } catch (actErr) {
         console.error('[recordTopicProgress] Course activity snapshot warning:', actErr);
@@ -353,6 +362,7 @@ export class LearningProgressService {
     const { userId, courseId, contentType, contentIdentifier, status, idempotencyKey, metadata, skipEnrollmentCheck } = params;
 
     const numericUserId = Number(userId);
+    const studentUuid = resolveStudentUuid(numericUserId); // Phase 4.3 (D-13), written on INSERT only
     const numericCourseId = Number(courseId);
 
     if (isNaN(numericUserId) || numericUserId <= 0) {
@@ -488,9 +498,9 @@ export class LearningProgressService {
         const insertRes = await tx.query(
           `INSERT INTO learning.student_content_progress (
             user_id, course_id, content_type, content_identifier, status,
-            last_activity_at, completed_at, updated_at
+            last_activity_at, completed_at, updated_at, student_uuid
           ) VALUES (
-            $1, $2, $3, $4, $5, NOW(), CASE WHEN $6 THEN NOW() ELSE NULL END, NOW()
+            $1, $2, $3, $4, $5, NOW(), CASE WHEN $6 THEN NOW() ELSE NULL END, NOW(), $7
           ) RETURNING *;`,
           [
             numericUserId,
@@ -499,6 +509,7 @@ export class LearningProgressService {
             verifiedContent.contentIdentifier,
             status,
             isCompleted,
+            studentUuid,
           ]
         );
         const row = insertRes.rows[0];
@@ -524,9 +535,9 @@ export class LearningProgressService {
           const eventSql = `
             INSERT INTO learning.student_learning_events (
               user_id, course_id, event_type, content_type, content_identifier,
-              subject_id, chapter_id, event_at, idempotency_key, metadata
+              subject_id, chapter_id, event_at, idempotency_key, metadata, student_uuid
             ) VALUES (
-              $1, $2, $3, $4, $5, $6, $7, NOW(), $8, $9
+              $1, $2, $3, $4, $5, $6, $7, NOW(), $8, $9, $10
             )
             ON CONFLICT (idempotency_key) DO NOTHING
             RETURNING id;
@@ -542,6 +553,7 @@ export class LearningProgressService {
             verifiedContent.chapterId,
             idempotencyKey || null,
             metadata ? JSON.stringify(metadata) : null,
+            studentUuid,
           ]);
 
           eventRecorded = eventRes.rowCount > 0;
@@ -925,7 +937,7 @@ export class LearningProgressService {
       SELECT id, user_id, course_id, event_type, content_type, content_identifier,
              subject_id, chapter_id, topic_id, event_at, idempotency_key, metadata
       FROM learning.student_learning_events
-      WHERE user_id = $1
+      WHERE user_id = $1 AND COALESCE(metadata->>'kind', '') <> 'WATCH_LEDGER'
     `;
     const params: any[] = [Number(userId)];
 

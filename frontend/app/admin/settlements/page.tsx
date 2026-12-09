@@ -29,8 +29,27 @@ interface SettlementSummary {
   totalDeductions: number;
   netSettlementExpected: number;
   totalSettledPayments: number;
-  reconciledPayments: number;
-  unreconciledPayments: number;
+  pendingCount: number;
+  anomalyCount: number;
+}
+
+// Maps the SettlementService.getSettlementSummary() contract onto the fields this page renders.
+function toSettlementSummary(m: any): SettlementSummary {
+  const n = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const fee = n(m?.estimatedGatewayFees);
+  const tax = n(m?.estimatedGstOnFees);
+  const refunds = n(m?.totalRefundedAmount);
+  return {
+    grossCaptured: n(m?.grossCapturedAmount),
+    totalRefunds: refunds,
+    estimatedGatewayFee: fee,
+    estimatedTaxOnFee: tax,
+    totalDeductions: Math.round((fee + tax + refunds) * 100) / 100,
+    netSettlementExpected: n(m?.estimatedNetSettlement),
+    totalSettledPayments: n(m?.successfulPaymentsCount),
+    pendingCount: n(m?.pendingCount),
+    anomalyCount: n(m?.anomalyCount),
+  };
 }
 
 interface SettlementRecord {
@@ -43,7 +62,7 @@ interface SettlementRecord {
   taxOnFee: number;
   netSettlementAmount: number;
   currency: string;
-  status: string;
+  settlementStatus: string;
   sourceReference: string | null;
   adminUserId: number | null;
   createdAt: string;
@@ -77,7 +96,7 @@ export default function AdminSettlementsPage() {
       if (res.ok) {
         const j = await res.json();
         if (j.success) {
-          setSummary(j.summary);
+          setSummary(j.summary ? toSettlementSummary(j.summary) : null);
           setSettlements(j.settlements || []);
         }
       }
@@ -252,7 +271,7 @@ export default function AdminSettlementsPage() {
             <div>
               <h4 className="text-xs font-bold text-slate-900">Settlement Ledger Reconciliation</h4>
               <p className="text-[11px] text-slate-500">
-                {summary.reconciledPayments} payments bank-matched • {summary.unreconciledPayments} awaiting settlement verification.
+                {settlements.length} settlement batches recorded • {summary.pendingCount} payment attempts pending • {summary.anomalyCount} payment anomalies logged.
               </p>
             </div>
           </div>
@@ -323,7 +342,7 @@ export default function AdminSettlementsPage() {
                     </td>
                     <td className="py-3.5 px-4">
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                        <CheckCircle2 size={10} /> {s.status}
+                        <CheckCircle2 size={10} /> {s.settlementStatus}
                       </span>
                     </td>
                     <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500">

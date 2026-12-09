@@ -4,6 +4,7 @@
 // ==============================================================================
 
 import fs from 'fs';
+import { mutableStoreRoot } from '../storage/runtime-store';
 import path from 'path';
 import crypto from 'node:crypto';
 import { getTestSeriesById, getTestPaperVersion } from './test-series';
@@ -52,11 +53,28 @@ export interface StudentQuestionResponse {
   updatedAt: string;
 }
 
+export interface ExamSessionState {
+  sessionId: string;
+  claimedAt: string;
+  lastHeartbeatAt: string;
+  lastSeq: number;
+  supersededSessionIds?: string[];
+}
+
+export interface ExamResumePosition {
+  questionId: number;
+  sectionId: number | null;
+  questionIndex: number;
+  updatedAt: string;
+}
+
 export interface TestAttemptRecord {
   id: string; // Unique attempt ID e.g. att_1795024800000_3a8f
   studentId: number;
   studentName: string;
   studentEmail: string;
+  /** Permanent account identity (users.publicId, UUIDv7) when the account has one; never inferred. */
+  studentUuid?: string | null;
   paperId: number;
   paperTitle: string;
   paperVersion?: number; // Exactly records paper version used at attempt creation
@@ -75,6 +93,10 @@ export interface TestAttemptRecord {
   submittedAt?: string;
   submissionReason?: 'MANUAL' | 'TIMEOUT';
   result?: AttemptEvaluationResult;
+  /** Phase 3.14: the single exam session (tab/device) allowed to drive this attempt. */
+  examSession?: ExamSessionState;
+  /** Phase 3.14: last confirmed navigation position (restored on reconnect). */
+  resumePosition?: ExamResumePosition;
   createdAt: string;
   updatedAt: string;
 }
@@ -159,14 +181,23 @@ async function acquireAttemptFileLock(lockName = 'test-attempts', timeoutMs = 80
   };
 }
 
+/** Persistent-store candidates, in priority order. Shared by the writer and every reader. */
+function persistentAttemptCandidates(persistentDir: string): string[] {
+  return [path.join(persistentDir, 'data', 'test-attempts.json'), path.join(persistentDir, 'test-attempts.json')];
+}
+
+/** App-folder candidates (development without DATA_STORE_DIR only). */
+function appFolderAttemptCandidates(): string[] {
+  const cwd = process.cwd();
+  return [path.join(cwd, 'data', 'test-attempts.json'), path.join(cwd, 'frontend', 'data', 'test-attempts.json')];
+}
+
 function getTestAttemptsDataPaths(): string[] {
   const cwd = process.cwd();
-  const persistentDir = process.env.DATA_STORE_DIR;
+  // Phase 3.1D: production requires DATA_STORE_DIR (throws otherwise); when configured it is the ONLY location.
+  const persistentDir = mutableStoreRoot('test attempts');
   if (persistentDir) {
-    const candidates = [
-      path.join(persistentDir, 'data', 'test-attempts.json'),
-      path.join(persistentDir, 'test-attempts.json'),
-    ];
+    const candidates = persistentAttemptCandidates(persistentDir);
     for (const p of candidates) {
       if (fs.existsSync(p)) return [p];
     }
@@ -176,10 +207,8 @@ function getTestAttemptsDataPaths(): string[] {
     return [target];
   }
 
-  const candidates = [
-    path.join(cwd, 'data', 'test-attempts.json'),
-    path.join(cwd, 'frontend', 'data', 'test-attempts.json'),
-  ];
+  const candidates = appFolderAttemptCandidates();
+  void cwd;
   const uniqueDirs = new Set<string>();
   const validPaths: string[] = [];
   for (const p of candidates) {
@@ -196,6 +225,55 @@ function getTestAttemptsDataPaths(): string[] {
     validPaths.push(fallback);
   }
   return validPaths;
+}
+
+export type AttemptStoreRead =
+  | { ok: true; attempts: TestAttemptRecord[]; source: string | null }
+  | { ok: false; reason: 'STORE_UNAVAILABLE' | 'MALFORMED' | 'READ_ERROR'; message: string };
+
+/**
+ * Strict, read-only access to the authoritative attempt store for administrative readers.
+ * Same resolution as the Student LMS writer (getTestAttemptsDataPaths), but:
+ *   - never creates directories or files;
+ *   - when DATA_STORE_DIR is configured it NEVER falls back to the app folder: an unreachable
+ *     persistent store is reported as STORE_UNAVAILABLE instead of showing an empty dataset;
+ *   - in production DATA_STORE_DIR is required;
+ *   - malformed JSON or a non-array payload is reported (MALFORMED), never treated as "no attempts".
+ * A persistent store that exists but has no attempts file yet is a genuine empty store (ok, []).
+ */
+export function readTestAttemptsStrict(): AttemptStoreRead {
+  const persistentDir = process.env.DATA_STORE_DIR?.trim();
+  let candidates: string[];
+  if (persistentDir) {
+    try {
+      if (!fs.existsSync(persistentDir) || !fs.statSync(persistentDir).isDirectory()) {
+        return { ok: false, reason: 'STORE_UNAVAILABLE', message: 'The persistent data store (DATA_STORE_DIR) is not reachable.' };
+      }
+    } catch {
+      return { ok: false, reason: 'STORE_UNAVAILABLE', message: 'The persistent data store (DATA_STORE_DIR) is not reachable.' };
+    }
+    candidates = persistentAttemptCandidates(persistentDir);
+  } else if (process.env.NODE_ENV === 'production') {
+    return { ok: false, reason: 'STORE_UNAVAILABLE', message: 'DATA_STORE_DIR is not configured; test attempts cannot be read in production.' };
+  } else {
+    candidates = appFolderAttemptCandidates();
+  }
+  const file = candidates.find((p) => fs.existsSync(p));
+  if (!file) return { ok: true, attempts: [], source: null };
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, 'utf-8');
+  } catch {
+    return { ok: false, reason: 'READ_ERROR', message: 'The test attempt store could not be read.' };
+  }
+  if (!raw.trim()) return { ok: true, attempts: [], source: file };
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { ok: false, reason: 'MALFORMED', message: 'The test attempt store is not a list of attempts.' };
+    return { ok: true, attempts: parsed, source: file };
+  } catch {
+    return { ok: false, reason: 'MALFORMED', message: 'The test attempt store contains malformed data.' };
+  }
 }
 
 export function readTestAttemptsFromDb(): TestAttemptRecord[] {
@@ -313,6 +391,8 @@ export interface CreateAttemptInput {
   studentId: number;
   studentName: string;
   studentEmail: string;
+  /** Permanent account identity (users.publicId, UUIDv7) when the account has one; never inferred. */
+  studentUuid?: string | null;
   paperId: number;
   paperTitle: string;
   examTag: string;
@@ -408,6 +488,7 @@ export async function createTestAttempt(input: CreateAttemptInput): Promise<{
         studentId: input.studentId,
         studentName: input.studentName,
         studentEmail: input.studentEmail,
+        ...(input.studentUuid ? { studentUuid: input.studentUuid } : {}),
         paperId: input.paperId,
         paperTitle: input.paperTitle,
         paperVersion,
@@ -447,6 +528,8 @@ export interface SaveAnswerInput {
   numericalValue?: string | null;
   isMarkedForReview?: boolean;
   clientVersion?: number;
+  /** Phase 3.14: exam session (tab/device) issuing the write. */
+  sessionId?: string | null;
 }
 
 export async function saveStudentAnswer(
@@ -499,6 +582,10 @@ export async function saveStudentAnswer(
           status: 403,
         };
       }
+
+      // 3b. Phase 3.14: only the active exam session may write (multiple tabs / devices)
+      const sg = examSessionGuard(attempt, input.sessionId, nowMs);
+      if (!sg.ok) return { success: false, error: sg.error, code: sg.code, status: sg.status } as any;
 
       // 4. Verify Question Belongs to Test Paper or Attempt Question Snapshots
       const questionIdNum = Number(input.questionId);
@@ -652,6 +739,52 @@ export async function saveStudentAnswer(
   });
 }
 
+/** Phase 3.14: a session that sent no heartbeat for this long is considered gone. */
+export const EXAM_SESSION_STALE_MS = 45_000;
+
+/**
+ * Answer/submit guard: a client that identifies its exam session may write only if it is the
+ * active session, or no other session is live. Legacy clients (no session id) are not blocked.
+ */
+export function examSessionGuard(
+  attempt: TestAttemptRecord,
+  sessionId: string | null | undefined,
+  nowMs = Date.now()
+): { ok: true } | { ok: false; status: number; code: string; error: string } {
+  if (!sessionId) return { ok: true };
+  const s = attempt.examSession;
+  if (!s || s.sessionId === sessionId) return { ok: true };
+  if ((s.supersededSessionIds || []).includes(sessionId)) {
+    return { ok: false, status: 409, code: 'SESSION_SUPERSEDED', error: 'This exam was opened in another tab or device.' };
+  }
+  if (nowMs - new Date(s.lastHeartbeatAt).getTime() < EXAM_SESSION_STALE_MS) {
+    return { ok: false, status: 409, code: 'SESSION_CONFLICT', error: 'This exam is already open in another tab or device.' };
+  }
+  return { ok: true };
+}
+
+/**
+ * Run `fn` with the attempt store locked (in-process mutex + cross-process file lock). `fn` receives
+ * the freshest attempts array and returns { result, write } — the store is rewritten only when
+ * `write` is true (Phase 3.14: heartbeats avoid unnecessary writes).
+ */
+export async function withAttemptStoreLock<T>(
+  fn: (all: TestAttemptRecord[]) => Promise<{ result: T; write: boolean }> | { result: T; write: boolean }
+): Promise<T> {
+  return attemptMutex.run(async () => {
+    let releaseLock: (() => Promise<void>) | null = null;
+    try {
+      releaseLock = await acquireAttemptFileLock();
+      const all = readTestAttemptsFromDb();
+      const { result, write } = await fn(all);
+      if (write) writeTestAttemptsToDb(all);
+      return result;
+    } finally {
+      if (releaseLock) await releaseLock();
+    }
+  });
+}
+
 export async function markQuestionVisited(
   attemptId: string,
   studentId: number,
@@ -682,6 +815,8 @@ export interface SubmitAttemptInput {
   attemptId: string;
   studentId: number;
   submissionReason?: 'MANUAL' | 'TIMEOUT';
+  /** Phase 3.14: exam session issuing a MANUAL submit. */
+  sessionId?: string | null;
 }
 
 export async function submitTestAttempt(
@@ -723,6 +858,13 @@ export async function submitTestAttempt(
           isExisting: true,
           status: 200,
         };
+      }
+
+      // 2b. Phase 3.14: a superseded / conflicting tab cannot submit (timeouts are never blocked)
+      // (a client cannot bypass this by claiming TIMEOUT: only a real server-side expiry skips it)
+      if (Date.now() < new Date(attempt.expiresAt).getTime()) {
+        const sg = examSessionGuard(attempt, input.sessionId);
+        if (!sg.ok) return { success: false, error: sg.error, status: sg.status };
       }
 
       // 3. Authoritative Expiry Check & Effective Submission Reason

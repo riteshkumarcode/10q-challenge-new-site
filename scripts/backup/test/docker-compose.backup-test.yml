@@ -1,0 +1,148 @@
+# ==============================================================================
+# 10Q CHALLENGE — DISPOSABLE backup / disaster-recovery test stack (Phase 4.3). TEST ONLY.
+#
+# Created and destroyed by scripts/test-backup-dr-phase4-3.js with a unique project name. Every volume
+# is new; every credential is synthetic and generated per run into $P43_DIR (outside the repository).
+# Nothing here is published on a host port and nothing reaches the internet (db network is internal;
+# PayU is a local stub).
+#
+#   postgres          "production" database server of the test (TLS, scram, hostnossl reject)
+#   app               the production image (tenq-app:production) on the test data volume
+#   payu-stub         synthetic seeder + PayU verify_payment stub        (profile: seed)
+#   backup            the backup / restore tool image (tenq-backup:local) (profile: tools)
+#   postgres-restore  SEPARATE, empty database server = the isolated recovery environment
+#   app-restored      the production image started on the RESTORED volume + database (profile: restored)
+# ==============================================================================
+services:
+  postgres:
+    image: postgres:16
+    env_file: ["${P43_DIR:?set P43_DIR}/postgres.env"]
+    environment: { PGDATA: /var/lib/postgresql/data/pgdata }
+    entrypoint: &pg-entry
+      - /bin/sh
+      - -c
+      - >-
+        install -d -o postgres -g postgres -m 0700 /run/pg-tls &&
+        install -o postgres -g postgres -m 0600 /tls-src/server.key /run/pg-tls/server.key &&
+        install -o postgres -g postgres -m 0644 /tls-src/server.crt /run/pg-tls/server.crt &&
+        exec docker-entrypoint.sh postgres
+        -c ssl=on -c ssl_cert_file=/run/pg-tls/server.crt -c ssl_key_file=/run/pg-tls/server.key
+        -c ssl_min_protocol_version=TLSv1.2 -c hba_file=/etc/postgresql/pg_hba.conf
+        -c password_encryption=scram-sha-256
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ${P43_DIR}/tls/server.crt:/tls-src/server.crt:ro
+      - ${P43_DIR}/tls/server.key:/tls-src/server.key:ro
+      - ./pg_hba.phase4-3-test.conf:/etc/postgresql/pg_hba.conf:ro
+    networks: [db]
+    healthcheck: &pg-health
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  postgres-restore:
+    image: postgres:16
+    env_file: ["${P43_DIR}/postgres-restore.env"]
+    environment: { PGDATA: /var/lib/postgresql/data/pgdata }
+    entrypoint: *pg-entry
+    volumes:
+      - pg_restore_data:/var/lib/postgresql/data
+      - ${P43_DIR}/tls-restore/server.crt:/tls-src/server.crt:ro
+      - ${P43_DIR}/tls-restore/server.key:/tls-src/server.key:ro
+      - ./pg_hba.phase4-3-test.conf:/etc/postgresql/pg_hba.conf:ro
+    networks: [db]
+    healthcheck: *pg-health
+
+  app:
+    image: ${TENQ_APP_IMAGE:-tenq-app:production}
+    init: true
+    env_file: ["${P43_DIR}/app.env"]
+    environment: &app-env
+      NODE_ENV: production
+      DATA_STORE_DIR: /data
+      PGSSLROOTCERT: /run/tenq-tls/ca.crt
+      TRUST_PROXY_HOPS: "1"
+      PASSWORD_BLOCKLIST_FILE: /run/tenq-config/password-blocklist.json
+    volumes:
+      - app_data:/data
+      - ${P43_DIR}/tls/ca.crt:/run/tenq-tls/ca.crt:ro
+      - ${P43_DIR}/config/password-blocklist.json:/run/tenq-config/password-blocklist.json:ro
+    depends_on: { postgres: { condition: service_healthy } }
+    networks: [edge, db]
+    healthcheck: &app-health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 8s
+      start_period: 60s
+      retries: 24
+    tmpfs: ["/tmp:size=256m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  app-restored:
+    profiles: [restored]
+    image: ${TENQ_APP_IMAGE:-tenq-app:production}
+    init: true
+    env_file: ["${P43_DIR}/app-restored.env"]
+    environment: *app-env
+    volumes:
+      - restored_data:/data
+      - ${P43_DIR}/tls-restore/ca.crt:/run/tenq-tls/ca.crt:ro
+      - ${P43_DIR}/config/password-blocklist.json:/run/tenq-config/password-blocklist.json:ro
+    depends_on: { postgres-restore: { condition: service_healthy } }
+    networks: [edge, db]
+    healthcheck: *app-health
+    tmpfs: ["/tmp:size=256m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  payu-stub:
+    profiles: [seed]
+    image: ${TENQ_BACKUP_IMAGE:-tenq-backup:local}
+    entrypoint: ["/usr/local/bin/node", "/opt/seed/seed-synthetic.js"]
+    volumes:
+      - ./seed-synthetic.js:/opt/seed/seed-synthetic.js:ro
+      - ${P43_DIR}/seed-files:/opt/seed-files:ro
+    networks: [edge]
+
+  backup:
+    profiles: [tools]
+    image: ${TENQ_BACKUP_IMAGE:-tenq-backup:local}
+    env_file: ["${P43_DIR}/postgres.env"]
+    environment:
+      PGHOST: postgres
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/tenq-tls/ca.crt
+      DATA_STORE_DIR: /data
+      BACKUP_ROOT: /backups
+      BACKUP_APP_VERSION: tenq-app:production (p43 test)
+      BACKUP_RETAIN_DAILY: "7"
+      BACKUP_RETAIN_WEEKLY: "5"
+      BACKUP_RETAIN_MONTHLY: "12"
+    volumes:
+      - app_data:/data:ro
+      - backups:/backups
+      - restored_data:/restore
+      - preserve_data:/preserve
+      - content_restore:/content-restore
+      - ${P43_DIR}/keys:/run/tenq-backup-keys:ro
+      - ${P43_DIR}/tls/ca.crt:/run/tenq-tls/ca.crt:ro
+      - ${P43_DIR}/tls-restore/ca.crt:/run/tenq-tls/ca-restore.crt:ro
+    networks: [db]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+networks:
+  edge: {}
+  db:
+    internal: true
+
+volumes:
+  app_data: {}
+  pg_data: {}
+  pg_restore_data: {}
+  backups: {}
+  restored_data: {}
+  preserve_data: {}
+  content_restore: {}

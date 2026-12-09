@@ -1,28 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/serverAuth';
-import fs from 'fs';
-import path from 'path';
+import { readTestAttemptsStrict } from '@/lib/db/test-attempts';
+import { adminAccountIds, partitionStaffAttempts, STAFF_EXCLUSION_NOTE, TEST_DATA_EXCLUSION_NOTE } from '@/lib/admin/staff-attempts';
+import { isDesignatedTestRecord } from '@/lib/identity/test-data';
 
 export const dynamic = 'force-dynamic';
 
-function readAttempts(): any[] {
-  const cwd = process.cwd();
-  const candidates = [
-    path.join(cwd, 'data', 'test-attempts.json'),
-    path.join(cwd, 'frontend', 'data', 'test-attempts.json'),
-  ];
-
-  for (const p of candidates) {
-    try {
-      if (fs.existsSync(p)) {
-        const raw = fs.readFileSync(p, 'utf-8');
-        const attempts = JSON.parse(raw);
-        if (Array.isArray(attempts)) return attempts;
-      }
-    } catch {}
-  }
-  return [];
-}
 
 export async function GET(req: NextRequest) {
   const auth = await requireAdmin(req, 'TEST_ATTEMPTS', 'LIST_ATTEMPTS');
@@ -33,7 +16,13 @@ export async function GET(req: NextRequest) {
   const statusParam = searchParams.get('status');
   const search = searchParams.get('search')?.toLowerCase().trim();
 
-  const allAttempts = readAttempts();
+  // Authoritative persistent store (same resolution as the Student LMS writer). An unreadable
+  // store is reported, never shown as an empty list.
+  const store = readTestAttemptsStrict();
+  if (!store.ok) {
+    return NextResponse.json({ success: false, storeStatus: store.reason, error: store.message }, { status: 503 });
+  }
+  const allAttempts: any[] = store.attempts;
 
   let filtered = allAttempts;
 
@@ -55,10 +44,13 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // Analytics Metrics
-  const total = allAttempts.length;
-  const completed = allAttempts.filter((a) => a.status === 'COMPLETED');
-  const inProgress = allAttempts.filter((a) => a.status === 'IN_PROGRESS');
+  // Analytics Metrics: student performance only (ADMIN and designated test-identity attempts
+  // excluded from the metrics; both are still listed below, unchanged).
+  const adminIds = adminAccountIds();
+  const { student: studentAttempts, staff: staffAttempts, test: testAttempts } = partitionStaffAttempts(allAttempts, adminIds);
+  const total = studentAttempts.length;
+  const completed = studentAttempts.filter((a) => a.status === 'COMPLETED');
+  const inProgress = studentAttempts.filter((a) => a.status === 'IN_PROGRESS');
 
   let avgScore = 0;
   let topScore = 0;
@@ -75,6 +67,8 @@ export async function GET(req: NextRequest) {
       studentId: a.studentId,
       studentName: a.studentName || `Student #${a.studentId}`,
       studentEmail: a.studentEmail || 'N/A',
+      staffAttempt: adminIds.has(Number(a.studentId)),
+      testDataAttempt: !adminIds.has(Number(a.studentId)) && isDesignatedTestRecord(a),
       paperId: a.paperId,
       paperTitle: a.paperTitle || `Mock Test #${a.paperId}`,
       examTag: a.examTag || 'BITSAT',
@@ -94,6 +88,9 @@ export async function GET(req: NextRequest) {
       inProgressCount: inProgress.length,
       avgScore,
       topScore,
+      staffAttemptsExcluded: staffAttempts.length,
+      testDataAttemptsExcluded: testAttempts.length,
+      note: `${STAFF_EXCLUSION_NOTE} ${TEST_DATA_EXCLUSION_NOTE}`,
     },
   });
 }

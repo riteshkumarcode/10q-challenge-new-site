@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDocumentById, updateDocument, deleteDocument, validateDocumentHierarchy } from '@/lib/db/documents';
 import { savePrivatePdfFile, deletePrivatePdfFile, MAX_PDF_UPLOAD_SIZE } from '@/lib/documents/storage';
 import { requireAdmin } from '@/lib/auth/serverAuth';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,7 +27,7 @@ export async function GET(
   return NextResponse.json({ success: true, data: doc });
 }
 
-export async function PUT(
+async function PUT_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -196,7 +198,7 @@ export async function PUT(
   }
 }
 
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -216,3 +218,7 @@ export async function DELETE(
 
   return NextResponse.json({ success: true, message: 'Document deleted successfully.' });
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const PUT = withAudit({ module: 'DOCUMENTS', action: 'UPDATE_DOCUMENT', entityType: 'document', operation: 'update', load: auditLoaders.document }, PUT_handler);
+export const DELETE = withAudit({ module: 'DOCUMENTS', action: 'DELETE_DOCUMENT', entityType: 'document', operation: 'delete', load: auditLoaders.document, recycle: 'document' }, DELETE_handler);

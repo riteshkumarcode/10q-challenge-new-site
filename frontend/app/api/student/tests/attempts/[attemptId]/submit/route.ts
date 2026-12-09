@@ -34,6 +34,7 @@ export async function POST(
       attemptId,
       studentId: auth.user.id,
       submissionReason,
+      sessionId: req.headers.get('x-exam-session') || (typeof body.sessionId === 'string' ? body.sessionId : null),
     });
 
     if (!outcome.success || !outcome.result) {

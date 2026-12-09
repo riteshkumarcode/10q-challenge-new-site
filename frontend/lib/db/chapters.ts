@@ -2,6 +2,8 @@ import fs from 'fs';
 import path from 'path';
 import { readCoursesFromDb } from './courses';
 import { readSubjectsFromDb, readCourseSubjectsFromDb } from './subjects';
+import { readJsonArrayUnion } from './dependency-scan';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export interface ChapterRecord {
   id: number;
@@ -129,7 +131,12 @@ export const CANONICAL_DEFAULT_CHAPTERS: ChapterRecord[] = [
 ];
 
 // Helper to determine persistent storage file paths for chapters
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getChapterDataPaths(): string[] {
+  return storeFilePaths('chapters.json', legacyGetChapterDataPaths);
+}
+
+function legacyGetChapterDataPaths(): string[] {
   const cwd = process.cwd();
   const persistentDir = process.env.DATA_STORE_DIR;
   const candidates = [
@@ -217,6 +224,9 @@ async function acquireFileLock(lockName: string, timeoutMs = 8000): Promise<() =
 
 // Read chapters from disk with multi-path fallback and dual-mirroring synchronization
 export function readChaptersFromDb(): ChapterRecord[] {
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('chapters.json')) return readStoreArrayStrict<ChapterRecord>(getChapterDataPaths());
   const paths = getChapterDataPaths();
   let candidateWithData: { path: string; data: ChapterRecord[] } | null = null;
   let emptyPaths: string[] = [];
@@ -603,34 +613,25 @@ export function getChapterDependencies(chapterId: number, chapterName: string): 
 } {
   const details: string[] = [];
   let count = 0;
-
+  // Every resource that stores a chapterId, read from every store location (DATA_STORE_DIR first).
+  const sources: Array<[string, string, (r: any) => string]> = [
+    ['topics.json', 'topic', (r) => `'${r.topicName}'`],
+    ['questions.json', 'question', (r) => `#${r.id}`],
+    ['videos.json', 'video', (r) => `'${r.title || r.id}'`],
+    ['documents.json', 'document', (r) => `'${r.title || r.id}'`],
+  ];
   try {
-    const cwd = process.cwd();
-    const topCandidates = [
-      path.join(cwd, 'data', 'topics.json'),
-      path.join(cwd, 'frontend', 'data', 'topics.json'),
-    ];
-
-    for (const p of topCandidates) {
-      if (fs.existsSync(p)) {
-        const raw = fs.readFileSync(p, 'utf-8');
-        if (raw.trim()) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            const depTopics = parsed.filter((t: any) => Number(t.chapterId) === Number(chapterId));
-            if (depTopics.length > 0) {
-              count += depTopics.length;
-              details.push(`${depTopics.length} topic(s) (e.g. '${depTopics[0].topicName}')`);
-              break;
-            }
-          }
-        }
+    for (const [file, label, describe] of sources) {
+      const rows = readJsonArrayUnion(file).filter((r: any) => r && Number(r.chapterId) === Number(chapterId));
+      if (rows.length > 0) {
+        count += rows.length;
+        details.push(`${rows.length} ${label}(s) (e.g. ${describe(rows[0])})`);
       }
     }
   } catch (err) {
     console.error('[getChapterDependencies Error]', err);
   }
-
+  void chapterName;
   return { count, details };
 }
 

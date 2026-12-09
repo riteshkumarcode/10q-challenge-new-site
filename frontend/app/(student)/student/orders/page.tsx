@@ -77,6 +77,12 @@ export default function StudentOrdersPage() {
           </span>
         );
       case 'FAILED':
+      case 'EXPIRED':
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#F3F2F8] text-[#6E6990] flex items-center gap-1 w-fit">
+            <Clock size={12} /> Expired
+          </span>
+        );
       case 'CANCELLED':
       default:
         return (

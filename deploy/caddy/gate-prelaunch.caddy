@@ -1,0 +1,22 @@
+# ==============================================================================
+# 10Q CHALLENGE — PRE-LAUNCH access gate (Phase 4.6). Imported by deploy/Caddyfile into the canonical
+# site while TENQ_SITE_MODE=prelaunch (the DEFAULT). Public DNS and a publicly trusted certificate are
+# live, but the application is NOT open to the public:
+#   * every request needs HTTP Basic credentials (owner / acceptance testers only);
+#   * EXCEPT the PayU return URL (surl/furl: PayU sends the payer's browser there with a signed POST;
+#     the application verifies the hash AND re-verifies server-to-server before settling) and the
+#     liveness probe (external uptime monitoring);
+#   * search engines are told not to index anything.
+# Credentials come from deploy/env/caddy.env (TENQ_PRELAUNCH_USER, TENQ_PRELAUNCH_PASSWORD_HASH =
+# output of `docker run --rm caddy:2 caddy hash-password`). If they are missing Caddy refuses to start
+# (fail closed: the site never silently opens). Switching to TENQ_SITE_MODE=public is the separate
+# public-launch authorisation (deploy/docs/DEPLOYMENT_RUNBOOK.md H-2).
+# ==============================================================================
+# Phase 4.7: declares this gate to the fail-closed guard in deploy/Caddyfile (app_proxy).
+vars tenq_gate prelaunch
+@tenq_prelaunch_gated not path /api/payment/payu-callback /api/health/live
+basic_auth @tenq_prelaunch_gated {
+	# The defaults are deliberately invalid: an unset hash makes Caddy refuse to provision (verified).
+	{$TENQ_PRELAUNCH_USER:UNSET-TENQ_PRELAUNCH_USER} {$TENQ_PRELAUNCH_PASSWORD_HASH:UNSET-TENQ_PRELAUNCH_PASSWORD_HASH}
+}
+header X-Robots-Tag "noindex, nofollow, noarchive"

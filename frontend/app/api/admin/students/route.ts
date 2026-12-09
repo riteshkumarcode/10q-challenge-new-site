@@ -2,37 +2,20 @@ import { NextRequest, NextResponse } from 'next/server';
 import { AuthDb } from '@/lib/auth/database';
 import { requireAdmin } from '@/lib/auth/serverAuth';
 import { getCommerceDb } from '@/lib/commerce/db';
-import fs from 'fs';
-import path from 'path';
+import { readTestAttemptsStrict } from '@/lib/db/test-attempts';
 
 export const dynamic = 'force-dynamic';
 
-function getStudentAttemptsCounts(): Map<number, number> {
+/** Attempt counts per student from the authoritative store, or null when it cannot be read. */
+function getStudentAttemptsCounts(): { counts: Map<number, number> | null; storeStatus: string } {
+  const store = readTestAttemptsStrict();
+  if (!store.ok) return { counts: null, storeStatus: store.reason };
   const counts = new Map<number, number>();
-  const cwd = process.cwd();
-  const candidates = [
-    path.join(cwd, 'data', 'test-attempts.json'),
-    path.join(cwd, 'frontend', 'data', 'test-attempts.json'),
-  ];
-
-  for (const p of candidates) {
-    try {
-      if (fs.existsSync(p)) {
-        const raw = fs.readFileSync(p, 'utf-8');
-        const attempts = JSON.parse(raw);
-        if (Array.isArray(attempts)) {
-          attempts.forEach((a) => {
-            const sid = Number(a.studentId);
-            if (sid) {
-              counts.set(sid, (counts.get(sid) || 0) + 1);
-            }
-          });
-          break;
-        }
-      }
-    } catch {}
+  for (const a of store.attempts as any[]) {
+    const sid = Number(a.studentId);
+    if (sid) counts.set(sid, (counts.get(sid) || 0) + 1);
   }
-  return counts;
+  return { counts, storeStatus: 'OK' };
 }
 
 export async function GET(req: NextRequest) {
@@ -40,14 +23,22 @@ export async function GET(req: NextRequest) {
   if (!auth.authenticated || !auth.user) return auth.errorResponse!;
 
   const { searchParams } = new URL(req.url);
-  const search = searchParams.get('search') || undefined;
-  const role = searchParams.get('role') || 'STUDENT';
+  const search = (searchParams.get('search') || '').trim().slice(0, 100) || undefined;
+  // Only Super Admins may list non-student accounts through this module.
+  const requestedRole = (searchParams.get('role') || 'STUDENT').toUpperCase();
+  const role = auth.user.adminRole === 'SUPER_ADMIN' && ['STUDENT', 'ADMIN', 'FACULTY', 'ALL'].includes(requestedRole) ? requestedRole : 'STUDENT';
   const statusParam = searchParams.get('status');
+  const isActive = statusParam === 'ACTIVE' ? true : statusParam === 'INACTIVE' ? false : undefined;
+  // Validated server-side pagination (defaults keep the previous first-page behaviour).
+  const pageSize = Math.min(Math.max(parseInt(searchParams.get('pageSize') || '50', 10) || 50, 1), 200);
+  const page = Math.max(parseInt(searchParams.get('page') || '1', 10) || 1, 1);
 
   const { users, total } = AuthDb.listUsers({
     role,
     search,
-    limit: 150,
+    isActive,
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
   });
 
   // Query enrolled course counts from commerce.enrollments
@@ -57,7 +48,7 @@ export async function GET(req: NextRequest) {
     const res = await commerceDb.query(`
       SELECT user_id, COUNT(*) as count 
       FROM commerce.enrollments 
-      WHERE access_state = 'ACTIVE' 
+      WHERE access_state IN ('ACTIVE', 'PROVISIONED')
       GROUP BY user_id
     `);
     res.rows.forEach((r: any) => {
@@ -68,7 +59,7 @@ export async function GET(req: NextRequest) {
   }
 
   // Query test attempts count
-  const attemptsCounts = getStudentAttemptsCounts();
+  const { counts: attemptsCounts, storeStatus: attemptStoreStatus } = getStudentAttemptsCounts();
 
   // Query latest session for each user
   const sqlite = AuthDb.getDb();
@@ -81,7 +72,7 @@ export async function GET(req: NextRequest) {
   const lastLoginMap = new Map<number, string>();
   sessionRows.forEach((r) => lastLoginMap.set(Number(r.userId), r.lastLogin));
 
-  let enriched = users.map((u) => ({
+  const enriched = users.map((u) => ({
     id: u.id,
     fullName: u.fullName,
     email: u.email,
@@ -90,20 +81,28 @@ export async function GET(req: NextRequest) {
     targetExam: u.targetExam || 'General',
     isActive: u.isActive,
     enrolledCoursesCount: enrollmentCounts.get(u.id) || 0,
-    testsAttemptedCount: attemptsCounts.get(u.id) || 0,
+    testsAttemptedCount: attemptsCounts ? attemptsCounts.get(u.id) || 0 : null,
     lastLogin: lastLoginMap.get(u.id) || u.createdAt,
     createdAt: u.createdAt,
   }));
 
-  if (statusParam === 'ACTIVE') {
-    enriched = enriched.filter((u) => u.isActive);
-  } else if (statusParam === 'INACTIVE') {
-    enriched = enriched.filter((u) => !u.isActive);
-  }
+  // Summary across ALL student accounts (not just this page), from the actual records.
+  const studentIds = (sqlite.prepare("SELECT id, isActive FROM users WHERE role = 'STUDENT'").all() as any[]) || [];
+  const summary = {
+    totalStudents: studentIds.length,
+    activeStudents: studentIds.filter((r) => Number(r.isActive) === 1).length,
+    studentsWithActiveEnrolment: studentIds.filter((r) => (enrollmentCounts.get(Number(r.id)) || 0) > 0).length,
+    totalTestAttempts: attemptsCounts ? studentIds.reduce((acc, r) => acc + (attemptsCounts.get(Number(r.id)) || 0), 0) : null,
+    attemptStoreStatus,
+  };
 
   return NextResponse.json({
     success: true,
     data: enriched,
-    total: enriched.length,
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    summary,
   });
 }

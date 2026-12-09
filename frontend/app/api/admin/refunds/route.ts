@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
       amount: amount !== undefined ? parseFloat(amount) : undefined,
       reason: reason.trim(),
       adminUserId: auth.user.id,
+      adminRole: auth.user.adminRole ?? null,
     });
 
     if (!result.success) {
@@ -67,6 +68,7 @@ export async function POST(req: NextRequest) {
         success: true,
         data: result.refund,
         remainingRefundableAmount: result.remainingRefundableAmount,
+        revokedEnrollmentIds: result.revokedEnrollmentIds || [],
         message: 'Refund initiated and processed successfully.',
       },
       { status: 201 }

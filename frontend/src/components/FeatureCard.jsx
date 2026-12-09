@@ -33,10 +33,10 @@ export default function FeatureSection() {
                 Why Choose 10Q
               </span>
               <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black text-slate-900 leading-tight">
-                Why Top Rankers Choose 10Q Challenge to Ace BITSAT & JEE
+                Why Students Choose 10Q Challenge for Entrance Exam Preparation
               </h2>
               <p className="text-slate-600 text-base leading-relaxed">
-                Smart prep. Expert mentorship. Proven results. We combine advanced tech with structured guidance to get you exam-ready — faster, sharper, better
+                Structured courses, exam-style practice and doubt support — organised around the way each entrance exam is set.
               </p>
             </div>
 
@@ -101,33 +101,21 @@ export default function FeatureSection() {
                 />
               </div>
 
-              {/* Overlaid Floating 35K Badge */}
+              {/* Overlaid Floating Badge: the exams covered (no unverified counts or stock identities) */}
               <div className="absolute bottom-4 left-6 z-30 p-4 bg-white/95 backdrop-blur-md rounded-2xl border border-slate-200 shadow-2xl flex items-center space-x-4">
-                <div className="flex -space-x-2">
-                  <img
-                    className="w-9 h-9 rounded-full ring-2 ring-white object-cover"
-                    src="/site/assets/img/user/user-01.jpg"
-                    alt="Student"
-                  />
-                  <img
-                    className="w-9 h-9 rounded-full ring-2 ring-white object-cover"
-                    src="/site/assets/img/user/user-03.jpg"
-                    alt="Student"
-                  />
-                  <img
-                    className="w-9 h-9 rounded-full ring-2 ring-white object-cover"
-                    src="/site/assets/img/user/user-07.jpg"
-                    alt="Student"
-                  />
-                  <img
-                    className="w-9 h-9 rounded-full ring-2 ring-white object-cover"
-                    src="/site/assets/img/user/user-08.jpg"
-                    alt="Student"
-                  />
+                <div className="flex -space-x-2" aria-hidden="true">
+                  {["bitsat", "jee", "comedk", "viteee"].map((slug) => (
+                    <img
+                      key={slug}
+                      className="w-9 h-9 rounded-full ring-2 ring-white object-contain bg-white p-0.5"
+                      src={`/site/assets/${slug}.png`}
+                      alt=""
+                    />
+                  ))}
                 </div>
                 <div>
-                  <div className="text-amber-500 font-extrabold text-sm">35K+ Students</div>
-                  <div className="text-slate-600 text-xs font-semibold">Enrolled in 10Q Challenge</div>
+                  <div className="text-amber-500 font-extrabold text-sm">Exam-Focused Preparation</div>
+                  <div className="text-slate-600 text-xs font-semibold">BITSAT · JEE Main · COMEDK · MET · VITEEE</div>
                 </div>
               </div>
 

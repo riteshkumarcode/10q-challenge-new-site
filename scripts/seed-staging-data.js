@@ -7,7 +7,8 @@
  * 2. Connects to TEST_SQLITE_PATH and TEST_PGLITE_DIR.
  * 3. Initializes SQLite auth schema (users, sessions, audit_logs).
  * 4. Initializes PGlite commerce schema (orders, invoices, enrollments, refunds, coupons).
- * 5. Seeds dedicated synthetic accounts (Admin, Faculty, Student).
+ * 5. Seeds dedicated synthetic accounts (Admin, Faculty, Student) — never privileged: admins get no
+ *    role (no permission) until one is assigned with scripts/assign-admin-role.js.
  * 6. Seeds sample course enrollment and mock test paper.
  * 7. ZERO canonical production data is imported or modified.
  */
@@ -16,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
+const { seedAuthAccounts, FIRST_SUPER_ADMIN_NOTICE } = require('./lib/seed-auth-accounts');
 
 // Scrypt password hashing matching frontend/lib/auth/password.ts
 const SCRYPT_CONFIG = {
@@ -67,17 +69,6 @@ async function seedStaging() {
   db.exec('PRAGMA busy_timeout = 5000;');
 
   db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      email TEXT UNIQUE NOT NULL,
-      name TEXT NOT NULL,
-      password TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'STUDENT',
-      is_active INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-    );
-
     CREATE TABLE IF NOT EXISTS sessions (
       id TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL,
@@ -104,16 +95,15 @@ async function seedStaging() {
   const facultyPass = `StgFac_${crypto.randomBytes(6).toString('base64url')}!2026`;
   const studentPass = `StgStud_${crypto.randomBytes(6).toString('base64url')}!2026`;
 
-  // Seed Users
-  const insertUser = db.prepare(`
-    INSERT INTO users (email, name, password, role, is_active)
-    VALUES (?, ?, ?, ?, 1)
-    ON CONFLICT(email) DO UPDATE SET password = excluded.password, name = excluded.name;
-  `);
-
-  insertUser.run('admin@10qacceptance.local', 'Staging Administrator', hashPassword(adminPass), 'ADMIN');
-  insertUser.run('faculty@10qacceptance.local', 'Staging Faculty Lead', hashPassword(facultyPass), 'FACULTY');
-  insertUser.run('student@10qacceptance.local', 'Staging Student Learner', hashPassword(studentPass), 'STUDENT');
+  // Seed Users (Phase 3.1B): the application's users schema, never privileged. Administrators get
+  // NO role and NO admin permission; re-seeding never changes an existing role. The first Super
+  // Admin is assigned explicitly with scripts/assign-admin-role.js.
+  const seeded = seedAuthAccounts(db, [
+    { email: 'admin@10qacceptance.local', fullName: 'Staging Administrator', passwordHash: hashPassword(adminPass), role: 'ADMIN' },
+    { email: 'faculty@10qacceptance.local', fullName: 'Staging Faculty Lead', passwordHash: hashPassword(facultyPass), role: 'FACULTY' },
+    { email: 'student@10qacceptance.local', fullName: 'Staging Student Learner', passwordHash: hashPassword(studentPass), role: 'STUDENT' },
+  ]);
+  console.log(`! ${FIRST_SUPER_ADMIN_NOTICE} (administrators without a role: ${seeded.adminsWithoutRole.length})`);
 
   const userCount = db.prepare('SELECT count(*) as count FROM users').get().count;
   console.log(`✓ SQLite initialized with ${userCount} synthetic staging accounts.`);

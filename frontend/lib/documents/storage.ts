@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { mutableStoreRoot } from '../storage/runtime-store';
 
 /**
  * Canonical test fixture PDFs protected from physical file deletion.
@@ -21,12 +22,11 @@ export const MAX_PDF_UPLOAD_SIZE = 25 * 1024 * 1024;
  */
 export function getPrivateDocumentStorageDir(): string {
   const cwd = process.cwd();
-  const persistentDir = process.env.DATA_STORE_DIR;
-  const candidates = [
-    ...(persistentDir ? [path.join(persistentDir, 'storage', 'documents'), path.join(persistentDir, 'documents')] : []),
-    path.join(cwd, 'storage', 'documents'),
-    path.join(cwd, 'frontend', 'storage', 'documents'),
-  ];
+  // Phase 3.1D: DATA_STORE_DIR, when configured, is the ONLY location; required in production.
+  const persistentDir = mutableStoreRoot('private documents');
+  const candidates = persistentDir
+    ? [path.join(persistentDir, 'storage', 'documents'), path.join(persistentDir, 'documents')]
+    : [path.join(cwd, 'storage', 'documents'), path.join(cwd, 'frontend', 'storage', 'documents')];
 
   for (const dir of candidates) {
     if (fs.existsSync(dir)) {

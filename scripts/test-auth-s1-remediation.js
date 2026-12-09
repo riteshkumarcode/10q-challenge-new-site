@@ -84,6 +84,22 @@ function assert(cond, msg) {
   if (!cond) throw new Error(msg || 'assertion failed');
 }
 
+// Phase 4.4 fixture helpers: the identity column that lms_01 (scripts/migrate-auth-lms.js) adds, and a
+// generated password blocklist (digests only) inside the disposable test root.
+function ensurePublicIdColumn(AuthDb) {
+  const db = AuthDb.getDb();
+  const cols = db.prepare("PRAGMA table_info('users')").all().map((c) => c.name);
+  if (!cols.includes('publicId')) {
+    db.exec('ALTER TABLE users ADD COLUMN publicId TEXT');
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS uq_users_public_id ON users(publicId) WHERE publicId IS NOT NULL');
+  }
+}
+function writeFixtureBlocklist() {
+  const file = path.join(testRoot, 'config', `password-blocklist-${process.pid}.json`);
+  if (!fs.existsSync(file)) require('./password-blocklist').writeBlocklist(file, {});
+  return file;
+}
+
 // Sign an HS256 token with an arbitrary key, independent of the code under test.
 function b64url(buf) {
   return Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -123,6 +139,10 @@ async function main() {
   }
 
   // Disposable fixtures (isolated DB only)
+  // Phase 4.4: sections of this suite run with NODE_ENV=production, where account creation requires
+  // users.publicId (lms_01, applied by tenq-prod-init) and password setting requires the blocklist.
+  ensurePublicIdColumn(AuthDb);
+  process.env.PASSWORD_BLOCKLIST_FILE = writeFixtureBlocklist();
   const pwd = 'S1-Disposable-Pass#2026';
   const pwdHash = await hashPassword(pwd);
   const stamp = Date.now();
@@ -355,7 +375,9 @@ async function main() {
   });
 
   await test('H3 POST with X-CSRF-Token matching the session token -> allowed', async () => {
-    const auth = await serverAuth.requireAuth(makeReq(csrfUrl, { method: 'POST', cookies: { [AUTH_COOKIE]: loginToken }, headers: { 'X-CSRF-Token': loginCsrf, origin: 'http://localhost:3000' }, body: {} }));
+    // These checks run with NODE_ENV=production, where only the real site origin is trusted
+    // (localhost origins are accepted in development/test only).
+    const auth = await serverAuth.requireAuth(makeReq(csrfUrl, { method: 'POST', cookies: { [AUTH_COOKIE]: loginToken }, headers: { 'X-CSRF-Token': loginCsrf, origin: 'https://10qchallenge.in' }, body: {} }));
     assert(auth.authenticated === true, 'session-bound CSRF must pass');
   });
 
@@ -399,6 +421,10 @@ async function bootstrapChild() {
     new NextRequest(`http://localhost:3000${url}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 
   if (AuthDb.countAdmins() !== 0) throw new Error('child DB must start empty');
+  // Phase 4.4: in production a password can only be set with the reuse blocklist configured and
+  // accounts are only created with users.publicId (lms_01). Same fixture preparation as main().
+  ensurePublicIdColumn(AuthDb);
+  process.env.PASSWORD_BLOCKLIST_FILE = writeFixtureBlocklist();
   const body = (s) => ({ setupSecret: s, fullName: 'S1 Bootstrap Admin', email, password });
 
   const wrong = await bootstrapRoute.POST(req('/api/auth/bootstrap-admin', body('incorrect-secret-value')));

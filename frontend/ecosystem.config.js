@@ -4,8 +4,10 @@ module.exports = {
       name: '10q-challenge-frontend',
       script: 'server.js',
       cwd: __dirname,
-      instances: 'max',
-      exec_mode: 'cluster',
+      // Phase 4.2: EXACTLY ONE process. JSON stores (lockfile + atomic rename), SQLite sessions / rate
+      // limits and the notification outbox lease assume a single writer. Never use cluster mode.
+      instances: 1,
+      exec_mode: 'fork',
       autorestart: true,
       watch: false,
       max_memory_restart: '1G',

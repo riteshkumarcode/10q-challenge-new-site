@@ -1,0 +1,17 @@
+# ==============================================================================
+# 10Q CHALLENGE — application job schedule (Phase 4.6). Install as /etc/cron.d/tenq-jobs (root, 0644)
+# only AFTER the application is initialized and healthy (deploy/docs/DEPLOYMENT_RUNBOOK.md F-4).
+# Times are server-local. Every job is idempotent and protected against overlapping runs; see
+# deploy/docs/SCHEDULED_JOBS.md. No secret appears here: CRON_SECRET stays inside the app container.
+# ==============================================================================
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Transactional e-mail outbox (payment confirmation, enrolment, refund, doubt reply) + retries.
+*/5 * * * *   root /bin/sh /opt/tenq/app/deploy/scheduler/tenq-jobs.sh dispatch-notifications
+# Scheduled blog publication (PostgreSQL content CMS) + cache revalidation outbox.
+*/5 * * * *   root /bin/sh /opt/tenq/app/deploy/scheduler/tenq-jobs.sh publish-scheduled
+# Expire unpaid orders past their TTL (releases reserved coupons; never touches paid orders).
+*/10 * * * *  root /bin/sh /opt/tenq/app/deploy/scheduler/tenq-jobs.sh expire-orders
+# Monitoring: alert (syslog user.err, tag tenq-jobs) when a job has not succeeded recently.
+*/15 * * * *  root /bin/sh /opt/tenq/app/deploy/scheduler/tenq-jobs.sh check

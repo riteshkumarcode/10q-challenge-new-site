@@ -38,7 +38,15 @@
     "**/*.mjs",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
-    "**/*.mts"
+    "**/*.mts",
+    "../isolated_acceptance_env/.next_isolated/types/**/*.ts",
+    "../isolated_acceptance_env/.next_isolated/dev/types/**/*.ts",
+    "../isolated_acceptance_env/.next_suite_linker/types/**/*.ts",
+    "../isolated_acceptance_env/.next_suite_linker/dev/types/**/*.ts",
+    "../isolated_acceptance_env/.next_suite_immutability/types/**/*.ts",
+    "../isolated_acceptance_env/.next_suite_immutability/dev/types/**/*.ts",
+    ".next_http_suite/types/**/*.ts",
+    ".next_http_suite/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

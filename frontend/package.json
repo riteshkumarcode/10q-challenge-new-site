@@ -2,10 +2,15 @@
   "name": "frontend",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=24.0.0 <25"
+  },
   "scripts": {
+    "predev": "node ../scripts/check-local-startup.js",
     "dev": "next dev",
     "build": "next build --webpack",
     "postbuild": "node sync-build.js",
+    "prestart": "node ../scripts/check-local-startup.js",
     "start": "next start",
     "serve": "node server.js",
     "lint": "eslint"
@@ -20,6 +25,7 @@
     "katex": "^0.18.9",
     "lucide-react": "^1.48.0",
     "next": "16.4.6",
+    "pg": "^8.23.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-icons": "^5.7.0",

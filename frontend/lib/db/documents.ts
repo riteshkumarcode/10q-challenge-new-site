@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { deletePrivatePdfFile, CANONICAL_PROTECTED_FIXTURES } from '@/lib/documents/storage';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export interface DocumentRecord {
   id: number;
@@ -136,7 +137,12 @@ class DocumentAsyncMutex {
 
 export const documentMutex = new DocumentAsyncMutex();
 
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getDocDataPaths(): string[] {
+  return storeFilePaths('documents.json', legacyGetDocDataPaths);
+}
+
+function legacyGetDocDataPaths(): string[] {
   const cwd = process.cwd();
   const persistentDir = process.env.DATA_STORE_DIR;
   const candidates = [
@@ -163,6 +169,9 @@ function getDocDataPaths(): string[] {
 }
 
 export function readDocumentsFromDb(): DocumentRecord[] {
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('documents.json')) return readStoreArrayStrict<DocumentRecord>(getDocDataPaths());
   const paths = getDocDataPaths();
   for (const filePath of paths) {
     try {

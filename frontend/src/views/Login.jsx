@@ -105,7 +105,7 @@ export default function Login() {
             </h2>
 
             <p className="text-slate-300 text-xs leading-relaxed">
-              Log in to resume your lectures, practice chapter tests, attempt full-length CBT papers, and resolve your doubts with expert BITSian mentors.
+              Log in to resume your lessons, attempt computer-based mock tests and raise doubts from your student dashboard.
             </p>
 
             <div className="space-y-2.5 pt-3">
@@ -115,18 +115,18 @@ export default function Login() {
               </div>
               <div className="flex items-center gap-2.5 text-xs text-slate-200">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Real CBT Exam Simulator &amp; Rank Analytics</span>
+                <span>Exam-Style CBT Mock Tests &amp; Scorecards</span>
               </div>
               <div className="flex items-center gap-2.5 text-xs text-slate-200">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Direct Mentor 1-on-1 Doubt Clarification</span>
+                <span>Doubt Support from Your Dashboard</span>
               </div>
             </div>
           </div>
 
           {/* Bottom Trust Badge */}
           <div className="pt-6 border-t border-white/10 relative z-10 flex items-center justify-between text-[11px] text-slate-400">
-            <span>Trusted by 35,000+ Aspirants</span>
+            <span>BITSAT · JEE Main · COMEDK · MET · VITEEE</span>
             <span className="text-amber-400 font-bold">BITSAT • JEE • VITEEE</span>
           </div>
         </div>

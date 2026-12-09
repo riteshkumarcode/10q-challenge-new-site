@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict, storeBaseDirs } from '../storage/runtime-store';
 
 export interface CourseRecord {
   id: number;
@@ -68,22 +69,28 @@ export interface CourseRecord {
 }
 
 // Find primary and secondary file paths for storage synchronization
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getDataPaths(): string[] {
-  if (process.env.DATA_STORE_DIR) {
-    const custom = path.resolve(process.env.DATA_STORE_DIR, 'courses.json');
-    const dir = path.dirname(custom);
-    if (!fs.existsSync(dir)) {
-      try { fs.mkdirSync(dir, { recursive: true }); } catch {}
-    }
-    return [custom];
+  return storeFilePaths('courses.json', legacyGetDataPaths);
+}
+
+function legacyGetDataPaths(): string[] {
+  const cwd = process.cwd();
+  const candidates: string[] = [];
+
+  const persistentDir = process.env.DATA_STORE_DIR?.trim();
+  if (persistentDir) {
+    candidates.push(
+      path.resolve(persistentDir, 'courses.json'),
+      path.resolve(persistentDir, 'data', 'courses.json')
+    );
   }
 
-  const cwd = process.cwd();
-  const candidates = [
+  candidates.push(
     path.join(cwd, 'data', 'courses.json'),
     path.join(cwd, 'frontend', 'data', 'courses.json'),
-    path.join(cwd, '..', 'data', 'courses.json'),
-  ];
+    path.join(cwd, '..', 'data', 'courses.json')
+  );
 
   const uniqueDirs = new Set<string>();
   const validPaths: string[] = [];
@@ -114,44 +121,76 @@ function getDataPaths(): string[] {
 
 // Read courses from disk with safe caching, multi-path fallback & auto-synchronization
 export function readCoursesFromDb(): CourseRecord[] {
-  const paths = getDataPaths();
-  let candidateWithData: { path: string; data: CourseRecord[] } | null = null;
-  let emptyPaths: string[] = [];
+  // Phase 3.1E: with persistent storage the store is authoritative; a missing file is never seeded
+  // from the application folder (scripts/init-content-store.js is the explicit initialisation step).
+  if (mutableStoreRoot('courses.json')) return readStoreArrayStrict<CourseRecord>(getDataPaths());
+  const persistentDir = process.env.DATA_STORE_DIR?.trim();
+  const persistentPath = persistentDir ? path.resolve(persistentDir, 'courses.json') : null;
 
-  for (const filePath of paths) {
+  // 1. If persistent storage is configured, check if persistent file exists on disk
+  if (persistentPath) {
+    if (fs.existsSync(persistentPath)) {
+      try {
+        const raw = fs.readFileSync(persistentPath, 'utf-8');
+        if (!raw.trim()) {
+          return [];
+        }
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          // Authoritative persistent data (including an intentionally empty array [])!
+          return parsed;
+        } else {
+          console.error(`[DB Error] Persistent file ${persistentPath} contains non-array JSON.`);
+          return [];
+        }
+      } catch (parseErr) {
+        console.error(`[DB Fatal] Corrupted JSON in persistent file ${persistentPath}:`, parseErr);
+        throw new Error(`[DATA_INTEGRITY_ERROR] Corrupted JSON in persistent file ${persistentPath}. Refusing to overwrite potentially recoverable data.`);
+      }
+    }
+  }
+
+  // 2. Persistent file does not exist (genuinely missing) -> Check seed candidates
+  const cwd = process.cwd();
+  const seedPaths = [
+    path.join(cwd, 'data', 'courses.json'),
+    path.join(cwd, 'frontend', 'data', 'courses.json'),
+    path.join(cwd, '..', 'data', 'courses.json'),
+  ];
+
+  let candidateWithData: { path: string; data: CourseRecord[] } | null = null;
+  for (const filePath of seedPaths) {
     try {
       if (fs.existsSync(filePath)) {
         const raw = fs.readFileSync(filePath, 'utf-8');
         if (raw.trim()) {
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) {
-            if (parsed.length > 0) {
-              candidateWithData = { path: filePath, data: parsed };
-              break;
-            } else {
-              emptyPaths.push(filePath);
-            }
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            candidateWithData = { path: filePath, data: parsed };
+            break;
           }
         }
-      } else {
-        emptyPaths.push(filePath);
       }
     } catch (err) {
-      console.error(`[DB Error] Reading courses from ${filePath}:`, err);
+      console.error(`[DB Error] Reading seed courses from ${filePath}:`, err);
     }
   }
 
-  // If one store has data while another was empty, synchronize the other immediately
-  if (candidateWithData) {
-    for (const emptyPath of emptyPaths) {
-      try {
-        const dir = path.dirname(emptyPath);
-        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(emptyPath, JSON.stringify(candidateWithData.data, null, 2), 'utf-8');
-      } catch {
-        // silent sync fallback
-      }
+  // 3. If persistent storage is configured and seed data was found, initialize the persistent store once
+  if (persistentPath && candidateWithData) {
+    try {
+      const dir = path.dirname(persistentPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
+      writeCoursesToDb(candidateWithData.data);
+      console.log(`[DB Init] Initialized persistent courses store from seed: ${candidateWithData.path}`);
+      return candidateWithData.data;
+    } catch (writeErr) {
+      console.error(`[DB Error] Failed to write initial seed to ${persistentPath}:`, writeErr);
+      return candidateWithData.data;
     }
+  }
+
+  if (candidateWithData) {
     return candidateWithData.data;
   }
 
@@ -630,13 +669,11 @@ export function checkCourseDependencies(courseId: number): CourseDependencies {
   let chaptersCount = 0;
   let topicsCount = 0;
 
-  const baseDirs = process.env.DATA_STORE_DIR
-    ? [process.env.DATA_STORE_DIR]
-    : [
-        path.join(process.cwd(), 'data'),
-        path.join(process.cwd(), 'frontend', 'data'),
-        path.join(process.cwd(), '..', 'data'),
-      ];
+  const baseDirs = storeBaseDirs(() => [
+    path.join(process.cwd(), 'data'),
+    path.join(process.cwd(), 'frontend', 'data'),
+    path.join(process.cwd(), '..', 'data'),
+  ]);
 
   // 1. Check chapters
   for (const bDir of baseDirs) {

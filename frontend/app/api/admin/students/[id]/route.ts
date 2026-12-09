@@ -1,32 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { productDisplayTitle, productTypeOf } from '@/lib/commerce/products';
 import { AuthDb } from '@/lib/auth/database';
 import { requireAdmin } from '@/lib/auth/serverAuth';
 import { getCommerceDb } from '@/lib/commerce/db';
 import { readCoursesFromDb } from '@/lib/db/courses';
-import fs from 'fs';
-import path from 'path';
+import { readTestAttemptsStrict } from '@/lib/db/test-attempts';
 
 export const dynamic = 'force-dynamic';
 
-function getStudentTestAttempts(studentId: number): any[] {
-  const cwd = process.cwd();
-  const candidates = [
-    path.join(cwd, 'data', 'test-attempts.json'),
-    path.join(cwd, 'frontend', 'data', 'test-attempts.json'),
-  ];
-
-  for (const p of candidates) {
-    try {
-      if (fs.existsSync(p)) {
-        const raw = fs.readFileSync(p, 'utf-8');
-        const attempts = JSON.parse(raw);
-        if (Array.isArray(attempts)) {
-          return attempts.filter((a) => Number(a.studentId) === studentId);
-        }
-      }
-    } catch {}
-  }
-  return [];
+/** This student's attempts from the authoritative store, or null when it cannot be read. */
+function getStudentTestAttempts(studentId: number): { attempts: any[] | null; storeStatus: string } {
+  const store = readTestAttemptsStrict();
+  if (!store.ok) return { attempts: null, storeStatus: store.reason };
+  return { attempts: (store.attempts as any[]).filter((a) => Number(a.studentId) === studentId), storeStatus: 'OK' };
 }
 
 export async function GET(
@@ -38,9 +24,10 @@ export async function GET(
 
   const { id } = await params;
   const studentId = Number(id);
-  const student = AuthDb.findUserById(studentId);
+  const student = Number.isInteger(studentId) && studentId > 0 ? AuthDb.findUserById(studentId) : null;
 
-  if (!student) {
+  // This module manages student accounts only (administrators are managed under ROLES).
+  if (!student || student.role !== 'STUDENT') {
     return NextResponse.json({ success: false, error: 'Student not found.' }, { status: 404 });
   }
 
@@ -61,7 +48,8 @@ export async function GET(
       return {
         id: r.id,
         courseId: r.course_id,
-        courseTitle: course?.title || `Course #${r.course_id}`,
+        courseTitle: productDisplayTitle(r.course_id, (id) => courseMap.get(id)?.title),
+        productType: productTypeOf(r.course_id),
         accessState: r.access_state,
         enrolledAt: r.enrolled_at,
         source: r.enrollment_source,
@@ -72,7 +60,7 @@ export async function GET(
   }
 
   // Get test attempts
-  const attempts = getStudentTestAttempts(studentId);
+  const { attempts, storeStatus: attemptStoreStatus } = getStudentTestAttempts(studentId);
 
   return NextResponse.json({
     success: true,
@@ -90,6 +78,7 @@ export async function GET(
       },
       enrollments,
       attempts,
+      attemptStoreStatus,
     },
   });
 }
@@ -104,38 +93,62 @@ export async function PUT(
   const { id } = await params;
   const studentId = Number(id);
 
+  // Only student accounts can be changed here (prevents editing/deactivating administrators).
+  const existing = Number.isInteger(studentId) && studentId > 0 ? AuthDb.findUserById(studentId) : null;
+  if (!existing || existing.role !== 'STUDENT') {
+    return NextResponse.json({ success: false, error: 'Student not found.' }, { status: 404 });
+  }
+
+  let body: any;
   try {
-    const body = await req.json();
-    const { isActive, fullName, mobileNumber, targetExam, revokeSessions } = body;
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ success: false, error: 'Invalid JSON body.' }, { status: 400 });
+  }
 
-    const updateFields: any = {};
-    if (typeof isActive === 'boolean') updateFields.isActive = isActive;
-    if (fullName && typeof fullName === 'string') updateFields.fullName = fullName.trim();
-    if (mobileNumber !== undefined) updateFields.mobileNumber = mobileNumber ? String(mobileNumber).trim() : null;
-    if (targetExam !== undefined) updateFields.targetExam = targetExam ? String(targetExam).trim() : null;
+  try {
+    const { isActive, fullName, mobileNumber, targetExam, revokeSessions } = body || {};
+    const profile: { fullName?: string; mobileNumber?: string | null; targetExam?: string | null } = {};
+    if (typeof fullName === 'string' && fullName.trim()) profile.fullName = fullName.trim().slice(0, 100);
+    if (mobileNumber !== undefined) profile.mobileNumber = mobileNumber ? String(mobileNumber).trim().slice(0, 20) : null;
+    if (targetExam !== undefined) profile.targetExam = targetExam ? String(targetExam).trim().slice(0, 50) : null;
 
-    const updated = AuthDb.updateUser(studentId, updateFields);
+    if (Object.keys(profile).length) AuthDb.updateUser(studentId, profile);
+    // AuthDb.updateUser ignores isActive; status changes go through setUserActive.
+    if (typeof isActive === 'boolean' && isActive !== existing.isActive) AuthDb.setUserActive(studentId, isActive);
+    const revoked = revokeSessions === true || isActive === false ? AuthDb.revokeAllUserSessions(studentId) : 0;
 
-    if (revokeSessions) {
-      AuthDb.revokeAllUserSessions(studentId);
-    }
+    const updated = AuthDb.findUserById(studentId)!;
+    AuthDb.logAdminActivity({
+      userId: auth.user.id,
+      action: 'UPDATE_STUDENT_ACCOUNT',
+      module: 'STUDENTS',
+      entityId: String(studentId),
+      details: JSON.stringify({
+        before: { fullName: existing.fullName, mobileNumber: existing.mobileNumber, targetExam: existing.targetExam, isActive: existing.isActive },
+        after: { fullName: updated.fullName, mobileNumber: updated.mobileNumber, targetExam: updated.targetExam, isActive: updated.isActive },
+        sessionsRevoked: revoked,
+      }),
+    });
 
-    // Audit Logging
-    try {
-      AuthDb.logAdminActivity({
-        userId: auth.user.id,
-        action: 'UPDATE_STUDENT_ACCOUNT',
-        module: 'STUDENTS',
-        entityId: String(studentId),
-        details: JSON.stringify(updateFields),
-      });
-    } catch {}
-
+    // Explicit fields only (never the password hash).
     return NextResponse.json({
       success: true,
-      data: updated,
+      data: {
+        id: updated.id,
+        fullName: updated.fullName,
+        email: updated.email,
+        mobileNumber: updated.mobileNumber,
+        role: updated.role,
+        targetExam: updated.targetExam,
+        isActive: updated.isActive,
+        createdAt: updated.createdAt,
+        updatedAt: updated.updatedAt,
+      },
+      sessionsRevoked: revoked,
     });
   } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    console.error('[AdminStudents] update failed:', err?.message);
+    return NextResponse.json({ success: false, error: 'Could not update the student account.' }, { status: 500 });
   }
 }

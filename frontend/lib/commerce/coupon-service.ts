@@ -135,7 +135,10 @@ export class CouponService {
     const applicableCourses: string[] = Array.isArray(row.applicable_courses)
       ? row.applicable_courses.map(String)
       : [];
-    if (applicableCourses.length > 0 && !applicableCourses.includes(String(params.courseId))) {
+    // Test-series products accept only coupons that name them explicitly ("TS:<id>"): an
+    // unrestricted course coupon is never silently extended to test series (owner decision pending).
+    const isTestSeriesProduct = /^TS:\d+$/.test(String(params.courseId));
+    if ((applicableCourses.length > 0 || isTestSeriesProduct) && !applicableCourses.includes(String(params.courseId))) {
       return {
         valid: false,
         code: rawCode,

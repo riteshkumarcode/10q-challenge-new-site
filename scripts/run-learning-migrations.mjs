@@ -5,16 +5,22 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { createRequire } from 'module';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
 
+// LEGACY TOOL (guarded, 2026-12-04): applies migrations/learning/*.sql directly, bypassing the registry.
 export async function runLearningMigrations() {
+  const { target: guardedTarget } = createRequire(import.meta.url)('./lib/legacy-db-tool-guard.js').guardLegacyDbTool({
+    tool: 'run-learning-migrations',
+    purpose: 'apply every migrations/learning/*.sql file in filename order to one PGlite directory',
+  });
   console.log('=== RUNNING LEARNING PROGRESS MIGRATIONS ON POSTGRESQL 16 ===\n');
 
   const { PGlite } = await import('@electric-sql/pglite');
-  const dataDir = path.join(projectRoot, 'database', 'pg_commerce_dev');
+  const dataDir = guardedTarget; // explicit LEGACY_DB_TOOL_TARGET (no default)
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
   }

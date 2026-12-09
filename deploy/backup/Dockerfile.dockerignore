@@ -1,0 +1,3 @@
+# Allow-list for the backup image build context: only the backup tool itself.
+**
+!scripts/backup/tenq-backup.js

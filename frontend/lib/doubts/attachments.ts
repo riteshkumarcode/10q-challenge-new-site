@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { mutableStoreRoot } from '../storage/runtime-store';
 import { DoubtAttachmentItem } from './types';
 import { getCommerceDb } from '@/lib/commerce/db';
 
@@ -28,17 +29,11 @@ export const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024; // 10 MB
 
 export function getDoubtAttachmentStorageDir(): string {
   const cwd = process.cwd();
-  const persistentDir = process.env.DATA_STORE_DIR;
-  const candidates = [
-    ...(persistentDir
-      ? [
-          path.join(persistentDir, 'storage', 'doubt_attachments'),
-          path.join(persistentDir, 'doubt_attachments'),
-        ]
-      : []),
-    path.join(cwd, 'storage', 'doubt_attachments'),
-    path.join(cwd, 'frontend', 'storage', 'doubt_attachments'),
-  ];
+  // Phase 3.1D: DATA_STORE_DIR, when configured, is the ONLY location; required in production.
+  const persistentDir = mutableStoreRoot('doubt attachments');
+  const candidates = persistentDir
+    ? [path.join(persistentDir, 'storage', 'doubt_attachments'), path.join(persistentDir, 'doubt_attachments')]
+    : [path.join(cwd, 'storage', 'doubt_attachments'), path.join(cwd, 'frontend', 'storage', 'doubt_attachments')];
 
   for (const dir of candidates) {
     if (fs.existsSync(dir)) return dir;

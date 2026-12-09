@@ -22,7 +22,7 @@ import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
 
 interface Coupon {
-  id: number;
+  id: string; // Phase 4.3: commerce.coupons UUID
   code: string;
   discountType: 'PERCENTAGE' | 'FLAT';
   discountValue: number;
@@ -63,7 +63,7 @@ export default function AdminCouponsPage() {
   const [formError, setFormError] = useState<string | null>(null);
 
   // Delete State
-  const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -179,7 +179,7 @@ export default function AdminCouponsPage() {
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async (id: string) => {
     setIsDeleting(true);
     setDeleteError(null);
     try {

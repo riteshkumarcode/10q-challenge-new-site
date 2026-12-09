@@ -107,15 +107,15 @@ export default function Register() {
             <div className="space-y-2.5 pt-3">
               <div className="flex items-center gap-2.5 text-xs text-slate-200">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Instant Access to Free Preview Lectures</span>
+                <span>Free Student Account</span>
               </div>
               <div className="flex items-center gap-2.5 text-xs text-slate-200">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Personal Performance &amp; Accuracy Dashboard</span>
+                <span>Scorecards &amp; Progress Tracking</span>
               </div>
               <div className="flex items-center gap-2.5 text-xs text-slate-200">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Direct Access to BITSian Mentors</span>
+                <span>Doubt Support for Enrolled Courses</span>
               </div>
             </div>
           </div>

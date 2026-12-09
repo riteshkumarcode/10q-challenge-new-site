@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export interface VideoRecord {
   id: number;
@@ -154,7 +155,12 @@ class VideoAsyncMutex {
 
 export const videoMutex = new VideoAsyncMutex();
 
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getVideoDataPaths(): string[] {
+  return storeFilePaths('videos.json', legacyGetVideoDataPaths);
+}
+
+function legacyGetVideoDataPaths(): string[] {
   const cwd = process.cwd();
   const persistentDir = process.env.DATA_STORE_DIR;
   const candidates = [
@@ -185,6 +191,9 @@ function getVideoDataPaths(): string[] {
 }
 
 export function readVideosFromDb(): VideoRecord[] {
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('videos.json')) return readStoreArrayStrict<VideoRecord>(getVideoDataPaths());
   const paths = getVideoDataPaths();
   for (const filePath of paths) {
     try {

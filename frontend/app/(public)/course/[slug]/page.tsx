@@ -1,8 +1,7 @@
-export const dynamic = 'force-dynamic';
-export const revalidate = 0;
+import { permanentRedirect } from 'next/navigation';
 
-import CourseDetail from '@/src/views/CourseDetail';
-
-export default function CourseDetailPage() {
-  return <CourseDetail />;
+// Obsolete duplicate course-detail URL — permanently redirects to the canonical /courses/[slug].
+export default async function LegacyCourseDetailRedirect({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  permanentRedirect(`/courses/${encodeURIComponent(slug)}`);
 }

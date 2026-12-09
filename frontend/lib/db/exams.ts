@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { readCoursesFromDb } from './courses';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export interface ExamRecord {
   id: number;
@@ -93,7 +94,12 @@ export const CANONICAL_DEFAULT_EXAMS: ExamRecord[] = [
 ];
 
 // Helper to determine persistent storage file paths
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getExamDataPaths(): string[] {
+  return storeFilePaths('exams.json', legacyGetExamDataPaths);
+}
+
+function legacyGetExamDataPaths(): string[] {
   const cwd = process.cwd();
   const persistentDir = process.env.DATA_STORE_DIR;
   const candidates = [
@@ -130,6 +136,9 @@ function getExamDataPaths(): string[] {
 
 // Read exams from disk with safe parsing & fallback initialization
 export function readExamsFromDb(): ExamRecord[] {
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('exams.json')) return readStoreArrayStrict<ExamRecord>(getExamDataPaths());
   const paths = getExamDataPaths();
   let candidateWithData: { path: string; data: ExamRecord[] } | null = null;
   let emptyPaths: string[] = [];

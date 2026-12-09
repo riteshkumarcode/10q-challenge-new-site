@@ -5,6 +5,7 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 async function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -133,7 +134,7 @@ async function runStudentTestSeriesTests() {
     const studentLogin = await probeUrl(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: TEST_CREDS.designatedStudent.password }),
     });
     assert(studentLogin.status === 200, 'Student authenticated successfully (HTTP 200)');
     assert(studentLogin.json?.user?.role === 'STUDENT', 'User role is STUDENT');

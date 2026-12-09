@@ -12,6 +12,7 @@ import {
   BlogDashboardMetrics,
 } from '@/lib/content/types';
 import { PreviewTokenService } from '@/lib/content/preview-token-service';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export const CANONICAL_CATEGORIES: BlogCategory[] = [
   { id: 'cat-bitsat', name: 'BITSAT', slug: 'bitsat', description: 'BITSAT preparation, syllabus, bonuses, and campus cutoff insights' },
@@ -181,7 +182,12 @@ function atomicWriteJson(filePath: string, data: any): void {
   }
 }
 
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getCandidatePaths(filename: string): string[] {
+  return storeFilePaths(filename, () => legacyCandidatePaths(filename));
+}
+
+function legacyCandidatePaths(filename: string): string[] {
   const cwd = process.cwd();
   const persistentDir = process.env.DATA_STORE_DIR;
   const candidates = [
@@ -209,8 +215,28 @@ function getCandidatePaths(filename: string): string[] {
 
 // ----------------- BLOG ARTICLES CRUD -----------------
 
+function normalizeBlogRecord(item: any): BlogRecord {
+  return {
+    ...item,
+    status: item.status || 'Published',
+    viewsCount: typeof item.viewsCount === 'number' ? item.viewsCount : 0,
+    tags: Array.isArray(item.tags) ? item.tags : [],
+    seo: item.seo || {
+      seoTitle: item.title,
+      metaDescription: item.excerpt,
+      canonicalUrl: `https://10qchallenge.in/blog/${item.slug}`,
+      robotsIndex: true,
+      robotsFollow: true,
+    },
+    revisions: Array.isArray(item.revisions) ? item.revisions : [],
+  };
+}
+
 export function readBlogsFromDb(): BlogRecord[] {
   const paths = getCandidatePaths('blogs.json');
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('blogs.json')) return readStoreArrayStrict<any>(paths).map(normalizeBlogRecord);
   for (const filePath of paths) {
     try {
       if (fs.existsSync(filePath)) {
@@ -252,8 +278,10 @@ export function writeBlogsToDb(items: BlogRecord[]): void {
     }
   }
 
-  // Also synchronize frontend/src/data/blogs.js for backward-compatible client bundles
+  // Also synchronize frontend/src/data/blogs.js for backward-compatible client bundles. Phase 3.1E:
+  // development without persistent storage ONLY — a running server never rewrites application source.
   try {
+    if (process.env.NODE_ENV === 'production' || mutableStoreRoot('blogs.json') !== null) return;
     const jsPath = path.join(process.cwd(), 'frontend', 'src', 'data', 'blogs.js');
     if (fs.existsSync(path.dirname(jsPath))) {
       const jsContent = `export const blogsData = ${JSON.stringify(items, null, 2)};\n`;
@@ -659,6 +687,9 @@ export function getBlogDashboardMetrics(): BlogDashboardMetrics {
 
 export function getCategories(): BlogCategory[] {
   const paths = getCandidatePaths('blog-categories.json');
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('blog-categories.json')) return readStoreArrayStrict<BlogCategory>(paths);
   for (const p of paths) {
     try {
       if (fs.existsSync(p)) {
@@ -683,6 +714,9 @@ export function saveCategories(items: BlogCategory[]): void {
 
 export function getAuthors(): BlogAuthor[] {
   const paths = getCandidatePaths('blog-authors.json');
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('blog-authors.json')) return readStoreArrayStrict<BlogAuthor>(paths);
   for (const p of paths) {
     try {
       if (fs.existsSync(p)) {
@@ -707,6 +741,8 @@ export function saveAuthors(items: BlogAuthor[]): void {
 
 export function getRedirects(): BlogRedirect[] {
   const paths = getCandidatePaths('blog-redirects.json');
+  // Phase 3.1E: corrupted persistent redirects throw instead of being replaced on the next write.
+  if (mutableStoreRoot('blog-redirects.json')) return readStoreArrayStrict<BlogRedirect>(paths);
   for (const p of paths) {
     try {
       if (fs.existsSync(p)) {

@@ -4,7 +4,7 @@ import { InvoiceService } from '@/lib/commerce/invoice-service';
 
 export async function POST(req: NextRequest) {
   try {
-    const auth = await requireAdmin(req);
+    const auth = await requireAdmin(req, 'INVOICES', 'BACKFILL_INVOICES');
     if (!auth.authenticated || !auth.user) {
       return NextResponse.json({ success: false, error: 'Unauthorized: Admin access required' }, { status: 403 });
     }

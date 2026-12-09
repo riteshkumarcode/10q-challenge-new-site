@@ -46,6 +46,14 @@ const MODULES = [
   'AUTH',
   'ORDERS',
   'INVOICES',
+  'EXAMS',
+  'CHAPTERS',
+  'TOPICS',
+  'TEST_SERIES',
+  'SETTINGS',
+  'RECYCLE_BIN',
+  'ROLES',
+  'STUDENTS',
 ];
 
 export default function AdminAuditLogsPage() {
@@ -54,6 +62,7 @@ export default function AdminAuditLogsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedModule, setSelectedModule] = useState('ALL');
+  const [changesOnly, setChangesOnly] = useState(false);
   const [selectedLog, setSelectedLog] = useState<AuditLogItem | null>(null);
 
   const fetchLogs = async () => {
@@ -61,6 +70,7 @@ export default function AdminAuditLogsPage() {
     try {
       let url = '/api/admin/audit-logs?limit=150';
       if (selectedModule !== 'ALL') url += `&module=${selectedModule}`;
+      if (changesOnly) url += '&kind=CHANGE';
       if (searchTerm.trim()) url += `&search=${encodeURIComponent(searchTerm.trim())}`;
 
       const res = await apiClient(url);
@@ -80,7 +90,7 @@ export default function AdminAuditLogsPage() {
 
   useEffect(() => {
     fetchLogs();
-  }, [selectedModule]);
+  }, [selectedModule, changesOnly]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,6 +172,11 @@ export default function AdminAuditLogsPage() {
           ))}
         </select>
 
+        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+          <input type="checkbox" checked={changesOnly} onChange={(e) => setChangesOnly(e.target.checked)} className="rounded border-slate-300" />
+          Detailed changes only
+        </label>
+
         <button
           type="submit"
           className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
@@ -216,6 +231,14 @@ export default function AdminAuditLogsPage() {
                       <span className="font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded text-[10px]">
                         {l.action}
                       </span>
+                      {(() => {
+                        try {
+                          const d = l.details ? JSON.parse(l.details) : null;
+                          if (!d || d.kind !== 'CHANGE') return null;
+                          const tone = d.result === 'SUCCESS' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : d.result === 'REJECTED' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-rose-50 text-rose-700 border-rose-200';
+                          return <span className={`ml-1.5 px-1.5 py-0.5 rounded border text-[10px] font-bold ${tone}`}>{d.result}</span>;
+                        } catch { return null; }
+                      })()}
                     </td>
                     <td className="py-3 px-4">
                       <span className="font-bold text-slate-600 text-[11px]">{l.module}</span>

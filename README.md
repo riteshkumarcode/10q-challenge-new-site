@@ -48,23 +48,22 @@ The 10Q Challenge platform is a high-performance EdTech platform built with a mo
 - .NET 8.0 SDK (optional for backend API)
 - Docker & Docker Compose (optional for containerized deployment)
 
-### A. Run Frontend Locally:
+### A. Run Locally (always from the repository root):
 ```bash
-# 1. Navigate to frontend directory
-cd frontend
-
-# 2. Install dependencies
+# 1. Install dependencies (root postinstall also installs frontend/)
 npm install
 
-# 3. Start development server
-npm run dev
+# 2. Start the development server FROM THE REPOSITORY ROOT, with DATA_STORE_DIR unset
+NODE_ENV=development node server.js
 ```
 Open **`http://localhost:3000`** in your browser.
 
-- **Demo Student Login**: Sign in as `student@10qchallenge.in` or click **Student Demo** on `/login`.
-- **Demo Admin CMS Login**: Sign in as `admin@10qchallenge.in` or click **Admin Demo** on `/login`.
+- Do **not** start the app from `frontend/` (`npm run dev` there is refused): from that directory the server would resolve a quarantined login database. See **[LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md)** for `DATA_STORE_DIR`, PowerShell commands and production-build serving.
+- There are no shared demo logins. Administrators are created with `scripts/bootstrap-admin.js` and given a role explicitly with `scripts/assign-admin-role.js`. Test suites use generated credentials (`scripts/lib/test-credentials.js`).
 
 ### B. Run Full Stack with Docker:
+> **SUPERSEDED (Phase 4.6).** The root `docker-compose.yml` has been removed from this release and the commands below no longer apply. Production runs on the Hostinger VPS from `deploy/docker-compose.production.yml` (Caddy + Next.js + PostgreSQL 16). Start at **[deploy/README.md](deploy/README.md)** and follow **[deploy/docs/DEPLOYMENT_RUNBOOK.md](deploy/docs/DEPLOYMENT_RUNBOOK.md)**.
+
 ```bash
 docker-compose up --build -d
 ```
@@ -75,6 +74,8 @@ docker-compose up --build -d
 ---
 
 ## 4. Database Setup & Migrations
+
+> **SUPERSEDED (Phase 4.6).** The production database is PostgreSQL 16, initialized only through the audited operator tool — see **[deploy/docs/INITIALIZATION.md](deploy/docs/INITIALIZATION.md)** and **[deploy/docs/DATABASE_ROLES.md](deploy/docs/DATABASE_ROLES.md)**. The SQL Server instructions below are historical; the `sa` password shown is a public placeholder and must never be used.
 
 To apply database tables and seed data to SQL Server:
 ```sql

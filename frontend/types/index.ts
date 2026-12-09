@@ -210,6 +210,9 @@ export interface User {
   role: 'STUDENT' | 'ADMIN' | 'FACULTY' | string;
   targetExam?: string;
   avatarUrl?: string;
+  /** Administrators only: permission role and its module permissions (mirrors server enforcement). */
+  adminRole?: string | null;
+  permissions?: Record<string, Array<'read' | 'create' | 'update' | 'delete'>>;
 }
 
 export interface Coupon {

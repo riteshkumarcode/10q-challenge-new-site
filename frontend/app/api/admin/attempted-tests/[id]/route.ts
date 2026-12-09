@@ -1,28 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/serverAuth';
-import fs from 'fs';
-import path from 'path';
+import { readTestAttemptsStrict } from '@/lib/db/test-attempts';
 
 export const dynamic = 'force-dynamic';
 
-function readAttempts(): any[] {
-  const cwd = process.cwd();
-  const candidates = [
-    path.join(cwd, 'data', 'test-attempts.json'),
-    path.join(cwd, 'frontend', 'data', 'test-attempts.json'),
-  ];
-
-  for (const p of candidates) {
-    try {
-      if (fs.existsSync(p)) {
-        const raw = fs.readFileSync(p, 'utf-8');
-        const attempts = JSON.parse(raw);
-        if (Array.isArray(attempts)) return attempts;
-      }
-    } catch {}
-  }
-  return [];
-}
 
 export async function GET(
   req: NextRequest,
@@ -32,8 +13,14 @@ export async function GET(
   if (!auth.authenticated || !auth.user) return auth.errorResponse!;
 
   const { id } = await params;
-  const attempts = readAttempts();
-  const found = attempts.find((a) => a.id === id);
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(id)) {
+    return NextResponse.json({ success: false, error: 'Invalid attempt ID.' }, { status: 400 });
+  }
+  const store = readTestAttemptsStrict();
+  if (!store.ok) {
+    return NextResponse.json({ success: false, storeStatus: store.reason, error: store.message }, { status: 503 });
+  }
+  const found = store.attempts.find((a: any) => a.id === id);
 
   if (!found) {
     return NextResponse.json({ success: false, error: 'Attempt record not found.' }, { status: 404 });

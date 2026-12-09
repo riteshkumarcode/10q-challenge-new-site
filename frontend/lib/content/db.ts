@@ -9,7 +9,9 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import { selectPostgresEngine } from '../db-engine-policy';
+import { mutableStoreRoot, RuntimeStoreUnavailableError } from '../storage/runtime-store';
 
+import { postgresPoolTarget } from '../db-tls';
 let pgliteInstance: any = null;
 let pgPoolInstance: any = null;
 let schemaInitialized = false;
@@ -18,6 +20,22 @@ let schemaInitPromise: Promise<void> | null = null;
 export interface ContentDbClient {
   query<T = any>(sql: string, params?: any[]): Promise<{ rows: T[]; rowCount: number }>;
   transaction<T>(fn: (client: ContentDbClient) => Promise<T>): Promise<T>;
+}
+
+/**
+ * Executes a whole multi-statement DDL script. On external PostgreSQL the script is sent as
+ * ONE simple-protocol query; node-postgres then resolves to an ARRAY of results, which the
+ * row-mapping pool wrapper cannot read (res.rows is undefined). DDL results are unused, so run
+ * it on the pool directly. Never split on ';' (scripts may contain $$ blocks).
+ */
+async function executeContentScript(client: ContentDbClient, sql: string): Promise<void> {
+  if (pgliteInstance && typeof pgliteInstance.exec === 'function') {
+    await pgliteInstance.exec(sql);
+  } else if (pgPoolInstance) {
+    await pgPoolInstance.query(sql);
+  } else {
+    await client.query(sql);
+  }
 }
 
 /**
@@ -38,6 +56,7 @@ export async function ensureContentSchema(client: ContentDbClient): Promise<void
       const candidatePaths = [
         path.join(process.cwd(), 'migrations', 'content', '01_blog_cms_schema.sql'),
         path.join(process.cwd(), '..', 'migrations', 'content', '01_blog_cms_schema.sql'),
+        path.join(process.cwd(), 'frontend', 'migrations', 'content', '01_blog_cms_schema.sql'),
       ];
       let migrationSql = '';
       for (const p of candidatePaths) {
@@ -47,13 +66,11 @@ export async function ensureContentSchema(client: ContentDbClient): Promise<void
         }
       }
 
-      if (migrationSql) {
-        if (pgliteInstance && typeof pgliteInstance.exec === 'function') {
-          await pgliteInstance.exec(migrationSql);
-        } else {
-          await client.query(migrationSql);
-        }
+      // Phase 4.2: a missing migration file is a packaging defect. Fail visibly (never skip silently).
+      if (!migrationSql) {
+        throw new Error('Content schema migration migrations/content/01_blog_cms_schema.sql was not found in the application package; content.blogs cannot be created.');
       }
+      await executeContentScript(client, migrationSql);
     }
 
     // Ensure preview tokens table exists even if content.blogs was created earlier
@@ -76,11 +93,7 @@ export async function ensureContentSchema(client: ContentDbClient): Promise<void
         CREATE INDEX IF NOT EXISTS idx_preview_tokens_blog ON content.blog_preview_tokens(blog_id);
         CREATE INDEX IF NOT EXISTS idx_preview_tokens_validity ON content.blog_preview_tokens(token_hash, expires_at) WHERE revoked_at IS NULL;
       `;
-      if (pgliteInstance && typeof pgliteInstance.exec === 'function') {
-        await pgliteInstance.exec(previewTableSql);
-      } else {
-        await client.query(previewTableSql);
-      }
+      await executeContentScript(client, previewTableSql);
     }
 
     // Never mark a schema-less database as initialised (e.g. migration file not found).
@@ -114,23 +127,11 @@ export async function getContentDb(): Promise<ContentDbClient> {
       const { Pool } = await import('pg');
       // Re-check after the await: concurrent first calls must share one pool.
       if (!pgPoolInstance) {
-      const isLocalhost = databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1');
-      let sslConfig: any = false;
-      if (!isLocalhost) {
-        const caCert =
-          process.env.DATABASE_SSL_CA ||
-          (process.env.PGSSLROOTCERT && fs.existsSync(process.env.PGSSLROOTCERT)
-            ? fs.readFileSync(process.env.PGSSLROOTCERT, 'utf8')
-            : null);
-        const rejectUnauthorized = process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'false' ? false : true;
-        sslConfig = {
-          rejectUnauthorized,
-          ...(caCert ? { ca: caCert } : {}),
-        };
-      }
+      // Phase 4.2: verified TLS for every non-loopback host (see lib/db-tls.ts).
+      const tlsTarget = postgresPoolTarget(databaseUrl);
       pgPoolInstance = new Pool({
-        connectionString: databaseUrl,
-        ssl: sslConfig,
+        connectionString: tlsTarget.connectionString,
+        ssl: tlsTarget.ssl,
         max: 10,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 10000,
@@ -178,7 +179,14 @@ export async function getContentDb(): Promise<ContentDbClient> {
     // Re-check after the await: concurrent first calls must never open more than one
     // PGlite engine on the same data directory.
     if (!pgliteInstance) {
-    const baseDir = process.env.CONTENT_DATA_STORE_DIR || process.env.DATA_STORE_DIR || process.cwd();
+    // Phase 3.1E: one authoritative storage root. Production requires DATA_STORE_DIR (throws
+    // otherwise); a CONTENT_DATA_STORE_DIR override must equal it in production.
+    const storeRoot = mutableStoreRoot('content (PGlite)');
+    const override = process.env.CONTENT_DATA_STORE_DIR?.trim();
+    if (override && process.env.NODE_ENV === 'production' && storeRoot && path.resolve(override) !== storeRoot) {
+      throw new RuntimeStoreUnavailableError('CONTENT_DATA_STORE_DIR differs from DATA_STORE_DIR; production uses one storage root.');
+    }
+    const baseDir = override || storeRoot || process.cwd();
     const dataDir = path.join(baseDir, 'database', 'pg_content_dev');
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });

@@ -4,6 +4,8 @@ import { readCoursesFromDb } from './courses';
 import { readSubjectsFromDb, isSubjectAssignedToCourse } from './subjects';
 import { readChaptersFromDb } from './chapters';
 import { readTopicsFromDb } from './topics';
+import { readJsonArrayUnion } from './dependency-scan';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export type QuestionType = 'objective' | 'numerical';
 export type DifficultyLevel = 'Low' | 'Medium' | 'High';
@@ -143,7 +145,12 @@ export const CANONICAL_DEFAULT_QUESTIONS: QuestionRecord[] = [
 ];
 
 // Helper to determine persistent storage file paths for questions
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getQuestionDataPaths(): string[] {
+  return storeFilePaths('questions.json', legacyGetQuestionDataPaths);
+}
+
+function legacyGetQuestionDataPaths(): string[] {
   const cwd = process.cwd();
   const persistentDir = process.env.DATA_STORE_DIR;
   const candidates = [
@@ -231,6 +238,9 @@ async function acquireFileLock(lockName: string, timeoutMs = 8000): Promise<() =
 
 // Read questions from disk with multi-path fallback and dual-mirroring synchronization
 export function readQuestionsFromDb(): QuestionRecord[] {
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('questions.json')) return readStoreArrayStrict<QuestionRecord>(getQuestionDataPaths());
   const paths = getQuestionDataPaths();
   let candidateWithData: { path: string; data: QuestionRecord[] } | null = null;
   let emptyPaths: string[] = [];
@@ -451,205 +461,272 @@ export function getQuestionById(id: number): QuestionRecord | null {
 }
 
 // Create new question with full academic hierarchy validation & concurrency protection
+export interface QuestionInput {
+  questionType: QuestionType;
+  courseId?: number;
+  subjectId: number;
+  chapterId: number;
+  topicId?: number;
+  examId?: number;
+  questionContent: string;
+  optionA?: string;
+  optionB?: string;
+  optionC?: string;
+  optionD?: string;
+  correctOption?: CorrectOption;
+  rangeFrom?: number | string;
+  rangeTo?: number | string;
+  tolerance?: number | string;
+  marks?: number;
+  negativeMarks?: number;
+  explanation?: string;
+  difficulty?: DifficultyLevel;
+  orderNumber?: number;
+  isActive?: boolean;
+}
+
+/**
+ * Validates a question payload against the academic hierarchy and type rules and builds the record
+ * (sanitised) without writing. Shared by createQuestion and bulkCreateQuestions so both enforce
+ * exactly the same rules. `all` is the current question list (used for the next ID and order).
+ */
+export function buildValidatedQuestion(
+  data: QuestionInput,
+  all: QuestionRecord[],
+  user: string,
+  now: string
+): { success: true; question: QuestionRecord } | { success: false; error: string } {
+  const questionType = data.questionType;
+  if (questionType !== 'objective' && questionType !== 'numerical') {
+    return { success: false, error: 'Question Type must be either "objective" or "numerical".' };
+  }
+
+  const subjectId = Number(data.subjectId);
+  const chapterId = Number(data.chapterId);
+  const questionContent = String(data.questionContent || '').trim();
+
+  if (!subjectId || isNaN(subjectId)) {
+    return { success: false, error: 'Subject is required.' };
+  }
+  if (!chapterId || isNaN(chapterId)) {
+    return { success: false, error: 'Chapter is required.' };
+  }
+  if (!questionContent) {
+    return { success: false, error: 'Question Content is required.' };
+  }
+
+  // 1. Academic Hierarchy: Course validation (if provided)
+  let targetCourseId = data.courseId !== undefined && data.courseId !== null ? Number(data.courseId) : undefined;
+  let course: any = undefined;
+  if (targetCourseId && !isNaN(targetCourseId)) {
+    const courses = readCoursesFromDb();
+    course = courses.find((c) => Number(c.id) === targetCourseId);
+    if (!course) {
+      return { success: false, error: `Course with ID ${targetCourseId} does not exist.` };
+    }
+  }
+
+  // 2. Verify that Subject exists
+  const subjects = readSubjectsFromDb();
+  const subject = subjects.find((s) => Number(s.id) === subjectId);
+  if (!subject) {
+    return { success: false, error: `Subject with ID ${subjectId} does not exist.` };
+  }
+
+  // 3. Verify Subject assignment to Course
+  if (targetCourseId && course) {
+    const isAssigned = isSubjectAssignedToCourse(targetCourseId, subjectId);
+    if (!isAssigned) {
+      return {
+        success: false,
+        error: `Subject '${subject.subjectName}' is not assigned to course '${course.title}'.`,
+      };
+    }
+  }
+
+  // 4. Verify that Chapter exists
+  const chapters = readChaptersFromDb();
+  const chapter = chapters.find((ch) => Number(ch.id) === chapterId);
+  if (!chapter) {
+    return { success: false, error: `Chapter with ID ${chapterId} does not exist.` };
+  }
+
+  // 5. Verify that Chapter belongs to the selected Subject
+  if (Number(chapter.subjectId) !== subjectId) {
+    return {
+      success: false,
+      error: `Chapter '${chapter.chapterName}' belongs to a different subject. Please select a valid chapter for '${subject.subjectName}'.`,
+    };
+  }
+
+  // 6. Verify Chapter belongs to Course (if Chapter has courseId)
+  if (targetCourseId && course) {
+    if (chapter.courseId && Number(chapter.courseId) !== targetCourseId) {
+      return {
+        success: false,
+        error: `Chapter '${chapter.chapterName}' does not belong to course '${course.title}'.`,
+      };
+    }
+  } else if (chapter.courseId) {
+    targetCourseId = Number(chapter.courseId);
+  }
+
+  // 7. Academic Hierarchy: Topic validation (if provided)
+  let targetTopicId = data.topicId !== undefined && data.topicId !== null ? Number(data.topicId) : undefined;
+  if (targetTopicId && !isNaN(targetTopicId)) {
+    const topics = readTopicsFromDb();
+    const topic = topics.find((t) => Number(t.id) === targetTopicId);
+    if (!topic) {
+      return { success: false, error: `Topic with ID ${targetTopicId} does not exist.` };
+    }
+    if (Number(topic.chapterId) !== chapterId) {
+      return {
+        success: false,
+        error: `Topic '${topic.topicName}' does not belong to chapter '${chapter.chapterName}'.`,
+      };
+    }
+  }
+
+  const difficultyRaw = String(data.difficulty ?? '').trim();
+  const difficultyMatch = (['Low', 'Medium', 'High'] as DifficultyLevel[]).find((d) => d.toLowerCase() === difficultyRaw.toLowerCase());
+  if (difficultyRaw && !difficultyMatch) {
+    return { success: false, error: 'Difficulty must be Low, Medium or High.' };
+  }
+  const difficulty: DifficultyLevel = difficultyMatch || 'Medium';
+
+  // 6. Type-specific validation
+  if (questionType === 'objective') {
+    const optionA = String(data.optionA || '').trim();
+    const optionB = String(data.optionB || '').trim();
+    const optionC = String(data.optionC || '').trim();
+    const optionD = String(data.optionD || '').trim();
+    const correctOption = String(data.correctOption || '').toUpperCase() as CorrectOption;
+
+    if (!optionA || !optionB || !optionC || !optionD) {
+      return { success: false, error: 'All 4 options (Option A, B, C, D) are required for objective questions.' };
+    }
+
+    if (!['A', 'B', 'C', 'D'].includes(correctOption)) {
+      return { success: false, error: 'Exactly one valid correct answer option (A, B, C, or D) must be selected.' };
+    }
+  } else if (questionType === 'numerical') {
+    if (data.rangeFrom === undefined || data.rangeFrom === null || String(data.rangeFrom).trim() === '') {
+      return { success: false, error: 'Range From value is required for numerical questions.' };
+    }
+    if (data.rangeTo === undefined || data.rangeTo === null || String(data.rangeTo).trim() === '') {
+      return { success: false, error: 'Range To value is required for numerical questions.' };
+    }
+
+    const numFrom = Number(data.rangeFrom);
+    const numTo = Number(data.rangeTo);
+
+    if (isNaN(numFrom) || isNaN(numTo)) {
+      return { success: false, error: 'Range From and Range To must be valid numeric values.' };
+    }
+
+    if (numFrom > numTo) {
+      return { success: false, error: 'Range From cannot be greater than Range To.' };
+    }
+  }
+
+  const newId = all.length > 0 ? Math.max(...all.map((q) => Number(q.id) || 0)) + 1 : 1;
+
+  const newQuestion: QuestionRecord = {
+    id: newId,
+    questionType,
+    courseId: targetCourseId,
+    subjectId,
+    chapterId,
+    topicId: targetTopicId,
+    examId: data.examId ? Number(data.examId) : undefined,
+    questionContent: sanitizeHtml(questionContent),
+    optionA: data.optionA ? sanitizeHtml(data.optionA) : undefined,
+    optionB: data.optionB ? sanitizeHtml(data.optionB) : undefined,
+    optionC: data.optionC ? sanitizeHtml(data.optionC) : undefined,
+    optionD: data.optionD ? sanitizeHtml(data.optionD) : undefined,
+    correctOption: data.correctOption ? (String(data.correctOption).toUpperCase() as CorrectOption) : undefined,
+    rangeFrom: data.rangeFrom !== undefined ? String(data.rangeFrom).trim() : undefined,
+    rangeTo: data.rangeTo !== undefined ? String(data.rangeTo).trim() : undefined,
+    tolerance: data.tolerance !== undefined ? String(data.tolerance).trim() : undefined,
+    marks: data.marks !== undefined ? Number(data.marks) : 3,
+    negativeMarks: data.negativeMarks !== undefined ? Number(data.negativeMarks) : -1,
+    explanation: data.explanation ? sanitizeHtml(data.explanation) : '',
+    difficulty,
+    orderNumber: Number(data.orderNumber) || (all.filter((q) => q.questionType === questionType).length + 1),
+    isActive: data.isActive !== undefined ? Boolean(data.isActive) : true,
+    createdAt: now,
+    updatedAt: now,
+    createdBy: user,
+    updatedBy: user,
+  };
+
+  return { success: true, question: newQuestion };
+}
+
 export async function createQuestion(
-  data: {
-    questionType: QuestionType;
-    courseId?: number;
-    subjectId: number;
-    chapterId: number;
-    topicId?: number;
-    examId?: number;
-    questionContent: string;
-    optionA?: string;
-    optionB?: string;
-    optionC?: string;
-    optionD?: string;
-    correctOption?: CorrectOption;
-    rangeFrom?: number | string;
-    rangeTo?: number | string;
-    tolerance?: number | string;
-    marks?: number;
-    negativeMarks?: number;
-    explanation?: string;
-    difficulty?: DifficultyLevel;
-    orderNumber?: number;
-    isActive?: boolean;
-  },
+  data: QuestionInput,
   user = 'Administrator'
 ): Promise<{ success: boolean; question?: QuestionRecord; error?: string }> {
   return questionMutex.run(async () => {
     let releaseLock: (() => Promise<void>) | null = null;
     try {
       releaseLock = await acquireFileLock('questions');
-
-      const questionType = data.questionType;
-      if (questionType !== 'objective' && questionType !== 'numerical') {
-        return { success: false, error: 'Question Type must be either "objective" or "numerical".' };
-      }
-
-      const subjectId = Number(data.subjectId);
-      const chapterId = Number(data.chapterId);
-      const questionContent = String(data.questionContent || '').trim();
-
-      if (!subjectId || isNaN(subjectId)) {
-        return { success: false, error: 'Subject is required.' };
-      }
-      if (!chapterId || isNaN(chapterId)) {
-        return { success: false, error: 'Chapter is required.' };
-      }
-      if (!questionContent) {
-        return { success: false, error: 'Question Content is required.' };
-      }
-
-      // 1. Academic Hierarchy: Course validation (if provided)
-      let targetCourseId = data.courseId !== undefined && data.courseId !== null ? Number(data.courseId) : undefined;
-      let course: any = undefined;
-      if (targetCourseId && !isNaN(targetCourseId)) {
-        const courses = readCoursesFromDb();
-        course = courses.find((c) => Number(c.id) === targetCourseId);
-        if (!course) {
-          return { success: false, error: `Course with ID ${targetCourseId} does not exist.` };
-        }
-      }
-
-      // 2. Verify that Subject exists
-      const subjects = readSubjectsFromDb();
-      const subject = subjects.find((s) => Number(s.id) === subjectId);
-      if (!subject) {
-        return { success: false, error: `Subject with ID ${subjectId} does not exist.` };
-      }
-
-      // 3. Verify Subject assignment to Course
-      if (targetCourseId && course) {
-        const isAssigned = isSubjectAssignedToCourse(targetCourseId, subjectId);
-        if (!isAssigned) {
-          return {
-            success: false,
-            error: `Subject '${subject.subjectName}' is not assigned to course '${course.title}'.`,
-          };
-        }
-      }
-
-      // 4. Verify that Chapter exists
-      const chapters = readChaptersFromDb();
-      const chapter = chapters.find((ch) => Number(ch.id) === chapterId);
-      if (!chapter) {
-        return { success: false, error: `Chapter with ID ${chapterId} does not exist.` };
-      }
-
-      // 5. Verify that Chapter belongs to the selected Subject
-      if (Number(chapter.subjectId) !== subjectId) {
-        return {
-          success: false,
-          error: `Chapter '${chapter.chapterName}' belongs to a different subject. Please select a valid chapter for '${subject.subjectName}'.`,
-        };
-      }
-
-      // 6. Verify Chapter belongs to Course (if Chapter has courseId)
-      if (targetCourseId && course) {
-        if (chapter.courseId && Number(chapter.courseId) !== targetCourseId) {
-          return {
-            success: false,
-            error: `Chapter '${chapter.chapterName}' does not belong to course '${course.title}'.`,
-          };
-        }
-      } else if (chapter.courseId) {
-        targetCourseId = Number(chapter.courseId);
-      }
-
-      // 7. Academic Hierarchy: Topic validation (if provided)
-      let targetTopicId = data.topicId !== undefined && data.topicId !== null ? Number(data.topicId) : undefined;
-      if (targetTopicId && !isNaN(targetTopicId)) {
-        const topics = readTopicsFromDb();
-        const topic = topics.find((t) => Number(t.id) === targetTopicId);
-        if (!topic) {
-          return { success: false, error: `Topic with ID ${targetTopicId} does not exist.` };
-        }
-        if (Number(topic.chapterId) !== chapterId) {
-          return {
-            success: false,
-            error: `Topic '${topic.topicName}' does not belong to chapter '${chapter.chapterName}'.`,
-          };
-        }
-      }
-
-      const difficulty: DifficultyLevel = (data.difficulty as DifficultyLevel) || 'Medium';
-
-      // 6. Type-specific validation
-      if (questionType === 'objective') {
-        const optionA = String(data.optionA || '').trim();
-        const optionB = String(data.optionB || '').trim();
-        const optionC = String(data.optionC || '').trim();
-        const optionD = String(data.optionD || '').trim();
-        const correctOption = String(data.correctOption || '').toUpperCase() as CorrectOption;
-
-        if (!optionA || !optionB || !optionC || !optionD) {
-          return { success: false, error: 'All 4 options (Option A, B, C, D) are required for objective questions.' };
-        }
-
-        if (!['A', 'B', 'C', 'D'].includes(correctOption)) {
-          return { success: false, error: 'Exactly one valid correct answer option (A, B, C, or D) must be selected.' };
-        }
-      } else if (questionType === 'numerical') {
-        if (data.rangeFrom === undefined || data.rangeFrom === null || String(data.rangeFrom).trim() === '') {
-          return { success: false, error: 'Range From value is required for numerical questions.' };
-        }
-        if (data.rangeTo === undefined || data.rangeTo === null || String(data.rangeTo).trim() === '') {
-          return { success: false, error: 'Range To value is required for numerical questions.' };
-        }
-
-        const numFrom = Number(data.rangeFrom);
-        const numTo = Number(data.rangeTo);
-
-        if (isNaN(numFrom) || isNaN(numTo)) {
-          return { success: false, error: 'Range From and Range To must be valid numeric values.' };
-        }
-
-        if (numFrom > numTo) {
-          return { success: false, error: 'Range From cannot be greater than Range To.' };
-        }
-      }
-
       const all = readQuestionsFromDb();
-      const newId = all.length > 0 ? Math.max(...all.map((q) => Number(q.id) || 0)) + 1 : 1;
-      const now = new Date().toISOString();
-
-      const newQuestion: QuestionRecord = {
-        id: newId,
-        questionType,
-        courseId: targetCourseId,
-        subjectId,
-        chapterId,
-        topicId: targetTopicId,
-        examId: data.examId ? Number(data.examId) : undefined,
-        questionContent: sanitizeHtml(questionContent),
-        optionA: data.optionA ? sanitizeHtml(data.optionA) : undefined,
-        optionB: data.optionB ? sanitizeHtml(data.optionB) : undefined,
-        optionC: data.optionC ? sanitizeHtml(data.optionC) : undefined,
-        optionD: data.optionD ? sanitizeHtml(data.optionD) : undefined,
-        correctOption: data.correctOption ? (String(data.correctOption).toUpperCase() as CorrectOption) : undefined,
-        rangeFrom: data.rangeFrom !== undefined ? String(data.rangeFrom).trim() : undefined,
-        rangeTo: data.rangeTo !== undefined ? String(data.rangeTo).trim() : undefined,
-        tolerance: data.tolerance !== undefined ? String(data.tolerance).trim() : undefined,
-        marks: data.marks !== undefined ? Number(data.marks) : 3,
-        negativeMarks: data.negativeMarks !== undefined ? Number(data.negativeMarks) : -1,
-        explanation: data.explanation ? sanitizeHtml(data.explanation) : '',
-        difficulty,
-        orderNumber: Number(data.orderNumber) || (all.filter((q) => q.questionType === questionType).length + 1),
-        isActive: data.isActive !== undefined ? Boolean(data.isActive) : true,
-        createdAt: now,
-        updatedAt: now,
-        createdBy: user,
-        updatedBy: user,
-      };
-
-      all.push(newQuestion);
+      const built = buildValidatedQuestion(data, all, user, new Date().toISOString());
+      if (!built.success) return { success: false, error: built.error };
+      all.push(built.question);
       writeQuestionsToDb(all);
-
-      return { success: true, question: newQuestion };
+      return { success: true, question: built.question };
     } catch (err: any) {
       console.error('[createQuestion Exception]', err);
       return { success: false, error: err?.message || 'Failed to create question.' };
+    } finally {
+      if (releaseLock) await releaseLock();
+    }
+  });
+}
+
+const normaliseQuestionText = (v: unknown) => String(v ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * All-or-nothing bulk import. Every row is validated with buildValidatedQuestion plus duplicate
+ * detection (same normalised text in the same chapter, against the bank and within the file).
+ * If ANY row fails, nothing is written and every row error is returned. dryRun validates only.
+ */
+export async function bulkCreateQuestions(
+  rows: QuestionInput[],
+  user = 'Administrator',
+  opts: { dryRun?: boolean } = {}
+): Promise<{ success: boolean; written: boolean; created: QuestionRecord[]; errors: { row: number; error: string }[] }> {
+  return questionMutex.run(async () => {
+    let releaseLock: (() => Promise<void>) | null = null;
+    try {
+      releaseLock = await acquireFileLock('questions');
+      const all = readQuestionsFromDb();
+      const working = [...all];
+      const now = new Date().toISOString();
+      const seen = new Map<string, string>();
+      for (const q of all) seen.set(`${Number(q.chapterId)}|${normaliseQuestionText(q.questionContent)}`, `existing question #${q.id}`);
+      const created: QuestionRecord[] = [];
+      const errors: { row: number; error: string }[] = [];
+      rows.forEach((data, i) => {
+        const rowNo = i + 1;
+        const built = buildValidatedQuestion(data, working, user, now);
+        if (!built.success) { errors.push({ row: rowNo, error: built.error }); return; }
+        const key = `${Number(built.question.chapterId)}|${normaliseQuestionText(data.questionContent)}`;
+        const dup = seen.get(key);
+        if (dup) { errors.push({ row: rowNo, error: `Duplicate question: same text in the same chapter as ${dup}.` }); return; }
+        seen.set(key, `row ${rowNo}`);
+        working.push(built.question);
+        created.push(built.question);
+      });
+      if (errors.length > 0) return { success: false, written: false, created: [], errors };
+      if (opts.dryRun || created.length === 0) return { success: true, written: false, created, errors };
+      writeQuestionsToDb(working);
+      return { success: true, written: true, created, errors };
+    } catch (err: any) {
+      console.error('[bulkCreateQuestions Exception]', err);
+      return { success: false, written: false, created: [], errors: [{ row: 0, error: 'Import failed; no questions were written.' }] };
     } finally {
       if (releaseLock) await releaseLock();
     }
@@ -759,6 +836,9 @@ export async function updateQuestion(
         }
       }
 
+      if (data.difficulty !== undefined && data.difficulty !== null && String(data.difficulty).trim() !== '' && !['low', 'medium', 'high'].includes(String(data.difficulty).trim().toLowerCase())) {
+        return { success: false, error: 'Difficulty must be Low, Medium or High.' };
+      }
       const updated: QuestionRecord = {
         ...existing,
         courseId: targetCourseId,
@@ -778,7 +858,7 @@ export async function updateQuestion(
         marks: data.marks !== undefined ? Number(data.marks) : existing.marks,
         negativeMarks: data.negativeMarks !== undefined ? Number(data.negativeMarks) : existing.negativeMarks,
         explanation: data.explanation !== undefined ? sanitizeHtml(data.explanation) : existing.explanation,
-        difficulty: (data.difficulty as DifficultyLevel) || existing.difficulty,
+        difficulty: (['Low', 'Medium', 'High'] as DifficultyLevel[]).find((d) => d.toLowerCase() === String(data.difficulty ?? '').trim().toLowerCase()) || existing.difficulty,
         orderNumber: data.orderNumber !== undefined ? Number(data.orderNumber) : existing.orderNumber,
         isActive: data.isActive !== undefined ? Boolean(data.isActive) : existing.isActive,
         updatedAt: new Date().toISOString(),
@@ -811,27 +891,8 @@ export function getQuestionDependencies(questionId: number): {
 
   // 1. Check all Test Series papers and version archives
   try {
-    const cwd = process.cwd();
-    const candidatePaths = [
-      path.join(cwd, 'data', 'test-series.json'),
-      path.join(cwd, 'frontend', 'data', 'test-series.json'),
-      path.join(cwd, '..', 'data', 'test-series.json'),
-    ];
-    let tests: any[] = [];
-    for (const p of candidatePaths) {
-      if (fs.existsSync(p)) {
-        try {
-          const raw = fs.readFileSync(p, 'utf-8');
-          if (raw.trim()) {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              tests = parsed;
-              break;
-            }
-          }
-        } catch {}
-      }
-    }
+    // Union of every store location (DATA_STORE_DIR first) so production references are never missed.
+    const tests: any[] = readJsonArrayUnion('test-series.json');
 
     for (const test of tests) {
       const inCurrent = Array.isArray(test.questionIds) && test.questionIds.map(Number).includes(qId);
@@ -852,27 +913,7 @@ export function getQuestionDependencies(questionId: number): {
   // 2. Check student test attempts
   let attemptsCount = 0;
   try {
-    const cwd = process.cwd();
-    const attemptPaths = [
-      path.join(cwd, 'data', 'test-attempts.json'),
-      path.join(cwd, 'frontend', 'data', 'test-attempts.json'),
-      path.join(cwd, '..', 'data', 'test-attempts.json'),
-    ];
-    let attempts: any[] = [];
-    for (const p of attemptPaths) {
-      if (fs.existsSync(p)) {
-        try {
-          const raw = fs.readFileSync(p, 'utf-8');
-          if (raw.trim()) {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              attempts = parsed;
-              break;
-            }
-          }
-        } catch {}
-      }
-    }
+    const attempts: any[] = readJsonArrayUnion('test-attempts.json');
 
     for (const att of attempts) {
       let isReferenced = false;

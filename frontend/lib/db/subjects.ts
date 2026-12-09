@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { readCoursesFromDb } from './courses';
+import { readJsonArrayUnion } from './dependency-scan';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export interface SubjectRecord {
   id: number;
@@ -106,22 +108,28 @@ export const CANONICAL_DEFAULT_COURSE_SUBJECTS: CourseSubjectRecord[] = [
 ];
 
 // Helper to determine persistent storage file paths for subjects
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getSubjectDataPaths(): string[] {
-  if (process.env.DATA_STORE_DIR) {
-    const custom = path.resolve(process.env.DATA_STORE_DIR, 'subjects.json');
-    const dir = path.dirname(custom);
-    if (!fs.existsSync(dir)) {
-      try { fs.mkdirSync(dir, { recursive: true }); } catch {}
-    }
-    return [custom];
+  return storeFilePaths('subjects.json', legacyGetSubjectDataPaths);
+}
+
+function legacyGetSubjectDataPaths(): string[] {
+  const cwd = process.cwd();
+  const candidates: string[] = [];
+
+  const persistentDir = process.env.DATA_STORE_DIR?.trim();
+  if (persistentDir) {
+    candidates.push(
+      path.resolve(persistentDir, 'subjects.json'),
+      path.resolve(persistentDir, 'data', 'subjects.json')
+    );
   }
 
-  const cwd = process.cwd();
-  const candidates = [
+  candidates.push(
     path.join(cwd, 'data', 'subjects.json'),
     path.join(cwd, 'frontend', 'data', 'subjects.json'),
-    path.join(cwd, '..', 'data', 'subjects.json'),
-  ];
+    path.join(cwd, '..', 'data', 'subjects.json')
+  );
 
   const uniqueDirs = new Set<string>();
   const validPaths: string[] = [];
@@ -150,22 +158,28 @@ function getSubjectDataPaths(): string[] {
 }
 
 // Helper to determine persistent storage file paths for course-subject relationships
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getCourseSubjectDataPaths(): string[] {
-  if (process.env.DATA_STORE_DIR) {
-    const custom = path.resolve(process.env.DATA_STORE_DIR, 'course-subjects.json');
-    const dir = path.dirname(custom);
-    if (!fs.existsSync(dir)) {
-      try { fs.mkdirSync(dir, { recursive: true }); } catch {}
-    }
-    return [custom];
+  return storeFilePaths('course-subjects.json', legacyGetCourseSubjectDataPaths);
+}
+
+function legacyGetCourseSubjectDataPaths(): string[] {
+  const cwd = process.cwd();
+  const candidates: string[] = [];
+
+  const persistentDir = process.env.DATA_STORE_DIR?.trim();
+  if (persistentDir) {
+    candidates.push(
+      path.resolve(persistentDir, 'course-subjects.json'),
+      path.resolve(persistentDir, 'data', 'course-subjects.json')
+    );
   }
 
-  const cwd = process.cwd();
-  const candidates = [
+  candidates.push(
     path.join(cwd, 'data', 'course-subjects.json'),
     path.join(cwd, 'frontend', 'data', 'course-subjects.json'),
-    path.join(cwd, '..', 'data', 'course-subjects.json'),
-  ];
+    path.join(cwd, '..', 'data', 'course-subjects.json')
+  );
 
   const uniqueDirs = new Set<string>();
   const validPaths: string[] = [];
@@ -252,11 +266,44 @@ async function acquireFileLock(lockName: string, timeoutMs = 8000): Promise<() =
 
 // Read subjects from disk with safe caching, multi-path fallback & auto-synchronization
 export function readSubjectsFromDb(): SubjectRecord[] {
-  const paths = getSubjectDataPaths();
-  let candidateWithData: { path: string; data: SubjectRecord[] } | null = null;
-  let emptyPaths: string[] = [];
+  // Phase 3.1E: persistent store authoritative; never seeded from the application folder.
+  if (mutableStoreRoot('subjects.json')) return readStoreArrayStrict<SubjectRecord>(getSubjectDataPaths());
+  const persistentDir = process.env.DATA_STORE_DIR?.trim();
+  const persistentPath = persistentDir ? path.resolve(persistentDir, 'subjects.json') : null;
 
-  for (const filePath of paths) {
+  // 1. If persistent storage is configured, check if persistent file exists on disk
+  if (persistentPath) {
+    if (fs.existsSync(persistentPath)) {
+      try {
+        const raw = fs.readFileSync(persistentPath, 'utf-8');
+        if (!raw.trim()) {
+          return [];
+        }
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          // Authoritative persistent data (including an intentionally empty array [])!
+          return parsed;
+        } else {
+          console.error(`[DB Error] Persistent file ${persistentPath} contains non-array JSON.`);
+          return [];
+        }
+      } catch (parseErr) {
+        console.error(`[DB Fatal] Corrupted JSON in persistent file ${persistentPath}:`, parseErr);
+        throw new Error(`[DATA_INTEGRITY_ERROR] Corrupted JSON in persistent file ${persistentPath}. Refusing to overwrite potentially recoverable data.`);
+      }
+    }
+  }
+
+  // 2. Persistent file does not exist (genuinely missing) -> Check seed candidates
+  const cwd = process.cwd();
+  const seedPaths = [
+    path.join(cwd, 'data', 'subjects.json'),
+    path.join(cwd, 'frontend', 'data', 'subjects.json'),
+    path.join(cwd, '..', 'data', 'subjects.json'),
+  ];
+
+  let candidateWithData: { path: string; data: SubjectRecord[] } | null = null;
+  for (const filePath of seedPaths) {
     try {
       if (fs.existsSync(filePath)) {
         const raw = fs.readFileSync(filePath, 'utf-8');
@@ -265,24 +312,20 @@ export function readSubjectsFromDb(): SubjectRecord[] {
           if (Array.isArray(parsed) && parsed.length > 0) {
             candidateWithData = { path: filePath, data: parsed };
             break;
-          } else if (Array.isArray(parsed)) {
-            emptyPaths.push(filePath);
           }
         }
-      } else {
-        emptyPaths.push(filePath);
       }
     } catch (err) {
-      console.error(`[DB Error] Reading subjects from ${filePath}:`, err);
+      console.error(`[DB Error] Reading seed subjects from ${filePath}:`, err);
     }
   }
 
   if (candidateWithData) {
-    for (const emptyPath of emptyPaths) {
+    if (persistentPath) {
       try {
-        const dir = path.dirname(emptyPath);
-        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(emptyPath, JSON.stringify(candidateWithData.data, null, 2), 'utf-8');
+        const dir = path.dirname(persistentPath);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
+        writeSubjectsToDb(candidateWithData.data);
       } catch {}
     }
     return candidateWithData.data;
@@ -320,11 +363,44 @@ export function writeSubjectsToDb(subjects: SubjectRecord[]): void {
 
 // Read Course-Subject relationships from disk
 export function readCourseSubjectsFromDb(): CourseSubjectRecord[] {
-  const paths = getCourseSubjectDataPaths();
-  let candidateWithData: { path: string; data: CourseSubjectRecord[] } | null = null;
-  let emptyPaths: string[] = [];
+  // Phase 3.1E: persistent store authoritative; never seeded from the application folder.
+  if (mutableStoreRoot('course-subjects.json')) return readStoreArrayStrict<CourseSubjectRecord>(getCourseSubjectDataPaths());
+  const persistentDir = process.env.DATA_STORE_DIR?.trim();
+  const persistentPath = persistentDir ? path.resolve(persistentDir, 'course-subjects.json') : null;
 
-  for (const filePath of paths) {
+  // 1. If persistent storage is configured, check if persistent file exists on disk
+  if (persistentPath) {
+    if (fs.existsSync(persistentPath)) {
+      try {
+        const raw = fs.readFileSync(persistentPath, 'utf-8');
+        if (!raw.trim()) {
+          return [];
+        }
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          // Authoritative persistent data (including an intentionally empty array [])!
+          return parsed;
+        } else {
+          console.error(`[DB Error] Persistent file ${persistentPath} contains non-array JSON.`);
+          return [];
+        }
+      } catch (parseErr) {
+        console.error(`[DB Fatal] Corrupted JSON in persistent file ${persistentPath}:`, parseErr);
+        throw new Error(`[DATA_INTEGRITY_ERROR] Corrupted JSON in persistent file ${persistentPath}. Refusing to overwrite potentially recoverable data.`);
+      }
+    }
+  }
+
+  // 2. Persistent file does not exist (genuinely missing) -> Check seed candidates
+  const cwd = process.cwd();
+  const seedPaths = [
+    path.join(cwd, 'data', 'course-subjects.json'),
+    path.join(cwd, 'frontend', 'data', 'course-subjects.json'),
+    path.join(cwd, '..', 'data', 'course-subjects.json'),
+  ];
+
+  let candidateWithData: { path: string; data: CourseSubjectRecord[] } | null = null;
+  for (const filePath of seedPaths) {
     try {
       if (fs.existsSync(filePath)) {
         const raw = fs.readFileSync(filePath, 'utf-8');
@@ -333,24 +409,20 @@ export function readCourseSubjectsFromDb(): CourseSubjectRecord[] {
           if (Array.isArray(parsed) && parsed.length > 0) {
             candidateWithData = { path: filePath, data: parsed };
             break;
-          } else if (Array.isArray(parsed)) {
-            emptyPaths.push(filePath);
           }
         }
-      } else {
-        emptyPaths.push(filePath);
       }
     } catch (err) {
-      console.error(`[DB Error] Reading course-subjects from ${filePath}:`, err);
+      console.error(`[DB Error] Reading seed course-subjects from ${filePath}:`, err);
     }
   }
 
   if (candidateWithData) {
-    for (const emptyPath of emptyPaths) {
+    if (persistentPath) {
       try {
-        const dir = path.dirname(emptyPath);
-        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(emptyPath, JSON.stringify(candidateWithData.data, null, 2), 'utf-8');
+        const dir = path.dirname(persistentPath);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
+        writeCourseSubjectsToDb(candidateWithData.data);
       } catch {}
     }
     return candidateWithData.data;
@@ -699,32 +771,21 @@ export async function deleteSubject(
         };
       }
 
-      // Referential integrity check: verify if any chapters reference this subject
-      try {
-        const cwd = process.cwd();
-        const chCandidates = [
-          path.join(cwd, 'data', 'chapters.json'),
-          path.join(cwd, 'frontend', 'data', 'chapters.json'),
-        ];
-        for (const chPath of chCandidates) {
-          if (fs.existsSync(chPath)) {
-            const raw = fs.readFileSync(chPath, 'utf-8');
-            if (raw.trim()) {
-              const chapters = JSON.parse(raw);
-              if (Array.isArray(chapters)) {
-                const depCh = chapters.filter((c: any) => Number(c.subjectId) === Number(target.id));
-                if (depCh.length > 0) {
-                  return {
-                    success: false,
-                    error: `Cannot delete subject '${target.subjectName}'. It is referenced by ${depCh.length} chapter(s) (e.g. '${depCh[0].chapterName}'). Please remove or reassign those chapters first or deactivate the subject.`,
-                  };
-                }
-              }
-            }
-          }
-        }
-      } catch (chErr) {
-        console.error('[deleteSubject Chapter Dependency Check Error]', chErr);
+      // Referential integrity check: chapters (and questions) referencing this subject, read from
+      // every store location (DATA_STORE_DIR first) so production references are never missed.
+      const depCh = readJsonArrayUnion('chapters.json').filter((c: any) => c && Number(c.subjectId) === Number(target.id));
+      if (depCh.length > 0) {
+        return {
+          success: false,
+          error: `Cannot delete subject '${target.subjectName}'. It is referenced by ${depCh.length} chapter(s) (e.g. '${depCh[0].chapterName}'). Please remove or reassign those chapters first or deactivate the subject.`,
+        };
+      }
+      const depQ = readJsonArrayUnion('questions.json').filter((q: any) => q && Number(q.subjectId) === Number(target.id));
+      if (depQ.length > 0) {
+        return {
+          success: false,
+          error: `Cannot delete subject '${target.subjectName}'. It is referenced by ${depQ.length} question(s). Deactivate the subject instead.`,
+        };
       }
 
       const filtered = all.filter((s) => Number(s.id) !== Number(id));

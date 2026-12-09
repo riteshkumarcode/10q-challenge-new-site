@@ -9,10 +9,22 @@ const { DatabaseSync } = require('node:sqlite');
 process.env.JWT_SECRET = '10QChallenge_SecureKey_SuperSecret_2026_Minimum256BitsLongRequired!';
 process.env.SETUP_ADMIN_SECRET = 'Phase3_Setup_Secret_Test_2026_Key!';
 
-// 1. Database Setup
-const dbDir = path.join(__dirname, '..', 'database');
-if (!fs.existsSync(dbDir)) fs.mkdirSync(dbDir, { recursive: true });
-const db = new DatabaseSync(path.join(dbDir, '10q_auth_dev.db'));
+// 1. Database Setup — Phase 3.1C: a throw-away login database in a fresh temp directory.
+// This suite previously opened database/10q_auth_dev.db and inserted an ADMIN and a STUDENT with
+// the shared test passwords into the real development database on every run.
+const { generateTestPassword } = require('./lib/test-credentials');
+const { current: TEMP_AUTH_DB } = require('./lib/use-temporary-auth-db');
+const { ensureAuthUsersSchema } = require('./lib/seed-auth-accounts');
+const db = new DatabaseSync(TEMP_AUTH_DB.sqlitePath);
+ensureAuthUsersSchema(db);
+db.exec(`
+  CREATE TABLE IF NOT EXISTS user_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, sessionId TEXT UNIQUE NOT NULL, userId INTEGER NOT NULL,
+    csrfToken TEXT NOT NULL, expiresAt TEXT NOT NULL, isRevoked INTEGER NOT NULL DEFAULT 0,
+    ipAddress TEXT, userAgent TEXT, createdAt TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, points INTEGER NOT NULL, expiresAt INTEGER NOT NULL);
+`);
 
 // 2. Cryptographic Scrypt Password Methods (matching frontend/lib/auth/password.ts)
 const SCRYPT_CONFIG = { N: 16384, r: 8, p: 1, maxmem: 32 * 1024 * 1024 };
@@ -203,7 +215,7 @@ async function runAllTests() {
   // TEST GROUP 2: Initial Admin Bootstrap Lockout
   console.log('\n--- TEST GROUP 2: Initial Administrator Bootstrap & Lockout ---');
   const adminEmail = `admin.${Date.now()}@10qchallenge.in`;
-  const adminHash = await hashPassword('AdminPass2026!');
+  const adminHash = await hashPassword(generateTestPassword('Adm'));
   const now = new Date().toISOString();
   const insertAdmin = db.prepare('INSERT INTO users (fullName, email, passwordHash, role, isActive, createdAt, updatedAt) VALUES (?, ?, ?, ?, 1, ?, ?)');
   const adminRes = insertAdmin.run('Lead Administrator', adminEmail, adminHash, 'ADMIN', now, now);
@@ -218,7 +230,7 @@ async function runAllTests() {
   // TEST GROUP 3: Student Registration & Duplicate Email Handling
   console.log('\n--- TEST GROUP 3: Student Registration & Duplicate Handling ---');
   const studentEmail = `student.${Date.now()}@example.com`;
-  const studentHash = await hashPassword('StudentPass2026!');
+  const studentHash = await hashPassword(generateTestPassword('Stu'));
   const insertStudent = db.prepare('INSERT INTO users (fullName, email, passwordHash, role, targetExam, isActive, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, 1, ?, ?)');
   const studentRes = insertStudent.run('Aarav Student', studentEmail, studentHash, 'STUDENT', 'BITSAT', now, now);
   const studentId = Number(studentRes.lastInsertRowid);

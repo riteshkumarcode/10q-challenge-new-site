@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getClientIp } from '@/lib/auth/client-ip';
 import crypto from 'crypto';
 import { AuthDb } from '@/lib/auth/database';
-import { hashPassword, validatePasswordStrength } from '@/lib/auth/password';
+import { hashPassword } from '@/lib/auth/password';
+import { checkNewPassword } from '@/lib/auth/password-policy';
+import { bootstrapClosedReason } from '@/lib/auth/bootstrap-state';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,7 +12,9 @@ export async function POST(req: NextRequest) {
   try {
     // 1. One-time restriction: reject if an active admin already exists
     const adminCount = AuthDb.countAdmins();
-    if (adminCount > 0) {
+    // Phase 4.4: the offline bootstrap marker or a backup-restore record also closes this route
+    // permanently (a restored pre-bootstrap backup must never reopen first-time bootstrap).
+    if (adminCount > 0 || bootstrapClosedReason(AuthDb.getDatabaseInfo().dbPath)) {
       return NextResponse.json(
         {
           success: false,
@@ -70,9 +75,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'A valid email address is required.' }, { status: 400 });
     }
 
-    const strengthCheck = validatePasswordStrength(password);
-    if (!strengthCheck.valid) {
-      return NextResponse.json({ success: false, error: strengthCheck.reason }, { status: 400 });
+    const policy = checkNewPassword(password); // Phase 4.4: strength + private reuse blocklist
+    if (!policy.valid) {
+      return NextResponse.json({ success: false, error: policy.reason, code: policy.code }, { status: policy.status });
     }
 
     const normalizedEmail = email.trim().toLowerCase();
@@ -89,24 +94,27 @@ export async function POST(req: NextRequest) {
     // 4. Hash password securely
     const passwordHash = await hashPassword(password);
 
-    // 5. Create initial administrator
+    // 5. Create initial administrator. The Super Admin role is assigned EXPLICITLY here: this is
+    //    the authorised first-admin initialisation (zero active administrators + valid setup
+    //    secret). createUser never defaults an administrator to SUPER_ADMIN on its own.
     const adminUser = AuthDb.createUser({
       fullName: fullName.trim(),
       email: normalizedEmail,
       mobileNumber: mobileNumber?.trim() || null,
       passwordHash,
       role: 'ADMIN',
+      adminRole: 'SUPER_ADMIN',
       isActive: true,
     });
 
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
+    const ip = getClientIp(req);
     AuthDb.logAdminActivity({
       userId: adminUser.id,
       action: 'BOOTSTRAP_INITIAL_ADMIN',
       module: 'AUTH',
       entityId: String(adminUser.id),
       ipAddress: ip,
-      details: JSON.stringify({ email: adminUser.email, fullName: adminUser.fullName }),
+      details: JSON.stringify({ email: adminUser.email, fullName: adminUser.fullName, adminRole: adminUser.adminRole }),
     });
 
     return NextResponse.json({

@@ -9,6 +9,7 @@ const fs = require('fs');
 const http = require('http');
 const { spawn } = require('child_process');
 const { DatabaseSync } = require('node:sqlite');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -202,7 +203,7 @@ async function runStage4QA() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: 'test.student@10qchallenge.in',
-        password: 'StudentPass2026!',
+        password: TEST_CREDS.designatedStudent.password,
       }),
     });
     assert(loginARes.status === 200, 'Step 1: Student A logs in successfully (HTTP 200)');
@@ -306,7 +307,7 @@ async function runStage4QA() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: 'test.student@10qchallenge.in',
-        password: 'StudentPass2026!',
+        password: TEST_CREDS.designatedStudent.password,
       }),
     });
     assert(freshLoginARes.status === 200, 'Step 11: Student A logs back in with fresh session');
@@ -326,7 +327,7 @@ async function runStage4QA() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: 'student.isolation.test@example.com',
-        password: 'StudentPass2026!',
+        password: TEST_CREDS.isolationStudent.password,
       }),
     });
     assert(loginBRes.status === 200, 'Step 13: Student B logs in (HTTP 200)');

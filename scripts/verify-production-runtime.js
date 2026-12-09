@@ -1,5 +1,6 @@
 const { spawn } = require('child_process');
 const http = require('http');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 async function wait(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -139,7 +140,7 @@ async function main() {
   const studentLoginRes = await probeUrl('http://localhost:3000/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: 'StudentPass2026!' }),
+    body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: TEST_CREDS.designatedStudent.password }),
   });
   const studentLoginPass = studentLoginRes.status === 200 && studentLoginRes.json?.user?.role === 'STUDENT';
   console.log(`  ${studentLoginPass ? '✓ PASS' : '✗ FAIL'}: Student Authentication (/api/auth/login) -> HTTP ${studentLoginRes.status}`);
@@ -157,7 +158,7 @@ async function main() {
   const adminLoginRes = await probeUrl('http://localhost:3000/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'test.admin@10qchallenge.in', password: 'AdminPass2026!' }),
+    body: JSON.stringify({ email: TEST_CREDS.admin.email, password: TEST_CREDS.admin.password }),
   });
   const adminLoginPass = adminLoginRes.status === 200 && adminLoginRes.json?.user?.role === 'ADMIN';
   console.log(`  ${adminLoginPass ? '✓ PASS' : '✗ FAIL'}: Admin Authentication (/api/auth/login) -> HTTP ${adminLoginRes.status}`);

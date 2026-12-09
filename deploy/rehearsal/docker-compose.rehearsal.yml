@@ -1,0 +1,105 @@
+# ==============================================================================
+# 10Q CHALLENGE — LOCAL production rehearsal (Phase 4.2). Same image and settings as
+# deploy/docker-compose.production.yml, but:
+#   * Caddy publishes ONLY on 127.0.0.1 (8080/8443) and uses its internal CA (tls internal), so no
+#     public certificate is requested and DNS is not involved;
+#   * separate project name and volumes; configuration and TLS material come from $REHEARSAL_DIR
+#     (outside the repository, generated per run, never committed).
+# Usage:
+#   REHEARSAL_DIR=/path/outside/repo docker compose -f deploy/rehearsal/docker-compose.rehearsal.yml \
+#     --project-name tenq-rehearsal up -d --build
+#   curl -k --resolve 10qchallenge.in:8443:127.0.0.1 https://10qchallenge.in:8443/api/health/live
+# ==============================================================================
+name: tenq-rehearsal
+
+services:
+  caddy:
+    image: caddy:2
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:80"
+      - "127.0.0.1:8443:443"
+    volumes:
+      - ./Caddyfile.rehearsal:/etc/caddy/Caddyfile:ro
+    networks: [edge]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "2" } }
+
+  app:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_APP_URL: https://10qchallenge.in
+        NEXT_PUBLIC_SITE_URL: https://10qchallenge.in
+    image: tenq-app:production
+    init: true
+    env_file: ["${REHEARSAL_DIR:?set REHEARSAL_DIR}/app.env"]
+    environment:
+      NODE_ENV: production
+      DATA_STORE_DIR: /data
+      PGSSLROOTCERT: /run/tenq-tls/ca.crt
+      TRUST_PROXY_HOPS: "1"
+    volumes:
+      - app_data:/data
+      - ${REHEARSAL_DIR}/tls/ca.crt:/run/tenq-tls/ca.crt:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [edge, db]
+    deploy:
+      replicas: 1
+      resources:
+        limits: { cpus: "2.0", memory: 3G }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 8s
+      start_period: 60s
+      retries: 6
+    tmpfs: ["/tmp:size=256m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "2" } }
+
+  postgres:
+    image: postgres:16
+    env_file: ["${REHEARSAL_DIR}/postgres.env"]
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        install -d -o postgres -g postgres -m 0700 /run/pg-tls &&
+        install -o postgres -g postgres -m 0600 /tls-src/server.key /run/pg-tls/server.key &&
+        install -o postgres -g postgres -m 0644 /tls-src/server.crt /run/pg-tls/server.crt &&
+        exec docker-entrypoint.sh postgres
+        -c ssl=on
+        -c ssl_cert_file=/run/pg-tls/server.crt
+        -c ssl_key_file=/run/pg-tls/server.key
+        -c ssl_min_protocol_version=TLSv1.2
+        -c hba_file=/etc/postgresql/pg_hba.conf
+        -c password_encryption=scram-sha-256
+        -c log_connections=on
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ${REHEARSAL_DIR}/tls/server.crt:/tls-src/server.crt:ro
+      - ${REHEARSAL_DIR}/tls/server.key:/tls-src/server.key:ro
+      - ../postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    networks: [db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+networks:
+  edge: {}
+  db:
+    internal: true
+
+volumes:
+  app_data: {}
+  pg_data: {}

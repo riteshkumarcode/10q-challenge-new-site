@@ -14,9 +14,13 @@
  */
 
 const http = require('http');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 const HOST = '127.0.0.1';
+// Same env overrides as the app (lib/auth/session.ts); the isolated acceptance server uses *_isolated names.
+const AUTH_COOKIE = process.env.AUTH_COOKIE_NAME || '10q_auth_token';
+const CSRF_COOKIE = process.env.CSRF_COOKIE_NAME || '10q_csrf_token';
 
 function request(path, method = 'GET', body = null, cookie = '', customHeaders = {}) {
   return new Promise((resolve, reject) => {
@@ -106,17 +110,17 @@ async function run() {
   // STEP 1: Admin Login
   console.log('--- Step 1: Admin Authentication ---');
   const adminLoginRes = await request('/api/auth/login', 'POST', {
-    email: 'test.admin@10qchallenge.in',
-    password: 'AdminPass2026!',
+    email: TEST_CREDS.admin.email,
+    password: TEST_CREDS.admin.password,
   });
 
   assert(adminLoginRes.status === 200, 'Admin login succeeds (HTTP 200)', `status=${adminLoginRes.status}`);
   const adminCookies = parseCookies(adminLoginRes.headers['set-cookie']);
-  assert(!!adminCookies['10q_auth_token'], 'HTTP-Only session cookie (10q_auth_token) received');
-  assert(!!adminCookies['10q_csrf_token'], 'Double-submit CSRF cookie (10q_csrf_token) received');
+  assert(!!adminCookies[AUTH_COOKIE], `HTTP-Only session cookie (${AUTH_COOKIE}) received`);
+  assert(!!adminCookies[CSRF_COOKIE], `Double-submit CSRF cookie (${CSRF_COOKIE}) received`);
 
   const adminCookieStr = formatCookieString(adminCookies);
-  const adminCsrfToken = adminCookies['10q_csrf_token'] || adminLoginRes.data?.csrfToken;
+  const adminCsrfToken = adminCookies[CSRF_COOKIE] || adminLoginRes.data?.csrfToken;
   console.log(`  -> Admin session active, CSRF token length: ${adminCsrfToken ? adminCsrfToken.length : 0}`);
 
   // STEP 2: Verify /api/auth/csrf and /api/auth/me synchronization
@@ -128,7 +132,7 @@ async function run() {
   const meRes = await request('/api/auth/me', 'GET', null, adminCookieStr);
   assert(meRes.status === 200, '/api/auth/me returns HTTP 200');
   const meCookies = parseCookies(meRes.headers['set-cookie']);
-  assert(!!meCookies['10q_csrf_token'] || !!adminCookies['10q_csrf_token'], '/api/auth/me synchronizes 10q_csrf_token cookie');
+  assert(!!meCookies[CSRF_COOKIE] || !!adminCookies[CSRF_COOKIE], `/api/auth/me synchronizes ${CSRF_COOKIE} cookie`);
 
   // STEP 3: State-changing mutation WITHOUT CSRF token
   console.log('\n--- Step 3: State-Changing Mutation without CSRF Token ---');
@@ -145,7 +149,7 @@ async function run() {
     'POST',
     testExamPayload,
     adminCookieStr,
-    { 'Origin': 'https://10qchallenge.com' }
+    { 'Origin': 'https://10qchallenge.in' }
     // Omit x-csrf-token
   );
 
@@ -164,7 +168,7 @@ async function run() {
     testExamPayload,
     adminCookieStr,
     {
-      'Origin': 'https://10qchallenge.com',
+      'Origin': 'https://10qchallenge.in',
       'x-csrf-token': 'attacker_fake_csrf_token_99999999',
     }
   );
@@ -199,7 +203,7 @@ async function run() {
     testExamPayload,
     adminCookieStr,
     {
-      'Origin': 'https://10qchallenge.com',
+      'Origin': 'https://10qchallenge.in',
       'x-csrf-token': adminCsrfToken,
     }
   );
@@ -222,7 +226,7 @@ async function run() {
       null,
       adminCookieStr,
       {
-        'Origin': 'https://10qchallenge.com',
+        'Origin': 'https://10qchallenge.in',
         'x-csrf-token': adminCsrfToken,
       }
     );
@@ -238,13 +242,13 @@ async function run() {
   console.log('\n--- Step 8: Student Operations & CSRF Enforcement ---');
   const studentLoginRes = await request('/api/auth/login', 'POST', {
     email: 'test.student@10qchallenge.in',
-    password: 'StudentPass2026!',
+    password: TEST_CREDS.designatedStudent.password,
   });
 
   assert(studentLoginRes.status === 200, 'Student login succeeds (HTTP 200)');
   const studentCookies = parseCookies(studentLoginRes.headers['set-cookie']);
   const studentCookieStr = formatCookieString(studentCookies);
-  const studentCsrfToken = studentCookies['10q_csrf_token'] || studentLoginRes.data?.csrfToken;
+  const studentCsrfToken = studentCookies[CSRF_COOKIE] || studentLoginRes.data?.csrfToken;
 
   // Student mutation without CSRF rejected
   const studentProfilePayload = {
@@ -257,7 +261,7 @@ async function run() {
     'PATCH',
     studentProfilePayload,
     studentCookieStr,
-    { 'Origin': 'https://10qchallenge.com' }
+    { 'Origin': 'https://10qchallenge.in' }
   );
 
   assert(
@@ -277,7 +281,7 @@ async function run() {
     studentProfilePayload,
     studentCookieStr,
     {
-      'Origin': 'https://10qchallenge.com',
+      'Origin': 'https://10qchallenge.in',
       'x-csrf-token': studentCsrfToken,
     }
   );

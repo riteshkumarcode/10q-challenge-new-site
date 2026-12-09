@@ -5,17 +5,25 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { createRequire } from 'module';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
+
+// LEGACY TOOL (guarded, 2026-12-04): applies migrations/commerce/*.sql ALPHABETICALLY, bypassing the
+// registry and commerce.schema_migrations, and skips learning migrations. Refuses by default.
+const { target: guardedTarget } = createRequire(import.meta.url)('./lib/legacy-db-tool-guard.js').guardLegacyDbTool({
+  tool: 'run-commerce-migrations',
+  purpose: 'apply every migrations/commerce/*.sql file in filename order to one PGlite directory',
+});
 
 async function runMigrations() {
   console.log('=== RUNNING COMMERCE MIGRATIONS ON ISOLATED POSTGRESQL 16 ===\n');
 
   // Dynamically import PGlite or pg based on env
   const { PGlite } = await import('@electric-sql/pglite');
-  const dataDir = path.join(projectRoot, 'database', 'pg_commerce_dev');
+  const dataDir = guardedTarget; // explicit LEGACY_DB_TOOL_TARGET (no default)
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
   }

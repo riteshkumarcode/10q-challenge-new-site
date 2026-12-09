@@ -41,7 +41,6 @@ export default function About() {
                 Harshal Jain
               </h3>
               <p className="text-sm font-semibold text-slate-600 leading-relaxed">
-                (BITS Pilani Alumnus)<br />
                 <span className="text-amber-600 font-bold">Chairperson & Cofounder, 10Q Challenge</span>
               </p>
             </div>
@@ -66,7 +65,7 @@ export default function About() {
 
           </div>
 
-          {/* Trusted Banner Block matching 10qchallenge.in */}
+          {/* Mission Banner Block */}
           <div className="relative rounded-3xl overflow-hidden bg-amber-500 text-slate-950 p-8 sm:p-12 shadow-2xl flex flex-col lg:flex-row items-center justify-between gap-6">
             <img
               src="/site/assets/img/shapes/instructor-bg-1.png"
@@ -79,16 +78,18 @@ export default function About() {
               className="absolute -bottom-10 -right-10 w-48 opacity-30 pointer-events-none"
             />
 
-            <div className="relative z-10 text-center lg:text-left">
-              <h3 className="text-2xl sm:text-3xl font-black leading-tight">
-                Trusted by 20000+ happy students <br className="hidden sm:block" />
-                and online users since 2020
-              </h3>
+            <div className="relative z-10 text-center lg:text-left space-y-3 max-w-3xl">
+              <h2 className="text-2xl sm:text-3xl font-black leading-tight">
+                Helping Students Prepare With Purpose.
+              </h2>
+              <p className="text-sm sm:text-base font-semibold leading-relaxed text-slate-900/85">
+                10Q Challenge is focused on making competitive exam preparation more structured and accessible. We bring together learning resources, exam-focused courses and practice opportunities to help students approach their entrance examinations with greater clarity and confidence.
+              </p>
             </div>
 
             <div className="relative z-10 flex-shrink-0">
               <Link
-                to="/course-all"
+                to="/courses"
                 className="px-8 py-4 bg-slate-950 hover:bg-slate-900 text-white font-extrabold text-sm rounded-2xl shadow-xl transition-all inline-block"
               >
                 See Courses
@@ -111,7 +112,7 @@ export default function About() {
               Master the Skills to Drive your Career
             </h2>
             <p className="text-slate-600 text-base">
-              The right course, guided by an expert mentor, can provide invaluable insights, practical skills.
+              What you can expect when you prepare with 10Q Challenge.
             </p>
           </div>
 
@@ -125,7 +126,7 @@ export default function About() {
               </div>
               <h3 className="text-xl font-bold text-slate-900 mb-2">Flexible Learning</h3>
               <p className="text-slate-600 text-sm leading-relaxed">
-                We believe that high-quality education should be accessible to everyone. Our pricing models are designed.
+                Recorded video lessons and study material in your course classroom, available on phone, tablet or computer.
               </p>
             </div>
 
@@ -135,9 +136,9 @@ export default function About() {
               <div className="w-14 h-14 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center mb-6 border border-blue-200 group-hover:scale-110 transition-transform">
                 <Bookmark className="w-7 h-7" />
               </div>
-              <h3 className="text-xl font-bold text-slate-900 mb-2">Lifetime Access</h3>
+              <h3 className="text-xl font-bold text-slate-900 mb-2">Structured Courses</h3>
               <p className="text-slate-600 text-sm leading-relaxed">
-                When you enroll in our courses, you’re not just signing up for a temporary learning experience you’re making.
+                Each course is organised by subject, chapter and topic for its target exam, so your preparation has a clear order.
               </p>
             </div>
 
@@ -147,9 +148,9 @@ export default function About() {
               <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mb-6 border border-emerald-200 group-hover:scale-110 transition-transform">
                 <BarChart2 className="w-7 h-7" />
               </div>
-              <h3 className="text-xl font-bold text-slate-900 mb-2">Expert Instruction</h3>
+              <h3 className="text-xl font-bold text-slate-900 mb-2">Practice &amp; Doubt Support</h3>
               <p className="text-slate-600 text-sm leading-relaxed">
-                Our instructors are seasoned professionals with years of experience in their respective fields & Experts advice.
+                Exam-style mock tests with a scorecard after each attempt, and doubt support from your student dashboard.
               </p>
             </div>
 

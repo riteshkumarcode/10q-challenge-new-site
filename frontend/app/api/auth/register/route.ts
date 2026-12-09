@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getClientIp } from '@/lib/auth/client-ip';
 import { AuthDb } from '@/lib/auth/database';
-import { hashPassword, validatePasswordStrength } from '@/lib/auth/password';
+import { hashPassword } from '@/lib/auth/password';
+import { checkNewPassword } from '@/lib/auth/password-policy';
 import { createAuthSession, setAuthCookies } from '@/lib/auth/session';
-import { checkRateLimit, recordFailedAttempt, clearRateLimit } from '@/lib/auth/rateLimiter';
+import { checkRateLimit, recordFailedAttempt, clearRateLimit, consumeRateLimit } from '@/lib/auth/rateLimiter';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0].trim() || '127.0.0.1';
+    const ip = getClientIp(req);
     const userAgent = req.headers.get('user-agent') || 'Unknown';
 
     let body;
@@ -29,9 +31,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'A valid email address is required.' }, { status: 400 });
     }
 
-    const strengthCheck = validatePasswordStrength(password);
-    if (!strengthCheck.valid) {
-      return NextResponse.json({ success: false, error: strengthCheck.reason }, { status: 400 });
+    // Phase 4.4: strength + private reuse blocklist (fails closed in production when unconfigured).
+    const policy = checkNewPassword(password);
+    if (!policy.valid) {
+      return NextResponse.json({ success: false, error: policy.reason, code: policy.code }, { status: policy.status });
     }
 
     const normalizedEmail = email.trim().toLowerCase();
@@ -45,6 +48,17 @@ export async function POST(req: NextRequest) {
           success: false,
           error: `Too many registration attempts. Please try again in ${rateCheck.retryAfterSeconds} seconds.`,
         },
+        { status: 429 }
+      );
+    }
+
+    // R6: successful registrations are capped too (the failure counter above is cleared on success,
+    // so on its own it never limited account creation). 5 new accounts per hour per client IP.
+    const createKey = `register_ok:${ip}`;
+    const createCheck = checkRateLimit(createKey, 5, 60 * 60 * 1000);
+    if (!createCheck.allowed) {
+      return NextResponse.json(
+        { success: false, error: `Too many accounts created from this network. Please try again in ${createCheck.retryAfterSeconds} seconds.` },
         { status: 429 }
       );
     }
@@ -74,6 +88,7 @@ export async function POST(req: NextRequest) {
     });
 
     clearRateLimit(rateLimitKey);
+    consumeRateLimit(createKey, 5, 60 * 60 * 1000);
 
     // Create session
     const sessionResult = await createAuthSession(newUser, ip, userAgent);

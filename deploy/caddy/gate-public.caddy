@@ -1,0 +1,7 @@
+# ==============================================================================
+# 10Q CHALLENGE — PUBLIC mode (Phase 4.6): no access gate. Selected only by the explicit public-launch
+# authorisation (TENQ_SITE_MODE=public in deploy/.env; deploy/docs/DEPLOYMENT_RUNBOOK.md H-2).
+# ==============================================================================
+# Phase 4.7: declares this gate to the fail-closed guard in deploy/Caddyfile (app_proxy).
+vars tenq_gate public
+header -X-Robots-Tag

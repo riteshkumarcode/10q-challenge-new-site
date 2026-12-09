@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { hasPermission } from '@/lib/auth/permissions';
 import { getAttemptById } from '@/lib/db/test-attempts';
 import { buildAttemptScorecard } from '@/lib/db/test-evaluation';
 import { requireAuth } from '@/lib/auth/serverAuth';
@@ -35,7 +36,7 @@ export async function GET(
     }
 
     // 2. Strict Student Ownership Enforcement
-    if (attempt.studentId !== auth.user.id && auth.user.role !== 'ADMIN') {
+    if (attempt.studentId !== auth.user.id && !(auth.user.role === 'ADMIN' && hasPermission((auth.user as any).adminRole, 'TEST_ATTEMPTS', 'read'))) {
       return NextResponse.json(
         { success: false, error: 'Access forbidden: this test result belongs to another student.' },
         { status: 403 }

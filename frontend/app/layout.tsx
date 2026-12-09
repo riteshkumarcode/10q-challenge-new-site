@@ -9,11 +9,11 @@ const fontVariable = 'font-sans';
 export const metadata: Metadata = {
   metadataBase: new URL('https://10qchallenge.in'),
   title: {
-    default: '10Q Challenge | Best BITSAT & JEE Crash Course 2026',
+    default: '10Q Challenge | BITSAT, JEE Main, COMEDK, MET & VITEEE Preparation',
     template: '%s | 10Q Challenge',
   },
   description:
-    "10Q Challenge - India's most advanced and only reliable online platform for BITSAT, JEE, COMEDK & MET preparation. Live interactive classes, AI mock tests, and 1-on-1 mentorship by BITS Pilani alumni.",
+    'Online courses, computer-based mock tests and doubt support for BITSAT, JEE Main, COMEDK, MET and VITEEE aspirants.',
   keywords: [
     'BITSAT 2026',
     'BITSAT Crash Course',
@@ -40,14 +40,11 @@ export const metadata: Metadata = {
     locale: 'en_IN',
     url: 'https://10qchallenge.in',
     siteName: '10Q Challenge',
-    title: '10Q Challenge | Best BITSAT & JEE Crash Course 2026',
+    title: '10Q Challenge | Engineering Entrance Preparation',
     description:
-      'Crack BITSAT & JEE from your place, at your pace with BITS Pilani & IIT Alumni.',
+      'Online courses, CBT mock tests and doubt support for engineering entrance aspirants.',
     images: [
-      {
-        url: '/site/assets/images/og-banner.jpg',
-        width: 1200,
-        height: 630,
+      { url: '/site/assets/logo.png',
         alt: '10Q Challenge Exam Prep',
       },
     ],

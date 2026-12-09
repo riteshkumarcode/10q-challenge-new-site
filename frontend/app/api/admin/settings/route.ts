@@ -3,6 +3,8 @@ import { readPlatformSettings, updatePlatformSettings } from '@/lib/db/settings'
 import { requireAdmin } from '@/lib/auth/serverAuth';
 import { AuthDb } from '@/lib/auth/database';
 import { getCommerceDb } from '@/lib/commerce/db';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,7 +55,7 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function PUT(req: NextRequest) {
+async function PUT_handler(req: NextRequest) {
   const auth = await requireAdmin(req, 'SETTINGS', 'UPDATE_SETTINGS');
   if (!auth.authenticated || !auth.user) return auth.errorResponse!;
 
@@ -77,3 +79,6 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const PUT = withAudit({ module: 'SETTINGS', action: 'UPDATE_PLATFORM_SETTINGS', entityType: 'platform_settings', operation: 'update', load: auditLoaders.settings, singleton: true }, PUT_handler);

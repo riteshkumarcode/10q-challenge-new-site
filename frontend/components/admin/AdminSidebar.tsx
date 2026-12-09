@@ -3,6 +3,8 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useAuth } from '@/contexts/AuthContext';
+import { canReadAdminPath } from '@/lib/auth/adminAccess';
 import {
   LayoutDashboard,
   GraduationCap,
@@ -30,7 +32,13 @@ import {
   Users,
   CreditCard,
   Settings,
-  UserCog
+  UserCog,
+  UserCheck,
+  Inbox,
+  BarChart3,
+  ArchiveRestore,
+  FileSpreadsheet,
+  Scale,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -58,6 +66,19 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
         icon: LayoutDashboard,
         badge: 'Live',
         badgeVariant: 'success'
+      },
+      {
+        id: 'Reports',
+        name: 'Reports',
+        href: '/admin/reports',
+        icon: BarChart3
+      },
+      {
+        // Student learning analytics: the API additionally requires REPORTS:read (Phase 3.15).
+        id: 'Learning Analytics',
+        name: 'Learning Analytics',
+        href: '/admin/analytics',
+        icon: GraduationCap
       },
       {
         id: 'Audit Logs',
@@ -141,6 +162,18 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
         icon: Users
       },
       {
+        id: 'Enrolments',
+        name: 'Enrolments',
+        href: '/admin/enrollments',
+        icon: UserCheck
+      },
+      {
+        id: 'Contact Enquiries',
+        name: 'Contact Enquiries',
+        href: '/admin/enquiries',
+        icon: Inbox
+      },
+      {
         id: 'Coupon',
         name: 'Coupon',
         href: '/admin/coupons',
@@ -201,6 +234,13 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
         icon: Building
       },
       {
+        // Super Admin only: /admin/reconciliation is not mapped to a module (canReadAdminPath).
+        id: 'Payment Reconciliation',
+        name: 'Payment Reconciliation',
+        href: '/admin/reconciliation',
+        icon: Scale
+      },
+      {
         id: 'Student Invoices',
         name: 'Student Invoices',
         href: '/admin/invoices',
@@ -222,6 +262,18 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
         name: 'Platform Settings',
         href: '/admin/settings',
         icon: Settings
+      },
+      {
+        id: 'Import & Export',
+        name: 'Import & Export',
+        href: '/admin/data-transfer',
+        icon: FileSpreadsheet
+      },
+      {
+        id: 'Recycle Bin',
+        name: 'Recycle Bin',
+        href: '/admin/recycle-bin',
+        icon: ArchiveRestore
       }
     ]
   }
@@ -243,6 +295,11 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   counts = {}
 }) => {
   const pathname = usePathname();
+  const { user } = useAuth();
+  // Navigation mirrors the server-side permission matrix (APIs enforce it independently).
+  const visibleGroups = ADMIN_NAV_GROUPS
+    .map((g) => ({ ...g, items: g.items.filter((i) => canReadAdminPath(user?.permissions, i.href)) }))
+    .filter((g) => g.items.length > 0);
 
   const isItemActive = (href: string) => {
     if (href === '/admin/dashboard') {
@@ -283,7 +340,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
 
       {/* Nav List */}
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6 scrollbar-thin scrollbar-thumb-slate-700">
-        {ADMIN_NAV_GROUPS.map((group) => (
+        {visibleGroups.map((group) => (
           <div key={group.title} className="space-y-1">
             {!isCollapsed && (
               <h4 className="px-3 text-[10px] font-black uppercase tracking-wider text-slate-400">

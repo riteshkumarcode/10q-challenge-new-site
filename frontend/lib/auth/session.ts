@@ -151,6 +151,12 @@ export async function validateSessionAndUser(token: string): Promise<{
     return { valid: false, reason: 'User account is deactivated.' };
   }
 
+  // Phase 3.1D: an exposed credential invalidates every session immediately (sessions are also
+  // revoked by the remediation, and kept as evidence).
+  if (user.credentialStatus) {
+    return { valid: false, reason: 'Credentials must be reset.' };
+  }
+
   return {
     valid: true,
     payload,

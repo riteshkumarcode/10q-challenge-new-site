@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractAuthToken } from '@/lib/auth/serverAuth';
 import { validateSessionAndUser, CSRF_COOKIE_NAME, SESSION_DURATION_SECONDS } from '@/lib/auth/session';
+import { permissionsForRole } from '@/lib/auth/permissions';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,6 +35,10 @@ export async function GET(req: NextRequest) {
         mobileNumber: result.user.mobileNumber,
         role: result.user.role,
         targetExam: result.user.targetExam,
+        // Admin UI only mirrors these; every admin API enforces them server-side.
+        ...(result.user.role === 'ADMIN'
+          ? { adminRole: result.user.adminRole ?? null, permissions: permissionsForRole(result.user.adminRole) }
+          : {}),
       },
       csrfToken,
     });

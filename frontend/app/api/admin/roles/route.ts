@@ -1,14 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { AuthDb } from '@/lib/auth/database';
 import { requireAdmin } from '@/lib/auth/serverAuth';
-import crypto from 'node:crypto';
+import { hashPassword } from '@/lib/auth/password';
+import { checkNewPassword } from '@/lib/auth/password-policy';
+import {
+  ADMIN_ROLES, ADMIN_ROLE_LABELS, ADMIN_ROLE_DESCRIPTIONS, isAdminRole, permissionsForRole,
+} from '@/lib/auth/permissions';
 
 export const dynamic = 'force-dynamic';
 
-function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.pbkdf2Sync(password, salt, 100000, 64, 'sha512').toString('hex');
-  return `${salt}:${hash}`;
+// Administrator accounts & roles. The ROLES module is Super Admin only (lib/auth/permissions.ts),
+// enforced by requireAdmin on every method below.
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function audit(actorId: number, action: string, entityId: number, details: Record<string, unknown>) {
+  AuthDb.logAdminActivity({ userId: actorId, action, module: 'ROLES', entityId: String(entityId), details: JSON.stringify(details) });
 }
 
 export async function GET(req: NextRequest) {
@@ -18,45 +25,34 @@ export async function GET(req: NextRequest) {
   const db = AuthDb.getDb();
   const admins = db
     .prepare(
-      `SELECT 
-        u.id, 
-        u.fullName, 
-        u.email, 
-        u.mobileNumber, 
-        u.role, 
-        u.isActive, 
-        u.createdAt, 
-        u.updatedAt,
-        COUNT(s.sessionId) as activeSessionsCount,
-        MAX(s.createdAt) as lastSessionAt
-      FROM users u
-      LEFT JOIN user_sessions s ON s.userId = u.id AND s.isRevoked = 0
-      WHERE u.role = 'ADMIN'
-      GROUP BY u.id
-      ORDER BY u.id ASC`
+      `SELECT u.id, u.fullName, u.email, u.mobileNumber, u.role, u.adminRole, u.isActive, u.createdAt, u.updatedAt,
+              COUNT(s.sessionId) AS activeSessionsCount, MAX(s.createdAt) AS lastSessionAt
+         FROM users u
+         LEFT JOIN user_sessions s ON s.userId = u.id AND s.isRevoked = 0 AND s.expiresAt > ?
+        WHERE u.role = 'ADMIN'
+        GROUP BY u.id
+        ORDER BY u.id ASC`
     )
-    .all() as any[];
+    .all(new Date().toISOString()) as any[];
 
   return NextResponse.json({
     success: true,
+    currentUserId: auth.user.id,
+    roles: ADMIN_ROLES.map((r) => ({ value: r, label: ADMIN_ROLE_LABELS[r], description: ADMIN_ROLE_DESCRIPTIONS[r], permissions: permissionsForRole(r) })),
     data: admins.map((a) => ({
       id: Number(a.id),
       fullName: a.fullName,
       email: a.email,
       mobileNumber: a.mobileNumber,
       role: a.role,
+      adminRole: a.adminRole,
+      adminRoleLabel: isAdminRole(a.adminRole) ? ADMIN_ROLE_LABELS[a.adminRole as keyof typeof ADMIN_ROLE_LABELS] : 'Unassigned',
       isActive: Boolean(a.isActive),
       activeSessionsCount: Number(a.activeSessionsCount || 0),
-      lastSessionAt: a.lastSessionAt || a.createdAt,
+      lastSessionAt: a.lastSessionAt || null,
       createdAt: a.createdAt,
-      permissions: [
-        'ALL_MODULES_READ',
-        'ALL_MODULES_WRITE',
-        'COMMERCE_MANAGEMENT',
-        'TEST_SERIES_MANAGEMENT',
-        'STUDENT_MANAGEMENT',
-        'SECURITY_AUDIT',
-      ],
+      updatedAt: a.updatedAt,
+      permissions: permissionsForRole(a.adminRole),
     })),
   });
 }
@@ -65,55 +61,32 @@ export async function POST(req: NextRequest) {
   const auth = await requireAdmin(req, 'ROLES', 'CREATE_ADMIN');
   if (!auth.authenticated || !auth.user) return auth.errorResponse!;
 
+  let body: any;
+  try { body = await req.json(); } catch { return NextResponse.json({ success: false, error: 'Invalid JSON body.' }, { status: 400 }); }
+  const fullName = String(body?.fullName || '').trim();
+  const email = String(body?.email || '').trim().toLowerCase();
+  const password = String(body?.password || '');
+  const mobileNumber = body?.mobileNumber ? String(body.mobileNumber).trim().slice(0, 20) : null;
+  const adminRole = body?.adminRole;
+
+  if (!fullName || fullName.length > 100) return NextResponse.json({ success: false, error: 'Full name is required (max 100 characters).' }, { status: 400 });
+  if (!EMAIL_RE.test(email) || email.length > 254) return NextResponse.json({ success: false, error: 'A valid email address is required.' }, { status: 400 });
+  if (!isAdminRole(adminRole)) return NextResponse.json({ success: false, error: `Role must be one of: ${ADMIN_ROLES.join(', ')}.` }, { status: 400 });
+  const policy = checkNewPassword(password); // Phase 4.4: strength + private reuse blocklist
+  if (!policy.valid) return NextResponse.json({ success: false, error: policy.reason, code: policy.code }, { status: policy.status });
+  if (AuthDb.findUserByEmail(email)) return NextResponse.json({ success: false, error: 'A user with this email already exists.' }, { status: 409 });
+
   try {
-    const body = await req.json();
-    const { fullName, email, password, mobileNumber } = body;
-
-    if (!fullName || !email || !password) {
-      return NextResponse.json(
-        { success: false, error: 'Full name, email, and password are required.' },
-        { status: 400 }
-      );
-    }
-
-    if (password.length < 8) {
-      return NextResponse.json(
-        { success: false, error: 'Password must be at least 8 characters long.' },
-        { status: 400 }
-      );
-    }
-
-    const existing = AuthDb.findUserByEmail(email);
-    if (existing) {
-      return NextResponse.json(
-        { success: false, error: 'A user with this email already exists.' },
-        { status: 400 }
-      );
-    }
-
-    const passwordHash = hashPassword(password);
-    const newAdmin = AuthDb.createUser({
-      fullName: fullName.trim(),
-      email: email.trim().toLowerCase(),
-      mobileNumber: mobileNumber || null,
-      passwordHash,
-      role: 'ADMIN',
-      isActive: true,
+    const created = AuthDb.createUser({
+      fullName, email, mobileNumber, passwordHash: await hashPassword(password), role: 'ADMIN', adminRole, isActive: true,
     });
-
-    try {
-      AuthDb.logAdminActivity({
-        userId: auth.user.id,
-        action: 'CREATE_ADMIN_ACCOUNT',
-        module: 'ROLES',
-        entityId: String(newAdmin.id),
-        details: JSON.stringify({ email: newAdmin.email, fullName: newAdmin.fullName }),
-      });
-    } catch {}
-
-    return NextResponse.json({ success: true, data: newAdmin }, { status: 201 });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    audit(auth.user.id, 'CREATE_ADMIN_ACCOUNT', created.id, { email: created.email, adminRole });
+    const { passwordHash: _omit, ...safe } = created;
+    void _omit;
+    return NextResponse.json({ success: true, data: { ...safe, permissions: permissionsForRole(adminRole) } }, { status: 201 });
+  } catch (err) {
+    console.error('[Admin Roles] create failed:', (err as Error).message);
+    return NextResponse.json({ success: false, error: 'Could not create the administrator account.' }, { status: 500 });
   }
 }
 
@@ -121,46 +94,52 @@ export async function PUT(req: NextRequest) {
   const auth = await requireAdmin(req, 'ROLES', 'UPDATE_ADMIN');
   if (!auth.authenticated || !auth.user) return auth.errorResponse!;
 
+  let body: any;
+  try { body = await req.json(); } catch { return NextResponse.json({ success: false, error: 'Invalid JSON body.' }, { status: 400 }); }
+  const id = Number(body?.id);
+  if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ success: false, error: 'Administrator ID required.' }, { status: 400 });
+
+  const target = AuthDb.findUserById(id);
+  if (!target || target.role !== 'ADMIN') return NextResponse.json({ success: false, error: 'Administrator not found.' }, { status: 404 });
+
+  const wantsRole = body?.adminRole !== undefined;
+  const wantsStatus = typeof body?.isActive === 'boolean';
+  const isSelf = target.id === auth.user.id;
+
+  if (wantsRole && !isAdminRole(body.adminRole)) {
+    return NextResponse.json({ success: false, error: `Role must be one of: ${ADMIN_ROLES.join(', ')}.` }, { status: 400 });
+  }
+  if (isSelf && ((wantsRole && body.adminRole !== target.adminRole) || (wantsStatus && body.isActive === false))) {
+    return NextResponse.json({ success: false, error: 'You cannot change your own role or deactivate your own account.' }, { status: 403 });
+  }
+  // The last active Super Admin can be neither demoted nor deactivated.
+  const losesSuper = target.adminRole === 'SUPER_ADMIN' && target.isActive &&
+    ((wantsRole && body.adminRole !== 'SUPER_ADMIN') || (wantsStatus && body.isActive === false));
+  if (losesSuper && AuthDb.countActiveAdminsWithRole('SUPER_ADMIN') <= 1) {
+    return NextResponse.json({ success: false, error: 'At least one active Super Admin must remain.' }, { status: 409 });
+  }
+
+  const before = { fullName: target.fullName, mobileNumber: target.mobileNumber, adminRole: target.adminRole, isActive: target.isActive };
   try {
-    const body = await req.json();
-    const { id, isActive, fullName, mobileNumber, revokeSessions } = body;
+    const profile: { fullName?: string; mobileNumber?: string | null } = {};
+    if (typeof body?.fullName === 'string' && body.fullName.trim()) profile.fullName = body.fullName.trim().slice(0, 100);
+    if (body?.mobileNumber !== undefined) profile.mobileNumber = body.mobileNumber ? String(body.mobileNumber).trim().slice(0, 20) : null;
+    if (Object.keys(profile).length) AuthDb.updateUser(id, profile);
+    if (wantsRole && body.adminRole !== target.adminRole) AuthDb.setAdminRole(id, body.adminRole);
+    if (wantsStatus && body.isActive !== target.isActive) AuthDb.setUserActive(id, body.isActive);
 
-    if (!id) {
-      return NextResponse.json({ success: false, error: 'Admin user ID required.' }, { status: 400 });
-    }
+    // Access changes take effect immediately: end the account's sessions.
+    const accessChanged = (wantsRole && body.adminRole !== target.adminRole) || (wantsStatus && body.isActive === false);
+    const revoked = accessChanged || body?.revokeSessions === true ? AuthDb.revokeAllUserSessions(id) : 0;
 
-    // Safety guard: cannot deactivate oneself or the primary admin if only 1 active admin remains
-    const activeAdminCount = AuthDb.countAdmins();
-    if (isActive === false && activeAdminCount <= 1) {
-      return NextResponse.json(
-        { success: false, error: 'Cannot deactivate the sole remaining active administrator.' },
-        { status: 400 }
-      );
-    }
-
-    const updateFields: any = {};
-    if (typeof isActive === 'boolean') updateFields.isActive = isActive;
-    if (fullName) updateFields.fullName = fullName.trim();
-    if (mobileNumber !== undefined) updateFields.mobileNumber = mobileNumber ? String(mobileNumber).trim() : null;
-
-    const updated = AuthDb.updateUser(Number(id), updateFields);
-
-    if (revokeSessions) {
-      AuthDb.revokeAllUserSessions(Number(id));
-    }
-
-    try {
-      AuthDb.logAdminActivity({
-        userId: auth.user.id,
-        action: 'UPDATE_ADMIN_ACCOUNT',
-        module: 'ROLES',
-        entityId: String(id),
-        details: JSON.stringify(updateFields),
-      });
-    } catch {}
-
-    return NextResponse.json({ success: true, data: updated });
-  } catch (err: any) {
-    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+    const updated = AuthDb.findUserById(id)!;
+    const after = { fullName: updated.fullName, mobileNumber: updated.mobileNumber, adminRole: updated.adminRole, isActive: updated.isActive };
+    audit(auth.user.id, 'UPDATE_ADMIN_ACCOUNT', id, { before, after, sessionsRevoked: revoked });
+    const { passwordHash: _omit, ...safe } = updated;
+    void _omit;
+    return NextResponse.json({ success: true, data: { ...safe, permissions: permissionsForRole(updated.adminRole) }, sessionsRevoked: revoked });
+  } catch (err) {
+    console.error('[Admin Roles] update failed:', (err as Error).message);
+    return NextResponse.json({ success: false, error: 'Could not update the administrator account.' }, { status: 500 });
   }
 }

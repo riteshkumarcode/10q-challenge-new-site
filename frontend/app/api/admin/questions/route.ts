@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminQuestions, createQuestion, QuestionType, DifficultyLevel } from '@/lib/db/questions';
 import { requireAdmin } from '@/lib/auth/serverAuth';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -53,7 +55,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await requireAdmin(req, 'QUESTIONS', 'CREATE_QUESTION');
   if (!auth.authenticated || !auth.user) {
     return auth.errorResponse!;
@@ -85,3 +87,6 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const POST = withAudit({ module: 'QUESTIONS', action: 'CREATE_QUESTION', entityType: 'question', operation: 'create', load: auditLoaders.question }, POST_handler);

@@ -21,7 +21,11 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { useCart } from '@/contexts/CartContext';
 
-export default function Navbar({ cartCount: externalCartCount = 0 }) {
+// Original dropdown badges/labels, keyed by exam slug (exams themselves come from Exam Master).
+const EXAM_TAGS = { bitsat: 'Top Choice', comedk: 'Engineering', jee: 'National', 'manipal-met': 'Private', viteee: 'Vellore' };
+
+/** @param {Record<string, any>} props */
+export default function Navbar({ cartCount: externalCartCount = 0, exams = [], helplinePhone = null }) {
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeDropdown, setActiveDropdown] = useState(null);
@@ -77,19 +81,16 @@ export default function Navbar({ cartCount: externalCartCount = 0 }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const examOptions = [
-    { label: 'BITSAT', path: '/exam/BITSAT', tag: 'Top Choice' },
-    { label: 'Comedk', path: '/exam/Comedk', tag: 'Engineering' },
-    { label: 'JEE Main & Adv', path: '/exam/JEE', tag: 'National' },
-    { label: 'Manipal (MET)', path: '/exam/MET', tag: 'Private' },
-    { label: 'VITEEE', path: '/exam/VITEEE', tag: 'Vellore' },
-  ];
+  const examOptions = exams.map((e) => ({ label: e.name, path: `/exam/${e.slug}`, tag: EXAM_TAGS[e.slug] || null }));
 
   const mentorshipOptions = [
-    { label: 'BITSAT 1-on-1 Mentorship', path: '/mentorship/BITSAT' },
-    { label: 'JEE Personal Mentorship', path: '/mentorship/JEE' },
-    { label: 'VITEEE Mentorship', path: '/mentorship/VITEEE' },
+    ...exams.map((e) => ({ label: `${e.name} Mentorship`, path: `/mentorship/${e.slug}` })),
+    { label: 'All Mentorship Programs', path: '/mentorship' },
   ];
+
+  const isCourses = location.pathname === '/courses' || location.pathname?.startsWith('/courses/');
+  const isTestSeries = location.pathname?.startsWith('/test-series');
+  const helplineHref = helplinePhone ? `tel:${helplinePhone.replace(/[^\d+]/g, '')}` : null;
 
   const toggleMobileDropdown = (name) => {
     setActiveDropdown((prev) => (prev === name ? null : name));
@@ -136,9 +137,9 @@ export default function Navbar({ cartCount: externalCartCount = 0 }) {
 
               {/* Courses Link */}
               <Link
-                to="/course-all"
+                to="/courses"
                 className={`font-semibold text-sm px-3.5 py-1.5 rounded-xl transition-all ${
-                  location.pathname === '/course-all' || location.pathname === '/courses'
+                  isCourses
                     ? 'text-[#f43f5e] bg-[#3d2c8d]/60 font-bold'
                     : 'text-slate-200 hover:text-white hover:bg-[#3d2c8d]/40'
                 }`}
@@ -148,9 +149,9 @@ export default function Navbar({ cartCount: externalCartCount = 0 }) {
 
               {/* Test Series Link */}
               <Link
-                to="/testseries"
+                to="/test-series"
                 className={`font-semibold text-sm px-3.5 py-1.5 rounded-xl transition-all ${
-                  location.pathname?.startsWith('/testseries')
+                  isTestSeries
                     ? 'text-[#f43f5e] bg-[#3d2c8d]/60 font-bold'
                     : 'text-slate-200 hover:text-white hover:bg-[#3d2c8d]/40'
                 }`}
@@ -175,11 +176,19 @@ export default function Navbar({ cartCount: externalCartCount = 0 }) {
                       className="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold text-slate-200 hover:bg-[#3d2c8d] hover:text-white transition-all"
                     >
                       <span>{item.label}</span>
-                      <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-purple-900/60 text-amber-400">
-                        {item.tag}
-                      </span>
+                      {item.tag && (
+                        <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-purple-900/60 text-amber-400">
+                          {item.tag}
+                        </span>
+                      )}
                     </Link>
                   ))}
+                  <Link
+                    to="/exams"
+                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold text-amber-400 hover:bg-[#3d2c8d] hover:text-white transition-all"
+                  >
+                    <span>All Exams</span>
+                  </Link>
                 </div>
               </div>
 
@@ -407,10 +416,10 @@ export default function Navbar({ cartCount: externalCartCount = 0 }) {
                 </Link>
 
                 <Link
-                  to="/course-all"
+                  to="/courses"
                   onClick={closeMenu}
                   className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all ${
-                    location.pathname === '/course-all' || location.pathname === '/courses'
+                    isCourses
                       ? 'bg-rose-500/20 text-rose-400 font-bold border border-rose-500/30'
                       : 'text-slate-200 hover:bg-[#281a5e] hover:text-white'
                   }`}
@@ -422,10 +431,10 @@ export default function Navbar({ cartCount: externalCartCount = 0 }) {
                 </Link>
 
                 <Link
-                  to="/testseries"
+                  to="/test-series"
                   onClick={closeMenu}
                   className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all ${
-                    location.pathname?.startsWith('/testseries')
+                    isTestSeries
                       ? 'bg-rose-500/20 text-rose-400 font-bold border border-rose-500/30'
                       : 'text-slate-200 hover:bg-[#281a5e] hover:text-white'
                   }`}
@@ -468,11 +477,20 @@ export default function Navbar({ cartCount: externalCartCount = 0 }) {
                           className="flex items-center justify-between py-2 px-2.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-amber-400 hover:bg-[#22164d] transition-colors"
                         >
                           <span>{item.label}</span>
-                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-900/60 text-amber-300">
-                            {item.tag}
-                          </span>
+                          {item.tag && (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-900/60 text-amber-300">
+                              {item.tag}
+                            </span>
+                          )}
                         </Link>
                       ))}
+                      <Link
+                        to="/exams"
+                        onClick={closeMenu}
+                        className="flex items-center justify-between py-2 px-2.5 rounded-lg text-xs font-semibold text-amber-400 hover:bg-[#22164d] transition-colors"
+                      >
+                        <span>All Exams</span>
+                      </Link>
                     </div>
                   )}
                 </div>
@@ -490,7 +508,7 @@ export default function Navbar({ cartCount: externalCartCount = 0 }) {
                   >
                     <span className="flex items-center space-x-2">
                       <Sparkles className="w-4 h-4 text-rose-400" />
-                      <span>1-on-1 Mentorship</span>
+                      <span>Mentorship</span>
                     </span>
                     <ChevronDown
                       className={`w-4 h-4 transition-transform duration-200 ${
@@ -594,14 +612,16 @@ export default function Navbar({ cartCount: externalCartCount = 0 }) {
                 </div>
               )}
 
-              {/* Direct Support Contact */}
-              <div className="pt-2 flex items-center justify-center space-x-2 text-[11px] text-purple-300/80">
-                <Phone className="w-3.5 h-3.5 text-amber-400" />
-                <span>Mentorship Helpline: </span>
-                <a href="tel:+918239327855" className="font-bold text-amber-400 hover:underline">
-                  +91 82393 27855
-                </a>
-              </div>
+              {/* Direct Support Contact (only a number an admin saved in Platform Settings) */}
+              {helplineHref && (
+                <div className="pt-2 flex items-center justify-center space-x-2 text-[11px] text-purple-300/80">
+                  <Phone className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Mentorship Helpline: </span>
+                  <a href={helplineHref} className="font-bold text-amber-400 hover:underline">
+                    {helplinePhone}
+                  </a>
+                </div>
+              )}
             </div>
           </div>
         </div>

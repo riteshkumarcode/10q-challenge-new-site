@@ -9,13 +9,24 @@ export default function ForgotPasswordPage() {
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [error, setError] = useState<string | null>(null);
+
+  // Phase 3.1D: real reset request (was a timer placeholder). The server response is identical
+  // whether or not the account exists, so the confirmation below never names an account.
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
+    try {
+      const res = await fetch('/api/auth/password-reset/request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.success) throw new Error(j.error || 'The request could not be sent. Try again later.');
       setIsSubmitted(true);
-    }, 1200);
+    } catch (err: any) {
+      setError(err.message || 'The request could not be sent. Try again later.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -36,7 +47,7 @@ export default function ForgotPasswordPage() {
           </div>
           <h3 className="text-lg font-bold text-[#17152A]">Recovery Email Sent</h3>
           <p className="text-xs text-[#6E6990]">
-            We sent instructions to <strong className="text-[#17152A]">{email}</strong>. Please check your inbox and spam folder.
+            If an account exists for this e-mail address, a reset link valid for 30 minutes has been sent to it. Please check your inbox and spam folder.
           </p>
           <Link
             href="/login"
@@ -48,6 +59,7 @@ export default function ForgotPasswordPage() {
         </div>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
+          {error && <p role="alert" className="text-xs font-semibold text-[#B4232C]">{error}</p>}
           <div>
             <label className="block text-xs font-semibold text-[#17152A] mb-1.5">
               Email Address

@@ -6,6 +6,7 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 async function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -141,7 +142,7 @@ async function runFeature22Tests() {
     const studentALogin = await probeUrl(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: TEST_CREDS.designatedStudent.password }),
     });
     assert(studentALogin.status === 200, 'Student A authenticated successfully (HTTP 200)');
     const studentACookie = getCookieHeader(studentALogin);
@@ -155,7 +156,7 @@ async function runFeature22Tests() {
     let studentBLogin = await probeUrl(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: studentBEmail, password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: studentBEmail, password: TEST_CREDS.runPassword }),
     });
 
     if (studentBLogin.status !== 200) {
@@ -166,13 +167,13 @@ async function runFeature22Tests() {
         body: JSON.stringify({
           fullName: 'Student Isolation Test',
           email: studentBEmail,
-          password: 'StudentPass2026!',
+          password: TEST_CREDS.runPassword,
         }),
       });
       studentBLogin = await probeUrl(`${BASE_URL}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: studentBEmail, password: 'StudentPass2026!' }),
+        body: JSON.stringify({ email: studentBEmail, password: TEST_CREDS.runPassword }),
       });
     }
     assert(studentBLogin.status === 200, 'Student B authenticated successfully (HTTP 200)');

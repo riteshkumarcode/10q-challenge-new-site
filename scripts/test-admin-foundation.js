@@ -101,39 +101,39 @@ test('2. All 14 Reusable UI Components exist and are exported in components/admi
 });
 
 // 3. ADMIN SIDEBAR STRUCTURE
-test('3. AdminSidebar implements the exact 5 categories and 15 modules without omission', () => {
+// Phase 4.4 §6: updated to the sidebar shipped since bd6ed4d (v1.0.0 release, 2026-11-19), which
+// regrouped the navigation into 5 categories and folded the per-type question / chapter sub-entries
+// into their parent modules. The requirement is unchanged: 5 named categories and every module present.
+test('3. AdminSidebar implements the 5 categories and every required module without omission', () => {
   const sidebarPath = path.join(__dirname, '..', 'frontend', 'components', 'admin', 'AdminSidebar.tsx');
   assert(fs.existsSync(sidebarPath), 'AdminSidebar.tsx must exist');
   const content = fs.readFileSync(sidebarPath, 'utf8');
 
-  // Categories
-  assert(content.includes("title: 'MAIN'"), "Group 'MAIN' must exist");
-  assert(content.includes("title: 'ACADEMIC MANAGEMENT'"), "Group 'ACADEMIC MANAGEMENT' must exist");
-  assert(content.includes("title: 'CONTENT MANAGEMENT'"), "Group 'CONTENT MANAGEMENT' must exist");
-  assert(content.includes("title: 'BUSINESS MANAGEMENT'"), "Group 'BUSINESS MANAGEMENT' must exist");
-  assert(content.includes("title: 'MISCELLANEOUS'"), "Group 'MISCELLANEOUS' must exist");
+  // Categories (exactly these five)
+  const groups = [...content.matchAll(/title: '([^']+)'/g)].map((m) => m[1]);
+  assert.deepStrictEqual(groups, ['MAIN', 'ACADEMIC MANAGEMENT', 'CONTENT & ASSESSMENTS', 'GROWTH & STUDENTS', 'SYSTEM & SETTINGS'], `sidebar groups: ${groups.join(', ')}`);
 
-  // Modules
+  // Modules (the original Feature 01 modules, under their current names, plus nothing removed)
   const requiredModules = [
     'Dashboard',
     'Exam Master',
     'Course Master',
     'Subject Master',
     'Chapter Management',
-    'Chapter Master',
-    'Chapter Topic Master',
+    'Topic Master',
     'Question Management',
-    'Objective Question',
-    'Numerical Question',
     'Video Master',
     'Document Master',
+    'Test Series',
     'Coupon',
     'Notification',
     'Blog Master',
     'SEO Page',
     'Student Doubt',
     'Student Attempted Test',
-    'Student Invoices'
+    'Student Invoices',
+    'Admin Roles',
+    'Audit Logs'
   ];
 
   requiredModules.forEach(mod => {
@@ -150,7 +150,9 @@ test('4. AdminHeader and AdminShell wrappers exist and implement full responsive
 
   const headerContent = fs.readFileSync(headerPath, 'utf8');
   assert(headerContent.includes('toggleFullscreen'), 'Fullscreen toggle must be implemented');
-  assert(headerContent.includes('Harshal Jain'), 'Harshal Jain profile must be present');
+  // Phase 4.4 §6: the profile shows the SIGNED-IN administrator's name (no hard-coded person).
+  assert(/user\?\.fullName/.test(headerContent), 'Profile must display the signed-in administrator name');
+  assert(!/Harshal|Jain/.test(headerContent), 'No hard-coded personal name may appear in the admin header');
   assert(headerContent.includes('handleSignOut'), 'Sign out control must be implemented');
 
   const shellContent = fs.readFileSync(shellPath, 'utf8');
@@ -161,38 +163,50 @@ test('4. AdminHeader and AdminShell wrappers exist and implement full responsive
 });
 
 // 5. DASHBOARD UI FOUNDATION
-test('5. DashboardOverview renders 6 required overview cards, analytics and recent activity log', () => {
+// Phase 4.4 §6: the Feature 01 dashboard showed illustrative cards and charts; since bd6ed4d it shows
+// operational figures read from the platform (students, enrolments, orders, revenue, tests, enquiries)
+// and the most recent registrations / orders. The requirement (overview cards + recent activity,
+// each card linked to its module) is asserted against the shipped component.
+test('5. DashboardOverview renders the operational overview cards (linked to their modules) and recent activity', () => {
   const dashboardPath = path.join(__dirname, '..', 'frontend', 'components', 'admin', 'DashboardOverview.tsx');
   assert(fs.existsSync(dashboardPath), 'DashboardOverview.tsx must exist');
   const content = fs.readFileSync(dashboardPath, 'utf8');
 
-  assert(content.includes('Total Courses'), 'Must have Total Courses card');
-  assert(content.includes('Total Students'), 'Must have Total Students card');
-  assert(content.includes('Total Exams'), 'Must have Total Exams card');
-  assert(content.includes('Total Questions'), 'Must have Total Questions card');
-  assert(content.includes('Total Test Series'), 'Must have Total Test Series card');
-  assert(content.includes('Active Courses'), 'Must have Active Courses card');
-
-  assert(content.includes('Student Enrollment Trend'), 'Must have Student Enrollment analytics');
-  assert(content.includes('Course Performance'), 'Must have Course Performance breakdown');
-  assert(content.includes('Recent Administrator Activity'), 'Must have Recent Activity log');
+  const cards = [
+    ['Registered students', '/admin/students'],
+    ['New in last 7 days', '/admin/students'],
+    ['Enrolments with course access', '/admin/enrollments'],
+    ['Paid orders', '/admin/orders'],
+    ['Net recognised revenue', '/admin/payments'],
+    ['Test attempts (last 7 days)', '/admin/attempted-tests'],
+    ['New enquiries', '/admin/enquiries'],
+  ];
+  for (const [label, href] of cards) {
+    assert(new RegExp(`<Stat label="${label.replace(/[()]/g, '\\$&')}[^"]*"[^>]*href="${href}"`).test(content), `Must have the "${label}" card linked to ${href}`);
+  }
+  assert(content.includes('Recent registrations'), 'Must have the recent registrations activity list');
+  assert(content.includes('Recent orders'), 'Must have the recent orders activity list');
+  // Figures come from the platform, never invented: an unavailable source is shown as unavailable.
+  assert(content.includes('<Unavailable'), 'Unavailable data sources must be shown as unavailable, not as placeholder numbers');
 });
 
 // 6. COURSE MASTER UI ENTRY
-test('6. CourseMasterEntry component exists with cards grid, filters, and three-dot action menu', () => {
-  const courseMasterPath = path.join(__dirname, '..', 'frontend', 'components', 'admin', 'CourseMasterEntry.tsx');
-  assert(fs.existsSync(courseMasterPath), 'CourseMasterEntry.tsx must exist');
+// Phase 4.4 §6: CourseMasterEntry.tsx was replaced (bd6ed4d) by CourseMasterCatalogue.tsx. The
+// per-type action entries (subject / video / document / test series / FAQ) moved into the course
+// edit form and the content-assignment screen; the catalogue links to both for every course.
+test('6. CourseMasterCatalogue exists with grid/table views, search, status filters and per-course actions', () => {
+  const courseMasterPath = path.join(__dirname, '..', 'frontend', 'components', 'admin', 'CourseMasterCatalogue.tsx');
+  assert(fs.existsSync(courseMasterPath), 'CourseMasterCatalogue.tsx must exist');
   const content = fs.readFileSync(courseMasterPath, 'utf8');
 
   assert(content.includes('Add New Course'), 'Must have Add New Course action');
-  assert(content.includes('SearchInput'), 'Must have search bar');
-  assert(content.includes('MoreVertical'), 'Must have three-dot action button');
-  assert(content.includes("'edit'"), 'Action menu must support edit');
-  assert(content.includes("'faq'"), 'Action menu must support faq');
-  assert(content.includes("'subject'"), 'Action menu must support subject');
-  assert(content.includes("'video'"), 'Action menu must support video');
-  assert(content.includes("'document'"), 'Action menu must support document');
-  assert(content.includes("'testseries'"), 'Action menu must support testseries');
+  assert(content.includes('setSearchTerm') && content.includes('placeholder="Search courses'), 'Must have search bar');
+  assert(content.includes("setStatusFilter('active')") && content.includes("setStatusFilter('archived')"), 'Must have status filters');
+  assert(content.includes("setViewMode('grid')") && content.includes("setViewMode('table')"), 'Must have grid and table views');
+  assert(content.includes('MoreVertical'), 'Must have the action menu button');
+  assert(content.includes('href={`/admin/courses/${c.id}/edit`}'), 'Per-course action: edit');
+  assert(content.includes('href={`/admin/assignments?courseId=${c.id}`}'), 'Per-course action: assign subjects / videos / documents / test series');
+  assert(content.includes('handleToggleStatus(c)') && content.includes('handleDelete(c)'), 'Per-course actions: archive/restore and delete');
 });
 
 // 7. ALL OTHER MODULE ROUTES

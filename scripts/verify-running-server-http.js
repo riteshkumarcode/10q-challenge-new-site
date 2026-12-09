@@ -2,6 +2,7 @@
 
 async function testRunningServer() {
   console.log('\n================================================================');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
   console.log('LIVE RUNNING SERVER HTTP VERIFICATION (http://localhost:3000)');
   console.log('================================================================\n');
 
@@ -64,7 +65,7 @@ async function testRunningServer() {
   const res3 = await fetch(`${BASE_URL}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'test.admin@10qchallenge.in', password: 'WrongPassword123' })
+    body: JSON.stringify({ email: TEST_CREDS.admin.email, password: 'WrongPassword123' })
   });
   const body3 = await res3.json();
   assert(res3.status === 401, 'Invalid password returns 401 Unauthorized', `Got status ${res3.status}`);
@@ -88,7 +89,7 @@ async function testRunningServer() {
   const studentLoginRes = await fetch(`${BASE_URL}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: 'StudentPass2026!' })
+    body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: TEST_CREDS.designatedStudent.password })
   });
   assert(studentLoginRes.status === 200, 'Student login returns 200 OK');
   const studentLoginBody = await studentLoginRes.json();
@@ -112,7 +113,7 @@ async function testRunningServer() {
   const adminLoginRes = await fetch(`${BASE_URL}/api/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'test.admin@10qchallenge.in', password: 'AdminPass2026!' })
+    body: JSON.stringify({ email: TEST_CREDS.admin.email, password: TEST_CREDS.admin.password })
   });
   assert(adminLoginRes.status === 200, 'Admin login returns 200 OK');
   const adminLoginBody = await adminLoginRes.json();

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminChapters, createChapter } from '@/lib/db/chapters';
 import { requireAdmin } from '@/lib/auth/serverAuth';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,7 +45,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await requireAdmin(req, 'CHAPTERS', 'CREATE_CHAPTER');
   if (!auth.authenticated || !auth.user) {
     return auth.errorResponse!;
@@ -75,3 +77,6 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const POST = withAudit({ module: 'CHAPTERS', action: 'CREATE_CHAPTER', entityType: 'chapter', operation: 'create', load: auditLoaders.chapter }, POST_handler);

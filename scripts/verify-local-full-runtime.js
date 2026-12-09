@@ -1,6 +1,7 @@
 const http = require('http');
 const fs = require('fs');
 const crypto = require('crypto');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 function req(path, method = 'GET', body = null, cookie = '', headers = {}) {
   return new Promise((resolve) => {
@@ -67,8 +68,8 @@ function req(path, method = 'GET', body = null, cookie = '', headers = {}) {
   // 2. AUTHENTICATION
   console.log('\n--- [2/5] Testing Authentication & Session Management ---');
   const adminAuth = await req('/api/auth/login', 'POST', {
-    email: 'test.admin@10qchallenge.in',
-    password: 'AdminPass2026!'
+    email: TEST_CREDS.admin.email,
+    password: TEST_CREDS.admin.password
   });
   const adminSetCookie = adminAuth.headers['set-cookie'] || [];
   const adminCookie = adminSetCookie.map(c => c.split(';')[0]).join('; ');
@@ -82,7 +83,7 @@ function req(path, method = 'GET', body = null, cookie = '', headers = {}) {
 
   const studentAuth = await req('/api/auth/login', 'POST', {
     email: 'test.student@10qchallenge.in',
-    password: 'StudentPass2026!'
+    password: TEST_CREDS.designatedStudent.password
   });
   const studentSetCookie = studentAuth.headers['set-cookie'] || [];
   const studentCookie = studentSetCookie.map(c => c.split(';')[0]).join('; ');

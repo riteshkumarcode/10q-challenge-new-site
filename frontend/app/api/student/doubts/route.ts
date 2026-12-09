@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/serverAuth';
-import { checkRateLimit } from '@/lib/auth/rateLimiter';
+import { consumeRateLimit } from '@/lib/auth/rateLimiter';
 import { DoubtService } from '@/lib/doubts/service';
 
 export const dynamic = 'force-dynamic';
@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Rate limit: 30 doubt submissions per minute
-  const rl = checkRateLimit(`doubt_create_${auth.user.id}`, 30, 60 * 1000);
+  const rl = consumeRateLimit(`doubt_create_${auth.user.id}`, 30, 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: 'Too many requests. Please slow down.' },
@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
     if (!result.success) {
       return NextResponse.json(
         { success: false, error: result.error },
-        { status: 400 }
+        { status: /active access/.test(String(result.error)) ? 403 : 400 }
       );
     }
 

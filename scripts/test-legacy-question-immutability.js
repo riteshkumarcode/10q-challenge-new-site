@@ -12,6 +12,13 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const ISO = require('./lib/isolated-suite-env');
+// Authoritative protected-attempt baseline (13 attempts) — single source of truth.
+const { INVARIANTS } = require('./lib/invariants');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
+// Accounts seeded ONLY into the disposable sandbox SQLite.
+const CREDS_TEST_ADMIN = { email: TEST_CREDS.admin.email, password: TEST_CREDS.admin.password };
+const CREDS_TEST_STUDENT = { email: 'test.student@10qchallenge.in', password: TEST_CREDS.designatedStudent.password };
 
 const PORT = 3011;
 const BASE_URL = `http://localhost:${PORT}`;
@@ -110,23 +117,26 @@ async function runStage322Tests() {
     }
   }
 
-  const attemptsPath = path.resolve(__dirname, '..', 'data', 'test-attempts.json');
-  const attemptsPathMirror = path.resolve(__dirname, '..', 'frontend', 'data', 'test-attempts.json');
-  const questionsPath = path.resolve(__dirname, '..', 'data', 'questions.json');
-  const questionsPathMirror = path.resolve(__dirname, '..', 'frontend', 'data', 'questions.json');
-  const compatPath = path.resolve(__dirname, '..', 'data', 'compatibility-snapshots.json');
-  const compatPathMirror = path.resolve(__dirname, '..', 'frontend', 'data', 'compatibility-snapshots.json');
+  // Isolation: every read/write below targets a disposable sandbox copy of the fixtures.
+  // The repository's data folders are never opened for writing.
+  const sandbox = await ISO.createIsolatedSuiteEnv({ name: 'immutability', accounts: [{ ...CREDS_TEST_ADMIN, role: 'ADMIN', adminRole: 'SUPER_ADMIN' }, { ...CREDS_TEST_STUDENT, role: 'STUDENT', adminRole: undefined }] });
+  const attemptsPath = path.join(sandbox.dataDir, 'test-attempts.json');
+  const attemptsPathMirror = path.join(sandbox.runtimeCwd, 'data', 'test-attempts.json');
+  const questionsPath = path.join(sandbox.dataDir, 'questions.json');
+  const questionsPathMirror = path.join(sandbox.runtimeCwd, 'data', 'questions.json');
+  const compatPath = path.join(sandbox.dataDir, 'compatibility-snapshots.json');
+  const compatPathMirror = path.join(sandbox.runtimeCwd, 'data', 'compatibility-snapshots.json');
 
   // 1. Baseline Integrity Pre-Audit
   console.log('--- 1. Baseline Integrity Pre-Audit ---');
   const initialAttemptsHash = computeFileHash(attemptsPath);
   assert(
-    initialAttemptsHash === '8139ace4cf76a13bcb2b8dace913c1cd07de7dc54ddbc632d95e7c8e244b411e',
-    `Initial attempts SHA-256 matches certified baseline (8139ace4cf76a13bcb2b8dace913c1cd07de7dc54ddbc632d95e7c8e244b411e)`
+    initialAttemptsHash === INVARIANTS.AUTHORITATIVE_ATTEMPTS_HASH,
+    `Initial attempts SHA-256 matches certified baseline (INVARIANTS.AUTHORITATIVE_ATTEMPTS_HASH)`
   );
 
   const initialAttempts = JSON.parse(fs.readFileSync(attemptsPath, 'utf-8'));
-  assert(initialAttempts.length === 12, `Baseline contains exactly 12 student attempts (found: ${initialAttempts.length})`);
+  assert(initialAttempts.length === INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT, `Baseline contains exactly ${INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT} student attempts (found: ${initialAttempts.length})`);
   assert(initialAttempts.every((a) => Number(a.paperId) === 1), 'All 12 baseline attempts reference Paper #1');
 
   const completedBaseline = initialAttempts.find((a) => a.id === 'att_test_concurrent_1795026581477');
@@ -134,18 +144,18 @@ async function runStage322Tests() {
   assert(completedBaseline.result && completedBaseline.result.finalScore === 6, 'Completed baseline attempt #11 score is 6/15');
 
   const inProgressBaseline = initialAttempts.filter((a) => a.status === 'IN_PROGRESS');
-  assert(inProgressBaseline.length === 11, `Exactly 11 baseline attempts have status IN_PROGRESS (found: ${inProgressBaseline.length})`);
+  assert(inProgressBaseline.length === INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT - 1, `Exactly ${INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT - 1} baseline attempts have status IN_PROGRESS (found: ${inProgressBaseline.length})`);
 
   // Launch isolated production server on PORT 3011
   console.log(`\nStarting isolated test server on port ${PORT}...`);
-  const serverProcess = spawn('node', ['server.js'], {
-    cwd: path.resolve(__dirname, '..'),
-    env: { ...process.env, PORT: String(PORT), NODE_ENV: 'development' },
+  const serverProcess = spawn('node', [sandbox.serverEntry], {
+    cwd: sandbox.runtimeCwd,
+    env: { ...sandbox.env, PORT: String(PORT), NODE_ENV: 'development' },
     stdio: 'ignore',
   });
 
   let serverReady = false;
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 250; i++) { // dev server first compile can take a minute
     await wait(400);
     const probe = await httpProbe(`${BASE_URL}/api/admin/overview`);
     if (probe.status === 401 || probe.status === 200 || probe.status === 403) {
@@ -157,6 +167,7 @@ async function runStage322Tests() {
   if (!serverReady) {
     console.error('Failed to spawn server on port ' + PORT);
     serverProcess.kill();
+    sandbox.cleanup();
     process.exit(1);
   }
 
@@ -171,7 +182,7 @@ async function runStage322Tests() {
     const adminLogin = await httpProbe(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.admin@10qchallenge.in', password: 'AdminPass2026!' }),
+      body: JSON.stringify(CREDS_TEST_ADMIN),
     });
     const adminCookie = extractCookie(adminLogin, '10q_auth_token');
     const adminCsrf = extractCsrf(adminLogin);
@@ -179,10 +190,13 @@ async function runStage322Tests() {
     const studentLogin = await httpProbe(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: 'StudentPass2026!' }),
+      body: JSON.stringify(CREDS_TEST_STUDENT),
     });
     const studentCookie = extractCookie(studentLogin, '10q_auth_token');
     const studentCsrf = extractCsrf(studentLogin);
+    // Owner of injected legacy attempts = the sandbox student (IDs differ between databases).
+    const STUDENT_ID = Number((studentLogin.json && (studentLogin.json.user || (studentLogin.json.data && studentLogin.json.data.user)) || {}).id);
+    assert(Number.isInteger(STUDENT_ID) && STUDENT_ID > 0, `Sandbox student ID resolved (${STUDENT_ID})`);
 
     assert(Boolean(adminCookie && adminCsrf), 'Admin authenticated successfully');
     assert(Boolean(studentCookie && studentCsrf), 'Student authenticated successfully');
@@ -250,7 +264,7 @@ async function runStage322Tests() {
     temporaryAttemptIds.push(legacyAttAId);
     const legacyAttemptA = {
       id: legacyAttAId,
-      studentId: 8,
+      studentId: STUDENT_ID,
       studentName: 'Test Student',
       studentEmail: 'test.student@10qchallenge.in',
       paperId: paperAId,
@@ -400,9 +414,12 @@ async function runStage322Tests() {
     assert(scorecardA.questionsReview?.[0]?.evaluationStatus === 'CORRECT', 'Review item outcome remains CORRECT');
     assert(scorecardA.questionsReview?.[0]?.marksAwarded === 3, 'Review item marksAwarded remains 3');
 
-    // Also query baseline completed attempt #11
+    // Also query baseline completed attempt #11. It belongs to the historical fixture student, so it is
+    // read as an administrator (owner-or-admin rule); a different student is correctly refused.
+    const base11AsOther = await httpProbe(`${BASE_URL}/api/student/tests/attempts/att_test_concurrent_1795026581477/result`, { headers: { Cookie: studentCookie } });
+    assert(base11AsOther.status === 403 || base11AsOther.status === 404, `Another student cannot read the historical attempt (${base11AsOther.status})`);
     const fetchBase11Res = await httpProbe(`${BASE_URL}/api/student/tests/attempts/att_test_concurrent_1795026581477/result`, {
-      headers: { Cookie: studentCookie },
+      headers: { Cookie: adminCookie },
     });
     assert(fetchBase11Res.status === 200, 'Baseline completed attempt #11 scorecard fetched');
     assert(fetchBase11Res.json?.data?.finalScore === 6, 'Baseline attempt #11 score strictly remains 6/15');
@@ -521,7 +538,7 @@ async function runStage322Tests() {
     console.log('\n--- 3. Post-Audit Baseline Verification of 12 Original Attempts ---');
     const finalAttemptsHash = computeFileHash(attemptsPath);
     const finalAttempts = JSON.parse(fs.readFileSync(attemptsPath, 'utf-8'));
-    assert(finalAttempts.length === 12, `Exactly 12 baseline attempts preserved on disk (count: ${finalAttempts.length})`);
+    assert(finalAttempts.length === INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT, `Exactly ${INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT} baseline attempts preserved on disk (count: ${finalAttempts.length})`);
     assert(finalAttempts.every((a) => Number(a.paperId) === 1), 'All 12 baseline attempts continue to reference Paper #1');
 
     const finalCompleted = finalAttempts.find((a) => a.id === 'att_test_concurrent_1795026581477');
@@ -529,11 +546,11 @@ async function runStage322Tests() {
     assert(finalCompleted.result && finalCompleted.result.finalScore === 6, 'Baseline completed attempt #11 score strictly preserved as 6/15');
 
     const finalInProgress = finalAttempts.filter((a) => a.status === 'IN_PROGRESS');
-    assert(finalInProgress.length === 11, `Exactly 11 baseline attempts remain in IN_PROGRESS status (found: ${finalInProgress.length})`);
+    assert(finalInProgress.length === INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT - 1, `Exactly ${INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT - 1} baseline attempts remain in IN_PROGRESS status (found: ${finalInProgress.length})`);
 
     assert(
-      finalAttemptsHash === '8139ace4cf76a13bcb2b8dace913c1cd07de7dc54ddbc632d95e7c8e244b411e',
-      `SHA256 matches certified baseline exactly: 8139ace4cf76a13bcb2b8dace913c1cd07de7dc54ddbc632d95e7c8e244b411e`
+      finalAttemptsHash === INVARIANTS.AUTHORITATIVE_ATTEMPTS_HASH,
+      `SHA256 matches the authoritative baseline exactly`
     );
 
   } catch (err) {
@@ -543,6 +560,7 @@ async function runStage322Tests() {
     console.log('\n--- Test Cleanup & Server Teardown ---');
     serverProcess.kill('SIGTERM');
     await wait(800);
+    sandbox.cleanup();
 
     console.log('================================================================');
     console.log(`STAGE 3.2.2 TEST RESULTS: ${passed} PASSED | ${failed} FAILED`);

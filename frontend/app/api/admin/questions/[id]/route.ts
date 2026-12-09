@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getQuestionById, updateQuestion, deleteQuestion, getQuestionDependencies } from '@/lib/db/questions';
 import { requireAdmin } from '@/lib/auth/serverAuth';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +38,7 @@ export async function GET(
   }
 }
 
-export async function PUT(
+async function PUT_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -73,7 +75,7 @@ export async function PUT(
   }
 }
 
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -107,3 +109,7 @@ export async function DELETE(
     return NextResponse.json({ success: false, error: error?.message || 'Server error.' }, { status: 500 });
   }
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const PUT = withAudit({ module: 'QUESTIONS', action: 'UPDATE_QUESTION', entityType: 'question', operation: 'update', load: auditLoaders.question }, PUT_handler);
+export const DELETE = withAudit({ module: 'QUESTIONS', action: 'DELETE_QUESTION', entityType: 'question', operation: 'delete', load: auditLoaders.question, recycle: 'question' }, DELETE_handler);

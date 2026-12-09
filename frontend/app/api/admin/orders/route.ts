@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { productDisplayTitle, productTypeOf } from '@/lib/commerce/products';
 import { getCommerceDb } from '@/lib/commerce/db';
 import { readCoursesFromDb } from '@/lib/db/courses';
 import { requireAdmin } from '@/lib/auth/serverAuth';
@@ -48,10 +49,20 @@ export async function GET(req: NextRequest) {
         p.gateway_payment_id,
         p.settlement_status,
         p.settled_at,
-        COALESCE((SELECT SUM(r.amount) FROM commerce.refunds r WHERE r.order_id = o.id AND r.status IN ('REQUESTED', 'PROCESSING', 'CONFIRMED')), 0) as total_refunded
+        COALESCE((SELECT SUM(r.amount) FROM commerce.refunds r WHERE r.order_id = o.id AND r.status IN ('REQUESTED', 'PROCESSING', 'CONFIRMED')), 0) as total_refunded,
+        p.amount AS payment_amount,
+        (SELECT COUNT(*)::int FROM commerce.payment_attempts pa2 WHERE pa2.order_id = o.id) AS attempt_count
       FROM commerce.orders o
-      LEFT JOIN commerce.payment_attempts pa ON pa.order_id = o.id
-      LEFT JOIN commerce.payments p ON p.payment_attempt_id = pa.id
+      -- One row per order: the successful attempt if any, otherwise the latest attempt
+      -- (a plain join returned one row per attempt and double-counted retried orders).
+      LEFT JOIN LATERAL (
+        SELECT pa1.* FROM commerce.payment_attempts pa1 WHERE pa1.order_id = o.id
+        ORDER BY (pa1.status = 'SUCCESS') DESC, pa1.initiated_at DESC LIMIT 1
+      ) pa ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT p1.* FROM commerce.payments p1 WHERE p1.order_id = o.id
+        ORDER BY (p1.settlement_status = 'SETTLED') DESC, p1.settled_at DESC LIMIT 1
+      ) p ON TRUE
       ORDER BY o.created_at DESC;
     `;
 
@@ -69,7 +80,8 @@ export async function GET(req: NextRequest) {
       orderNumber: r.order_number,
       userId: Number(r.user_id),
       courseId: String(r.course_id),
-      courseTitle: courseMap.get(String(r.course_id)) || `Course #${r.course_id}`,
+      courseTitle: productDisplayTitle(r.course_id, (id) => courseMap.get(id)),
+      productType: productTypeOf(r.course_id),
       originalAmount: parseFloat(r.original_amount) || 0,
       discountAmount: parseFloat(r.discount_amount) || 0,
       netPayableAmount: parseFloat(r.net_payable_amount) || 0,
@@ -88,6 +100,8 @@ export async function GET(req: NextRequest) {
       settledAt: r.settled_at || null,
       completedAt: r.completed_at || null,
       totalRefunded: parseFloat(r.total_refunded || '0'),
+      attemptCount: Number(r.attempt_count || 0),
+      settledPaymentAmount: r.settlement_status === 'SETTLED' ? parseFloat(r.payment_amount || '0') || 0 : 0,
       createdAt: r.created_at,
     }));
 
@@ -110,7 +124,8 @@ export async function GET(req: NextRequest) {
     // KPI Metrics calculation
     const totalOrders = orders.length;
     const paidOrders = orders.filter((o) => ['PAID', 'SETTLED', 'PARTIALLY_REFUNDED'].includes(o.orderStatus));
-    const totalRevenue = paidOrders.reduce((sum, o) => sum + o.netPayableAmount, 0);
+    // Collections = SETTLED payment amounts (server-verified), not order totals.
+    const totalRevenue = Math.round(orders.reduce((sum, o) => sum + o.settledPaymentAmount, 0) * 100) / 100;
     const pendingCount = orders.filter((o) => ['PENDING', 'PENDING_PAYMENT'].includes(o.orderStatus)).length;
     const failedCount = orders.filter((o) => ['FAILED', 'CANCELLED', 'USER_CANCELLED'].includes(o.orderStatus)).length;
     const refundedCount = orders.filter((o) => ['REFUNDED', 'PARTIALLY_REFUNDED'].includes(o.orderStatus)).length;

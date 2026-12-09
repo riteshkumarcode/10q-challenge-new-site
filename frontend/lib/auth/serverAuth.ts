@@ -1,7 +1,9 @@
 import crypto from 'crypto';
+import { getClientIp } from '@/lib/auth/client-ip';
 import type { NextRequest, NextResponse } from 'next/server';
 import { AUTH_COOKIE_NAME, CSRF_COOKIE_NAME, validateSessionAndUser } from './session';
 import { AuthDb, type UserEntity, type SessionEntity } from './database';
+import { actionForMethod, hasPermission } from './permissions';
 
 export { validateSessionAndUser };
 
@@ -34,6 +36,24 @@ function safeCompare(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+/**
+ * Trusted production web origins (exact host match). Additional origins come only from configuration
+ * (NEXT_PUBLIC_APP_URL / APP_URL), e.g. a staging deployment sets its own URL there.
+ * 10qchallenge.in is the primary production and canonical SEO domain. 10qchallenge.com is an
+ * authorized project domain (owner confirmation, 2026-12-04). Exact hosts only — no wildcards, so
+ * subdomains and look-alikes are never trusted implicitly.
+ */
+export const TRUSTED_PRODUCTION_HOSTS = ['10qchallenge.in', 'www.10qchallenge.in', '10qchallenge.com', 'www.10qchallenge.com'];
+
+/**
+ * Origin / Referer check for state-changing requests (CSRF defence in depth).
+ *   - Safe methods (GET/HEAD/OPTIONS) and requests with neither header pass to the CSRF-token check.
+ *   - Otherwise the origin's host must EXACTLY match (host incl. port) one of:
+ *       TRUSTED_PRODUCTION_HOSTS, the host of NEXT_PUBLIC_APP_URL, the host of APP_URL;
+ *     outside production also localhost / 127.0.0.1 on any port (local development, isolated tests).
+ *   - In production the origin must use https (configured http app URLs are honoured as configured).
+ *   - Client-supplied Host / X-Forwarded-Host are never trusted.
+ */
 export function validateOrigin(req: NextRequest | any): boolean {
   const method = (req.method || 'GET').toUpperCase();
   if (['GET', 'HEAD', 'OPTIONS'].includes(method)) {
@@ -43,49 +63,44 @@ export function validateOrigin(req: NextRequest | any): boolean {
   const origin = req.headers.get('origin');
   const referer = req.headers.get('referer');
   const target = origin || referer;
-
   // If no Origin or Referer header is sent, allow CSRF token check to decide
   if (!target) {
     return true;
   }
+  if (target === 'null') {
+    return false; // opaque origins (sandboxed frames, file://) are never trusted
+  }
 
+  const isProduction = process.env.NODE_ENV === 'production';
+  let url: URL;
   try {
-    const url = new URL(target);
-    const targetHost = url.host.toLowerCase();
-    const targetHostname = url.hostname.toLowerCase();
-
-    // Trusted production, staging, and local development hosts
-    const allowedHosts = new Set([
-      '10qchallenge.com',
-      'www.10qchallenge.com',
-      'localhost:3000',
-      '127.0.0.1:3000',
-      'localhost',
-      '127.0.0.1',
-    ]);
-
-    if (process.env.NEXT_PUBLIC_APP_URL) {
-      try {
-        const appUrl = new URL(process.env.NEXT_PUBLIC_APP_URL);
-        allowedHosts.add(appUrl.host.toLowerCase());
-        allowedHosts.add(appUrl.hostname.toLowerCase());
-      } catch {}
-    }
-
-    if (process.env.APP_URL) {
-      try {
-        const appUrl = new URL(process.env.APP_URL);
-        allowedHosts.add(appUrl.host.toLowerCase());
-        allowedHosts.add(appUrl.hostname.toLowerCase());
-      } catch {}
-    }
-
-    // Security: Never add unverified client-supplied Host or X-Forwarded-Host to allowedHosts.
-    // The incoming Origin / Referer target must strictly match a pre-authorized trusted host.
-    return allowedHosts.has(targetHost) || allowedHosts.has(targetHostname);
+    url = new URL(target);
   } catch {
     return false;
   }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+  const host = url.host.toLowerCase();
+  const hostname = url.hostname.toLowerCase();
+
+  const configured = new Map<string, string>(); // host -> protocol
+  for (const value of [process.env.NEXT_PUBLIC_APP_URL, process.env.APP_URL]) {
+    if (!value) continue;
+    try {
+      const u = new URL(value);
+      configured.set(u.host.toLowerCase(), u.protocol);
+    } catch {}
+  }
+
+  if (configured.has(host)) {
+    return url.protocol === configured.get(host) || url.protocol === 'https:';
+  }
+  if (TRUSTED_PRODUCTION_HOSTS.includes(host)) {
+    return !isProduction || url.protocol === 'https:';
+  }
+  if (!isProduction && (hostname === 'localhost' || hostname === '127.0.0.1')) {
+    return true;
+  }
+  return false;
 }
 
 export function validateCsrfToken(req: NextRequest | any, expectedCsrfToken?: string): boolean {
@@ -195,16 +210,59 @@ export async function requireAdmin(
     };
   }
 
-  // Optional audit logging for admin actions
+  // Server-side permission enforcement (lib/auth/permissions.ts): module + HTTP method.
+  // Routes that pass no module are Super Admin only (fail closed).
+  const method = String(req?.method || 'GET').toUpperCase();
+  const permAction = actionForMethod(method);
+  const adminRole = authResult.user.adminRole ?? null;
+  const allowed = moduleName ? hasPermission(adminRole, moduleName, permAction) : adminRole === 'SUPER_ADMIN';
+
+  let pathName = '';
+  try { pathName = new URL(req.url).pathname; } catch { pathName = String(req?.nextUrl?.pathname || ''); }
+  const entityMatch = pathName.match(/^\/api\/admin\/[^/]+\/([A-Za-z0-9_-]{1,64})(?:\/|$)/);
+  const NON_ENTITY = new Set(['authors', 'categories', 'media', 'preview-token', 'redirects', 'backfill', 'reconcile', 'import', 'export', 'invitations', 'email-test', 'corrections', 'review', 'reconciliation']);
+  const entityId = entityMatch && !NON_ENTITY.has(entityMatch[1]) ? entityMatch[1] : null;
+  const ip = getClientIp(req);
+  const userAgent = req.headers.get('user-agent') || 'Unknown';
+
+  if (!allowed) {
+    AuthDb.logAdminActivity({
+      userId: authResult.user.id,
+      action: 'PERMISSION_DENIED',
+      module: moduleName || 'UNSCOPED',
+      entityId,
+      ipAddress: ip,
+      userAgent,
+      details: JSON.stringify({ method, path: pathName, requiredAction: permAction, adminRole, attempted: actionName || null }),
+    });
+    return {
+      authenticated: false,
+      errorResponse: Response.json(
+        { success: false, error: 'Forbidden: your administrator role does not permit this action.' },
+        { status: 403 }
+      ),
+    };
+  }
+
+  // Expose the verified administrator to route wrappers (lib/admin/with-audit.ts) on this request only.
+  try {
+    Object.defineProperty(req, '__adminActor', {
+      value: { id: authResult.user.id, email: authResult.user.email, adminRole, ip, userAgent },
+      configurable: true,
+      enumerable: false,
+    });
+  } catch {}
+
+  // Audit trail (append-only table): who, what module/action, which record, when.
   if (moduleName && actionName) {
-    const ip = req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip') || '127.0.0.1';
-    const userAgent = req.headers.get('user-agent') || 'Unknown';
     AuthDb.logAdminActivity({
       userId: authResult.user.id,
       action: actionName,
       module: moduleName,
+      entityId,
       ipAddress: ip,
       userAgent,
+      details: JSON.stringify({ method, path: pathName, adminRole }),
     });
   }
 

@@ -6,6 +6,8 @@ import {
   duplicateBlog,
 } from '@/lib/db/blogs';
 import { requireAdmin } from '@/lib/auth/serverAuth';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +28,7 @@ export async function GET(
   return NextResponse.json({ success: true, data: blog });
 }
 
-export async function PUT(
+async function PUT_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -52,7 +54,7 @@ export async function PUT(
   }
 }
 
-export async function PATCH(
+async function PATCH_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -119,7 +121,7 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -135,3 +137,8 @@ export async function DELETE(
 
   return NextResponse.json({ success: true, message: 'Article deleted successfully.' });
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const PUT = withAudit({ module: 'BLOGS', action: 'UPDATE_BLOG', entityType: 'blog', operation: 'update', load: auditLoaders.blog }, PUT_handler);
+export const PATCH = withAudit({ module: 'BLOGS', action: 'CHANGE_BLOG_STATUS', entityType: 'blog', operation: 'update', load: auditLoaders.blog }, PATCH_handler);
+export const DELETE = withAudit({ module: 'BLOGS', action: 'DELETE_BLOG', entityType: 'blog', operation: 'delete', load: auditLoaders.blog }, DELETE_handler);

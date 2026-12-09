@@ -1,8 +1,14 @@
-'use client';
 
 import React from 'react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Shield, FileText, ArrowLeft, CheckCircle2 } from 'lucide-react';
+
+export const metadata: Metadata = {
+  title: "Terms and Conditions",
+  description: "Terms governing the use of 10Q Challenge courses, mock tests and services.",
+  alternates: { canonical: "/terms" },
+};
 
 export default function TermsPage() {
   return (
@@ -50,7 +56,7 @@ export default function TermsPage() {
             <ul className="list-disc pl-5 space-y-1 text-xs text-slate-600">
               <li>Accounts are strictly non-transferable and designated for individual student use only.</li>
               <li>Simultaneous logins from multiple geographic IP locations or unauthorized credential sharing will result in automatic session termination or account suspension.</li>
-              <li>You agree to notify 10Q Challenge immediately at support@10qchallenge.in upon suspecting any unauthorized access.</li>
+              <li>You agree to notify 10Q Challenge immediately through <Link href="/contact" className="font-semibold text-[var(--primary)] underline">our Contact page</Link> upon suspecting any unauthorized access.</li>
             </ul>
           </section>
 
@@ -102,8 +108,7 @@ export default function TermsPage() {
             </p>
             <div className="text-xs text-slate-600 bg-slate-50 p-4 rounded-xl border border-slate-200">
               <p><strong>10Q Challenge Legal & Support Team</strong></p>
-              <p>Email: legal@10qchallenge.in / support@10qchallenge.in</p>
-              <p>Support Helpline: +91 99999 99999</p>
+              <p>Contact us through <Link href="/contact" className="font-semibold text-[var(--primary)] underline">our Contact page</Link>.</p>
             </div>
           </section>
         </div>

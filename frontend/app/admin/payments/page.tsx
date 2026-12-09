@@ -75,7 +75,8 @@ export default function AdminPaymentsPage() {
 
   const metrics = useMemo(() => {
     const totalCount = payments.length;
-    const totalAmount = payments.reduce((sum, p) => sum + (p.amount || 0), 0);
+    // Only SETTLED payments are captured money; PENDING/FAILED/REVERSED/UNVERIFIED_HISTORICAL rows are excluded.
+    const totalAmount = Math.round(payments.filter((p) => p.settlementStatus === 'SETTLED').reduce((sum, p) => sum + (p.amount || 0), 0) * 100) / 100;
     const reconciledCount = payments.filter((p) => p.settlementStatus === 'RECONCILED').length;
     const settledCount = payments.filter((p) => p.settlementStatus === 'SETTLED').length;
     return { totalCount, totalAmount, reconciledCount, settledCount };
@@ -176,7 +177,7 @@ export default function AdminPaymentsPage() {
           <p className="text-2xl font-black text-emerald-600 mt-2">
             ₹{metrics.totalAmount.toLocaleString('en-IN')}
           </p>
-          <span className="text-[10px] text-slate-500 font-medium">Authorized payments</span>
+          <span className="text-[10px] text-slate-500 font-medium">Settled payments only</span>
         </div>
 
         <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">

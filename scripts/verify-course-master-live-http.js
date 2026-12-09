@@ -7,6 +7,7 @@
 
 const http = require('http');
 const assert = require('assert');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 const BASE_URL = 'http://localhost:3000';
 
@@ -54,8 +55,8 @@ function makeRequest(method, path, body = null, headers = {}) {
 
 async function loginAsAdmin() {
   const res = await makeRequest('POST', '/api/auth/login', {
-    email: 'test.admin@10qchallenge.in',
-    password: 'AdminPass2026!',
+    email: TEST_CREDS.admin.email,
+    password: TEST_CREDS.admin.password,
   });
 
   if (res.statusCode !== 200 || !res.json?.success) {

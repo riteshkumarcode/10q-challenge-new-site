@@ -1,5 +1,7 @@
 # 🚀 Hostinger Deployment Guide for 10Q Challenge
 
+> **SUPERSEDED (Phase 4.6) — do not follow this guide for production.** Methods 1–3 below (hPanel Node.js, PM2 + Nginx, root `docker-compose.yml`) are not the approved deployment. The only supported production layout is the Docker Compose stack in `deploy/docker-compose.production.yml` on the Hostinger VPS. Start at **[deploy/README.md](deploy/README.md)** and follow **[deploy/docs/DEPLOYMENT_RUNBOOK.md](deploy/docs/DEPLOYMENT_RUNBOOK.md)**. This file is kept for history only.
+
 This guide explains how to deploy the **10Q Challenge Platform** (Next.js 16 App Router) onto **Hostinger**.
 
 ---

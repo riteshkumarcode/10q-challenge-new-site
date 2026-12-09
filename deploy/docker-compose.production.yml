@@ -1,0 +1,238 @@
+# ==============================================================================
+# 10Q CHALLENGE — production stack for one Hostinger KVM VPS (Phase 4.2). NOT DEPLOYED BY THIS REPO.
+#
+#   caddy    : public entry point (80/443), automatic HTTPS, canonical-domain redirects, headers
+#   app      : Next.js standalone, Node.js 24, EXACTLY ONE container / ONE process
+#   postgres : PostgreSQL 16, TLS on, NO published ports, reachable only on the internal "db" network
+#
+# Usage on the server: follow deploy/docs/DEPLOYMENT_RUNBOOK.md (index: deploy/README.md).
+# Do NOT start the "app" service before initialization is complete (DEPLOYMENT_RUNBOOK.md, section D):
+#   docker compose -f deploy/docker-compose.production.yml --project-name tenq build app
+#   docker compose -f deploy/docker-compose.production.yml --project-name tenq up --no-start
+#   docker compose -f deploy/docker-compose.production.yml --project-name tenq start postgres
+#   ... initialization with the operator container (deploy/operator) ...
+#   docker compose -f deploy/docker-compose.production.yml --project-name tenq up -d --no-build app caddy
+#
+# Secrets are NEVER written in this file. They come from deploy/env/app.env and deploy/env/postgres.env
+# (git-ignored, created from the *.example templates, mode 0600).
+# ==============================================================================
+name: tenq
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  caddy:
+    image: caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b   # Phase 4.8: pinned by digest
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    # Phase 4.6: pre-launch gate. TENQ_SITE_MODE defaults to "prelaunch" (Basic-Auth on everything except
+    # the PayU return URL and the liveness probe). "public" is set only by the public-launch
+    # authorisation, in deploy/.env (TENQ_SITE_MODE=public). Credentials: deploy/env/caddy.env.
+    env_file:
+      - path: ./env/caddy.env
+        required: false
+    environment:
+      TENQ_SITE_MODE: ${TENQ_SITE_MODE:-prelaunch}   # Phase 4.7: the gate file must declare this exact mode
+    volumes:
+      - type: bind          # Phase 4.7: never created on the host
+        source: ./Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind          # an unknown TENQ_SITE_MODE fails closed (no such file; never created)
+        source: ./caddy/gate-${TENQ_SITE_MODE:-prelaunch}.caddy
+        target: /etc/caddy/gate.caddy
+        read_only: true
+        bind: { create_host_path: false }
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge]
+    logging: *default-logging
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 256M }
+
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        # Deliberate build configuration: the canonical production URL is compiled into the bundle.
+        NEXT_PUBLIC_APP_URL: https://10qchallenge.in
+        NEXT_PUBLIC_SITE_URL: https://10qchallenge.in
+    image: tenq-app:production
+    restart: unless-stopped
+    init: true
+    env_file: [./env/app.env]
+    environment:
+      NODE_ENV: production
+      DATA_STORE_DIR: /data
+      PGSSLROOTCERT: /run/tenq-tls/ca.crt
+      TRUST_PROXY_HOPS: "1"
+      # Phase 4.4: private password reuse blocklist (SHA-256 digests only), REQUIRED in production.
+      # Create once on the server, OUTSIDE the release checkout (the tool refuses paths inside it):
+      #   node scripts/password-blocklist.js --out /srv/tenq-config/password-blocklist.json
+      PASSWORD_BLOCKLIST_FILE: /run/tenq-config/password-blocklist.json
+    volumes:
+      - app_data:/data
+      - type: bind
+        source: ./tls/ca.crt
+        target: /run/tenq-tls/ca.crt
+        read_only: true
+        bind: { create_host_path: false }
+      # Phase 4.6: long syntax with create_host_path: false. If the blocklist file does not exist yet,
+      # Compose REFUSES to create the container instead of silently creating an empty DIRECTORY at that
+      # path (which would then block the blocklist tool and every password operation). Verified.
+      - type: bind
+        source: ${TENQ_CONFIG_DIR:-/srv/tenq-config}/password-blocklist.json
+        target: /run/tenq-config/password-blocklist.json
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [edge, db]
+    # ONE instance only (JSON stores, SQLite sessions and the outbox lease assume a single writer).
+    # Never scale this service and never put PM2 cluster mode inside it.
+    deploy:
+      replicas: 1
+      resources:
+        limits: { cpus: "2.0", memory: 3G }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 8s
+      start_period: 60s
+      retries: 3
+    tmpfs:
+      - /tmp:size=256m
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: *default-logging
+
+  postgres:
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a   # Phase 4.8: pinned by digest
+    restart: unless-stopped
+    # Phase 4.6 role architecture: POSTGRES_USER is the provisioning superuser (never used by the app);
+    # the first start of an empty volume creates the non-superuser application role tenq_app, owner of
+    # POSTGRES_DB (deploy/postgres/initdb/10-tenq-app-role.sh). See deploy/docs/DATABASE_ROLES.md.
+    env_file: [./env/postgres.env]
+    environment:
+      PGDATA: /var/lib/postgresql/data/pgdata
+    # The server key must be owned by the postgres user with mode 0600. Certificates are mounted
+    # read-only at /tls-src and installed with the correct ownership on every start.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        { test -s /docker-entrypoint-initdb.d/10-tenq-app-role.sh || { echo 'FATAL: /docker-entrypoint-initdb.d/10-tenq-app-role.sh missing or empty (tenq_app would never be created)' >&2; exit 78; }; } &&
+        install -d -o postgres -g postgres -m 0700 /run/pg-tls &&
+        install -o postgres -g postgres -m 0600 /tls-src/server.key /run/pg-tls/server.key &&
+        install -o postgres -g postgres -m 0644 /tls-src/server.crt /run/pg-tls/server.crt &&
+        exec docker-entrypoint.sh postgres
+        -c ssl=on
+        -c ssl_cert_file=/run/pg-tls/server.crt
+        -c ssl_key_file=/run/pg-tls/server.key
+        -c ssl_min_protocol_version=TLSv1.2
+        -c hba_file=/etc/postgresql/pg_hba.conf
+        -c password_encryption=scram-sha-256
+        -c log_connections=on
+        -c shared_buffers=1GB
+        -c max_connections=60
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - type: bind
+        source: ./tls/server.crt
+        target: /tls-src/server.crt
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./tls/server.key
+        target: /tls-src/server.key
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind          # Phase 4.7
+        source: ./postgres/pg_hba.conf
+        target: /etc/postgresql/pg_hba.conf
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind          # Phase 4.7
+        source: ./postgres/initdb
+        target: /docker-entrypoint-initdb.d
+        read_only: true
+        bind: { create_host_path: false }
+    # NO "ports:" — PostgreSQL is never published on the host or the internet.
+    networks: [db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 6
+    shm_size: 256m
+    logging: *default-logging
+    deploy:
+      resources:
+        limits: { cpus: "2.0", memory: 4G }
+
+  # Backup / restore tool (Phase 4.3). Never started by "up": profile "backup", run on demand by
+  # deploy/backup/tenq-backup-host.sh (cron). Reads the data volume READ-ONLY and PostgreSQL over
+  # verified TLS on the internal network; writes only to the backup destination ($TENQ_BACKUP_DIR,
+  # a host directory OUTSIDE the Docker data volumes, owned by uid 1001, configured by the operator).
+  # Connects as POSTGRES_USER (the provisioning role: pg_dump of every schema, CREATE DATABASE for a
+  # restore). Restores recreate every object owned by the application role (Phase 4.6).
+  backup:
+    profiles: [backup]
+    build:
+      context: ..
+      dockerfile: deploy/backup/Dockerfile
+    image: tenq-backup:local
+    env_file: [./env/postgres.env, ./env/backup.env]
+    environment:
+      PGHOST: postgres
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/tenq-tls/ca.crt
+      DATA_STORE_DIR: /data
+      BACKUP_ROOT: /backups
+    volumes:
+      - app_data:/data:ro
+      - type: bind          # Phase 4.7: must already exist (uid 1001, 0700)
+        source: ${TENQ_BACKUP_DIR:-/srv/tenq-backups}
+        target: /backups
+        bind: { create_host_path: false }
+      - type: bind          # Phase 4.7
+        source: ${TENQ_BACKUP_KEY_DIR:-/etc/tenq-backup/keys}
+        target: /run/tenq-backup-keys
+        read_only: true
+        bind: { create_host_path: false }
+      - type: bind
+        source: ./tls/ca.crt
+        target: /run/tenq-tls/ca.crt
+        read_only: true
+        bind: { create_host_path: false }
+    networks: [db]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: *default-logging
+
+networks:
+  edge: {}
+  db:
+    internal: true   # no route to the outside world; only app / backup <-> postgres
+
+volumes:
+  app_data: {}       # DATA_STORE_DIR: JSON content stores, auth SQLite, uploads, private documents
+  pg_data: {}
+  caddy_data: {}     # ACME account + certificates
+  caddy_config: {}

@@ -367,6 +367,8 @@ function runRunner() {
   for (const sc of plan) {
     const caseDir = path.join(root, sc.name);
     fs.mkdirSync(caseDir, { recursive: true });
+    // Phase 3.1E: production requires an EXISTING persistent store (it is never created implicitly).
+    fs.mkdirSync(path.join(caseDir, 'data_store'), { recursive: true });
     const env = { ...process.env };
     for (const k of ['DATABASE_URL', 'DATA_STORE_DIR', 'CONTENT_DATA_STORE_DIR', 'TEST_DATABASE_MODE', 'ALLOW_PGLITE_IN_PRODUCTION', 'CRON_SECRET', 'INTERNAL_REVALIDATION_SECRET', 'NEXT_PUBLIC_APP_URL']) delete env[k];
     Object.assign(env, { NODE_ENV: sc.env.NODE_ENV, P21_CASE: sc.name, P21_ROOT: root, DATA_STORE_DIR: path.join(caseDir, 'data_store') });

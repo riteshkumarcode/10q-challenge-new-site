@@ -30,6 +30,7 @@ export interface StudentTestPaper {
   totalQuestions: number;
   totalMarks: number;
   price: number;
+  access?: { isFree: boolean; purchased: boolean; canStart: boolean; productKey: string | null };
   status: string;
 }
 
@@ -320,7 +321,7 @@ export default function StudentTestsHubPage() {
                       className="w-full py-3 rounded-xl bg-[#3F328A] hover:bg-[#2A2356] text-white text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-sm group-hover:shadow-md"
                     >
                       <Play size={14} className="fill-current" />
-                      <span>{hasActive ? 'Resume Active Test' : 'View Details & Instructions'}</span>
+                      <span>{hasActive ? 'Resume Active Test' : test.access && !test.access.canStart ? `Buy · ₹${Number(test.price).toLocaleString('en-IN')}` : 'View Details & Instructions'}</span>
                     </Link>
                   </div>
                 );

@@ -1,8 +1,14 @@
-'use client';
 
 import React from 'react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { AlertCircle, ArrowLeft, Info, BookOpen } from 'lucide-react';
+
+export const metadata: Metadata = {
+  title: "Disclaimer",
+  description: "Important information about the use of 10Q Challenge content and services.",
+  alternates: { canonical: "/disclaimer" },
+};
 
 export default function DisclaimerPage() {
   return (
@@ -75,7 +81,7 @@ export default function DisclaimerPage() {
             </p>
             <div className="text-xs text-slate-600 bg-slate-50 p-4 rounded-xl border border-slate-200">
               <p><strong>10Q Challenge Legal & Academic Desk</strong></p>
-              <p>Email: legal@10qchallenge.in</p>
+              <p>Contact us through <Link href="/contact" className="font-semibold text-[var(--primary)] underline">our Contact page</Link>.</p>
             </div>
           </section>
         </div>

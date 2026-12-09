@@ -1,8 +1,14 @@
-'use client';
 
 import React from 'react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { RotateCcw, ArrowLeft, CheckCircle2, AlertTriangle, HelpCircle } from 'lucide-react';
+
+export const metadata: Metadata = {
+  title: "Refund and Cancellation Policy",
+  description: "Refund and cancellation terms for 10Q Challenge course and test series purchases.",
+  alternates: { canonical: "/refund-policy" },
+};
 
 export default function RefundPolicyPage() {
   return (
@@ -70,7 +76,7 @@ export default function RefundPolicyPage() {
             </p>
             <ol className="list-decimal pl-5 space-y-1.5 text-xs text-slate-600">
               <li>
-                Send an email to <strong>support@10qchallenge.in</strong> within <strong>7 calendar days</strong> of the transaction.
+                Submit a request through <Link href="/contact" className="font-semibold text-[var(--primary)] underline">our Contact page</Link> within <strong>7 calendar days</strong> of the transaction.
               </li>
               <li>
                 Include your <strong>Registered Email</strong>, <strong>Mobile Number</strong>, <strong>Order Number</strong>, and <strong>Payment Gateway Transaction ID (or Bank UTR)</strong>.
@@ -99,8 +105,7 @@ export default function RefundPolicyPage() {
             <h2 className="text-base font-bold text-slate-900 border-b pb-2">6. Contact Support</h2>
             <div className="text-xs text-slate-600 bg-slate-50 p-4 rounded-xl border border-slate-200">
               <p><strong>10Q Challenge Student Support Desk</strong></p>
-              <p>Email: support@10qchallenge.in</p>
-              <p>WhatsApp Assistance: +91 99999 99999</p>
+              <p>Contact us through <Link href="/contact" className="font-semibold text-[var(--primary)] underline">our Contact page</Link>.</p>
               <p>Operating Hours: Monday to Saturday, 10:00 AM – 7:00 PM IST</p>
             </div>
           </section>

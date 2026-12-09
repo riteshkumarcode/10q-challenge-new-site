@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readTestSeriesFromDb } from '@/lib/db/test-series';
 import { requireAuth } from '@/lib/auth/serverAuth';
+import { hasPermission } from '@/lib/auth/permissions';
+import { entitledTestSeriesIds, testPaperPrice, testSeriesProductKey } from '@/lib/commerce/products';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,6 +48,9 @@ export async function GET(req: NextRequest) {
     }
 
     // Map to student-safe presentation model (strip any internal admin fields)
+    // Server-computed access state per paper (the browser never decides access).
+    const owned = new Set(await entitledTestSeriesIds(auth.user.id));
+    const staffPreview = auth.user.role === 'ADMIN' && hasPermission((auth.user as any).adminRole, 'TEST_SERIES', 'update');
     const sanitized = list.map((t) => ({
       id: t.id,
       title: t.title,
@@ -59,6 +64,16 @@ export async function GET(req: NextRequest) {
       status: t.status,
       startDate: t.startDate,
       endDate: t.endDate,
+      access: (() => {
+        const price = testPaperPrice(t);
+        const purchased = owned.has(Number(t.id));
+        return {
+          isFree: price <= 0,
+          purchased,
+          canStart: price <= 0 || purchased || staffPreview,
+          productKey: price > 0 ? testSeriesProductKey(t.id) : null,
+        };
+      })(),
     }));
 
     return NextResponse.json({

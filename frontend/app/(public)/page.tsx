@@ -1,8 +1,46 @@
-export const dynamic = 'force-dynamic';
-export const revalidate = 0;
-
+import type { Metadata } from 'next';
 import Home from '@/src/views/Home';
+import {
+  listPublicCourses, listPublicExams, listPublishedBlogs, blogSummary, absoluteUrl, SITE_NAME, SOCIAL_LINKS,
+} from '@/lib/site/public-data';
+import { JsonLd } from '@/components/site/JsonLd';
+
+export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: { absolute: '10Q Challenge | BITSAT, JEE Main, COMEDK, MET & VITEEE Preparation' },
+  description:
+    'Structured online courses, computer-based mock tests and doubt support for BITSAT, JEE Main, COMEDK, MET and VITEEE aspirants.',
+  alternates: { canonical: '/' },
+  openGraph: {
+    type: 'website',
+    url: absoluteUrl('/'),
+    siteName: SITE_NAME,
+    title: '10Q Challenge | Engineering Entrance Preparation',
+    description: 'Online courses, CBT mock tests and doubt support for BITSAT, JEE Main, COMEDK, MET and VITEEE.',
+    images: [{ url: '/site/assets/logo.png' }],
+  },
+  twitter: { card: 'summary_large_image' },
+};
 
 export default function HomePage() {
-  return <Home />;
+  const home = listPublicCourses({ showInIndex: true });
+  const courses = home.length ? home : listPublicCourses();
+  const exams = listPublicExams().map((e) => ({ slug: e.slug, name: e.name }));
+  const blogs = listPublishedBlogs().slice(0, 3).map(blogSummary);
+
+  return (
+    <>
+      <JsonLd
+        data={{
+          '@context': 'https://schema.org',
+          '@graph': [
+            { '@type': 'Organization', '@id': absoluteUrl('/#organization'), name: SITE_NAME, url: absoluteUrl('/'), logo: absoluteUrl('/site/assets/logo.png'), sameAs: SOCIAL_LINKS.map((s) => s.href) },
+            { '@type': 'WebSite', '@id': absoluteUrl('/#website'), name: SITE_NAME, url: absoluteUrl('/'), publisher: { '@id': absoluteUrl('/#organization') } },
+          ],
+        }}
+      />
+      <Home courses={courses} featuredCourse={courses[0] || null} exams={exams} blogs={blogs} />
+    </>
+  );
 }

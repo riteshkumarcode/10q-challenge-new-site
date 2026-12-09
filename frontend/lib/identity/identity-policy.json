@@ -1,0 +1,67 @@
+{
+  "policyVersion": "2026-12-04.phase3.1b",
+  "approval": "Owner review of Phase 3.1A (2026-12-04). Data only; this file never changes records.",
+  "authoritativeLoginDatabase": {
+    "description": "Recovered development login database. Authoritative path: <DATA_STORE_DIR>/database/10q_auth_dev.db in production (DATA_STORE_DIR mandatory); <repository root>/database/10q_auth_dev.db in local development started with `node server.js` from the repository root.",
+    "relativePath": "database/10q_auth_dev.db",
+    "sha256AtApproval": "52053bdf56aa4ae6d374117d13bd6aa55cd24449e6aff38da86d08db84b6e008"
+  },
+  "quarantinedLoginDatabases": [
+    {
+      "id": "frontend-login-db-20261126",
+      "originalPath": "frontend/database/10q_auth_dev.db",
+      "sha256": "7c16b1a09224ddf91e53723288a6b8fe7377fb5894d18a142825e2036b1f4329",
+      "sizeBytes": 61440,
+      "reason": "Conflicting login database: its ID 1 is a different person from recovered ID 1 (CONFIRMED_DIFFERENT_PERSON). Selected only implicitly when the app runs with the frontend/ folder as working directory and DATA_STORE_DIR unset.",
+      "neverMerge": [{ "thisLegacySqliteId": 1, "otherStore": "authoritativeLoginDatabase", "otherLegacySqliteId": 1 }],
+      "knownByteIdenticalCopies": [".next/standalone/database/10q_auth_dev.db", "frontend/.next/standalone/database/10q_auth_dev.db"]
+    }
+  ],
+  "quarantinedCommerceDirectories": [
+    {
+      "originalPath": "frontend/database/pg_commerce_dev",
+      "reason": "Older commerce database paired with the quarantined frontend login database (migrations 01-06, one PENDING order for frontend ID 1). Must never be used as a fallback."
+    }
+  ],
+  "designatedTestIdentities": [
+    {
+      "legacySqliteId": 8,
+      "email": "test.student@10qchallenge.in",
+      "sourceLoginDbSha256": "52053bdf56aa4ae6d374117d13bd6aa55cd24449e6aff38da86d08db84b6e008",
+      "classification": "TEST_DATA",
+      "reason": "Seeded test identity ('Verified Test Student'); credential hard-coded in automated test scripts. Its history is preserved unchanged but excluded from genuine student analytics and from identity backfill."
+    }
+  ],
+  "quarantinedRecords": [
+    { "source": "database/pg_commerce_dev", "table": "commerce.enrollments", "recordId": "36ed087a-f55c-47e2-b103-2dea5cb87051", "legacyOwnerId": 8,
+      "observed": "course 1, LEGACY_MIGRATION, UNVERIFIED_HISTORICAL, no order_id, enrolled 2026-11-19T20:58:39.111Z (15 s before confirmed order fd99f921)",
+      "evidenceNeeded": "The owner's legacy-migration source record naming the student by e-mail for course 1, or an order/payment for course 1 that settled to this enrolment." },
+    { "source": "database/pg_commerce_dev", "table": "commerce.coupon_redemptions", "recordId": "f6c15b3f-80d4-45a6-81d1-4bb83cc4a5a8", "legacyOwnerId": 8,
+      "observed": "order_id fd99f921-86a3-4888-9e17-c4b3de4927a6 (an order whose billing_email is a CONFIRMED_MATCH for ID 8), redeemed 2026-11-19T20:58:54.381Z = order creation time",
+      "evidenceNeeded": "Owner acceptance that ownership follows the linked order (order -> billing_email). Read-only join already shows the link; acceptance is the only missing step." },
+    { "source": "database/pg_commerce_dev", "table": "commerce.coupon_redemptions", "recordId": "c4525850-430f-47c5-9672-1df20494c83c", "legacyOwnerId": 8,
+      "observed": "order_id ade30773-4e8d-4624-b284-26b371f4cb42 (CONFIRMED_MATCH order for ID 8), redeemed 2026-11-19T21:02:42.934Z = order creation time",
+      "evidenceNeeded": "Owner acceptance that ownership follows the linked order." },
+    { "source": "database/pg_commerce_dev", "table": "learning.student_topic_progress", "recordId": "880a0c62-2c63-4515-994e-3b5a332e17fc", "legacyOwnerId": 8,
+      "observed": "course 1 / subject 1 / chapter 1 / topic 1, COMPLETED, started and completed in the same millisecond 2026-11-19T21:02:22.368Z (automated)",
+      "evidenceNeeded": "A session or request log tying user 8's authenticated session to this write; otherwise remains test-only activity with integer ownership." },
+    { "source": "database/pg_commerce_dev", "table": "learning.student_content_progress", "recordId": "ad59cb59-b80d-4b43-9948-5243ee879b53", "legacyOwnerId": 8,
+      "observed": "VIDEO 824804225 COMPLETED at 2026-11-19T21:02:22.462Z (94 ms after topic progress; automated)",
+      "evidenceNeeded": "As for the topic-progress record." },
+    { "source": "database/pg_commerce_dev", "table": "learning.student_content_progress", "recordId": "ade8c4a6-d6cb-41e7-908d-35ee59c1fb06", "legacyOwnerId": 8,
+      "observed": "PDF 1 COMPLETED at 2026-11-19T21:02:22.477Z (automated)",
+      "evidenceNeeded": "As for the topic-progress record." },
+    { "source": "database/pg_commerce_dev", "table": "learning.student_learning_events", "recordId": "1eacd88d-d1c2-4a9f-a47c-da02838449eb", "legacyOwnerId": 8,
+      "observed": "TOPIC_COMPLETED at 2026-11-19T21:02:22.368Z, no idempotency key, no metadata",
+      "evidenceNeeded": "Same session/request evidence; events mirror the progress rows above one-to-one." },
+    { "source": "database/pg_commerce_dev", "table": "learning.student_learning_events", "recordId": "27e5c6f0-bb48-4572-8883-82bde6c6c484", "legacyOwnerId": 8,
+      "observed": "VIDEO_COMPLETED 824804225 at 2026-11-19T21:02:22.462Z",
+      "evidenceNeeded": "Same session/request evidence." },
+    { "source": "database/pg_commerce_dev", "table": "learning.student_learning_events", "recordId": "8d0783e1-7d21-42d2-b83e-c2e7db54810f", "legacyOwnerId": 8,
+      "observed": "DOCUMENT_COMPLETED PDF 1 at 2026-11-19T21:02:22.477Z",
+      "evidenceNeeded": "Same session/request evidence." },
+    { "source": "database/pg_commerce_dev", "table": "learning.student_course_activity", "recordId": "user_id=8,course_id=1", "legacyOwnerId": 8,
+      "observed": "last accessed subject 1 / chapter 1 / topic 1 at 2026-11-19T21:02:22.438Z (derived summary of the rows above)",
+      "evidenceNeeded": "Resolves automatically with the progress rows it summarises (owner decision on those)." }
+  ]
+}

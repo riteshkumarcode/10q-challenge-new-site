@@ -647,11 +647,29 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
   };
 
   // Mark Video Watched using authenticated API
+  // Phase 3.18: throttled position reports (every ~10 s of playback) to the server watch ledger.
+  const lastWatchReportRef = React.useRef<{ videoId: number; at: number } | null>(null);
+  const completionRefusedRef = React.useRef<Record<number, number>>({});
+  const reportWatchPosition = (videoId: number, positionSeconds: number) => {
+    if (!courseId || !Number.isFinite(positionSeconds)) return;
+    const now = Date.now();
+    const last = lastWatchReportRef.current;
+    if (last && last.videoId === videoId && now - last.at < 10000) return;
+    lastWatchReportRef.current = { videoId, at: now };
+    apiClient('/api/student/progress/video-watch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ courseId, videoId: String(videoId), positionSeconds: Math.floor(positionSeconds) }),
+    }).catch(() => { /* offline: the next report resynchronises */ });
+  };
+
   const handleMarkVideoComplete = async (videoId: number) => {
     if (!curriculum || mutatingVideoId !== null) return;
 
     const isAlreadyCompleted = activeVideo?.id === videoId && activeVideo.status === 'COMPLETED';
     if (isAlreadyCompleted) return;
+    const refusedAt = completionRefusedRef.current[videoId];
+    if (refusedAt && Date.now() - refusedAt < 30000) return;
 
     setMutatingVideoId(videoId);
     setActionSuccessMessage(null);
@@ -684,6 +702,10 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
         }
 
         await loadCurriculum(false);
+      } else if (res.status === 409 && data.code === 'COMPLETION_TOO_EARLY') {
+        // Not yet watched enough: retry quietly later instead of repeating the message every tick.
+        completionRefusedRef.current[videoId] = Date.now();
+        setActionErrorMessage(`Keep watching: about ${Math.ceil((data.secondsRemaining || 0) / 60)} more minute(s) of viewing are needed before this video counts as watched.`);
       } else {
         setActionErrorMessage(data.error || 'Failed to record video completion.');
       }
@@ -1231,7 +1253,10 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                   videoUrl={videoPlaybackConfig.videoUrl}
                   title={activeVideo.title}
                   initialTime={videoPlaybackConfig.initialTime || 0}
-                  onProgress={(percent) => {
+                  onProgress={(percent, currentTime) => {
+                    // Phase 3.18: report the player position (throttled); the server credits only
+                    // natural forward playback and decides when the video counts as watched.
+                    reportWatchPosition(activeVideo.id, currentTime);
                     if (percent >= 90 && activeVideo.status !== 'COMPLETED') {
                       handleMarkVideoComplete(activeVideo.id);
                     }

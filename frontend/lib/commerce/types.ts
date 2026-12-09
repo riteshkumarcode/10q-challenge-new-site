@@ -9,6 +9,7 @@ export type OrderStatus =
   | 'PAID'
   | 'FAILED'
   | 'CANCELLED'
+  | 'EXPIRED' // R4: pending order not paid within 30 minutes (migration 09)
   | 'REFUND_REQUESTED'
   | 'PARTIALLY_REFUNDED'
   | 'REFUNDED';
@@ -26,7 +27,8 @@ export type SettlementStatus =
   | 'UNVERIFIED_HISTORICAL'
   | 'FAILED'
   | 'REVERSED'
-  | 'CANCELLED';
+  | 'CANCELLED'
+  | 'RECEIVED_LATE'; // verified payment for an expired / cancelled order: recorded, no access, reconciliation case
 
 export type RefundStatus =
   | 'REQUESTED'

@@ -1,0 +1,4 @@
+# Real configuration and key material never enter version control.
+env/*.env
+tls/
+!env/*.example

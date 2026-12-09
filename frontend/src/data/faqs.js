@@ -1,13 +1,15 @@
+// Homepage FAQs. Answers describe only what the platform currently provides and
+// defer to the course page / Refund Policy where details vary.
 export const faqsData = [
   {
     id: 1,
     question: "What makes 10Q Challenge different from other online coaching platforms?",
-    answer: "10Q Challenge combines relevant guidance from BITS Pilani alumni and IITians with AI-powered learning analytics. Instead of one-size-fits-all lessons, our platform tracks your performance, adapts to your weak areas, and helps you level up faster — all from the comfort of home."
+    answer: "10Q Challenge focuses on exam-focused preparation: courses organised by subject, chapter and topic for each entrance exam, exam-style computer-based mock tests with a scorecard after every attempt, and doubt support from your student dashboard."
   },
   {
     id: 2,
     question: "Do I get Mentorship support in the courses?",
-    answer: "Yes, you get group LIVE sessions for doubt solving, question practice, performance review, and prep strategy. Though this may vary from course to course depending on their structure."
+    answer: "Enrolled students can raise doubts from their student dashboard. Courses that include mentorship say so on their course page, and details of dedicated mentorship programmes are published on the Mentorship page as they open."
   },
   {
     id: 3,
@@ -17,36 +19,36 @@ export const faqsData = [
   {
     id: 4,
     question: "Are the classes live or recorded?",
-    answer: "Along with pre-recorded lectures, the live classes are conducted in regular interval for real-time interaction, also every live session is available in recorded format. You can replay lessons, revise anytime, or catch up if you miss a class — total flexibility, zero FOMO."
+    answer: "Courses include recorded video lessons that you can watch and revisit at any time from your course classroom. If a course includes live sessions, this is stated on its course page."
   },
   {
     id: 5,
-    question: "How do the AI mock tests work?",
-    answer: "Our smart mock tests don't just give scores — they analyse how you perform. The AI engine breaks down accuracy, speed, and topic-wise improvement areas to recommend what you should study next. It's like having a digital performance coach."
+    question: "How do the mock tests work?",
+    answer: "Mock tests are timed, computer-based tests in the exam format, with question navigation and mark-for-review. After you submit, you get a scorecard showing your score, percentage and time taken."
   },
   {
     id: 6,
     question: "Who teaches at 10Q Challenge?",
-    answer: "Our faculty includes IITians, NITians, and BITS Pilani graduates with proven track records in mentoring toppers. Every instructor is handpicked for both subject mastery and teaching style that keeps you engaged, not bored."
+    answer: "Each course page names its mentor or faculty panel where this is available. If you would like to know more about the team behind a specific course, contact us through the Contact page."
   },
   {
     id: 7,
-    question: "What kind of results do students usually see?",
-    answer: "On average, students who actively follow our learning roadmap improve their scores by 40–60% within 3 months. Many have secured ranks in top NITs, IITs, and BITS campuses. Consistency + our structured approach = results that speak."
+    question: "How can 10Q Challenge help me prepare more effectively?",
+    answer: "10Q Challenge provides exam-focused learning resources, structured preparation options and practice opportunities. Consistent study, concept revision and regular practice can help students identify areas for improvement and approach examinations with greater confidence. Individual results depend on preparation, consistency and starting proficiency."
   },
   {
     id: 8,
     question: "Do I need a high-end device or internet speed to attend classes?",
-    answer: "Nope. 10Q Challenge is built for smooth performance even on low bandwidth. A stable 1 Mbps connection and any modern phone, tablet, or laptop is enough."
+    answer: "No high-end device is needed. A stable internet connection and an up-to-date browser on a phone, tablet or computer are enough to watch lessons and attempt tests."
   },
   {
     id: 9,
     question: "How can I enroll and start learning?",
-    answer: "Easy. Just click \"Join New Batch\", create your account, and you'll instantly get access to your student dashboard, classes, and practice modules. We'll guide you step-by-step through setup and schedule."
+    answer: "Open the course page, select \"Enroll Now\", sign in or create a free student account, and complete the secure PayU checkout. The course appears in your student dashboard once your payment is verified."
   },
   {
     id: 10,
     question: "Is there any refund policy in the courses?",
-    answer: "As this is a digital purchase, there isn't any refund policy in any of the circumstances. Though based on your meritorious performance in the exams, we have scholarship schemes."
+    answer: "Course purchases are digital. Refunds apply to billing errors such as duplicate or failed charges, and requests must be raised through the Contact page within 7 calendar days of the transaction. Please read our Refund Policy for the full terms."
   }
 ];

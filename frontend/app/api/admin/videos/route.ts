@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminVideos, createVideo, validateVideoHierarchy, validateVideoProviderSecurity, extractProviderVideoId } from '@/lib/db/videos';
 import { requireAdmin } from '@/lib/auth/serverAuth';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +26,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await requireAdmin(req, 'VIDEOS', 'CREATE_VIDEO');
   if (!auth.authenticated || !auth.user) return auth.errorResponse!;
 
@@ -103,3 +105,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });
   }
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const POST = withAudit({ module: 'VIDEOS', action: 'CREATE_VIDEO', entityType: 'video', operation: 'create', load: auditLoaders.video }, POST_handler);

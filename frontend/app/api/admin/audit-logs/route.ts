@@ -29,6 +29,11 @@ export async function GET(req: NextRequest) {
     params.push(actionParam.toUpperCase());
   }
 
+  // kind=CHANGE -> only detailed change records (before/after/result) written by lib/admin/audit.ts
+  if (searchParams.get('kind') === 'CHANGE') {
+    conditions.push(`l.details LIKE '%"kind":"CHANGE"%'`);
+  }
+
   if (search) {
     const q = `%${search}%`;
     conditions.push('(LOWER(l.action) LIKE ? OR LOWER(l.details) LIKE ? OR LOWER(u.fullName) LIKE ? OR LOWER(u.email) LIKE ? OR l.entityId LIKE ?)');

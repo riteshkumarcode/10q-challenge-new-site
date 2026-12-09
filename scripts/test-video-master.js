@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { DatabaseSync } = require('node:sqlite');
 const { getCommerceDb, closeCommerceDb } = require('../frontend/lib/learning/dist/commerce/db.js');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -185,7 +186,7 @@ async function runStage2BTests() {
     const adminLoginRes = await httpProbe(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.admin@10qchallenge.in', password: 'AdminPass2026!' }),
+      body: JSON.stringify({ email: TEST_CREDS.admin.email, password: TEST_CREDS.admin.password }),
     });
 
     assert(adminLoginRes.status === 200, 'Admin login succeeds with 200 OK');
@@ -197,7 +198,7 @@ async function runStage2BTests() {
     const studentLoginRes = await httpProbe(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: TEST_CREDS.designatedStudent.password }),
     });
 
     assert(studentLoginRes.status === 200, 'Student login succeeds with 200 OK');
@@ -850,7 +851,7 @@ async function runStage2BTests() {
     const studentBLoginRes = await httpProbe(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.student2@10qchallenge.in', password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: 'test.student2@10qchallenge.in', password: TEST_CREDS.secondStudent.password }),
     });
     let studentBCookie = '';
     if (studentBLoginRes.status === 200) {
@@ -881,7 +882,7 @@ async function runStage2BTests() {
     const studentBLoginRes2 = await httpProbe(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.student2@10qchallenge.in', password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: 'test.student2@10qchallenge.in', password: TEST_CREDS.secondStudent.password }),
     });
     if (studentBLoginRes2.status === 200) {
       const sBCookie = getCookieHeader(studentBLoginRes2);

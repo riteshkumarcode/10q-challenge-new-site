@@ -1,6 +1,8 @@
 // Edge-compatible JWT Implementation using Web Crypto API (SubtleCrypto)
 // Runs transparently in Next.js Edge Middleware and Node.js API Route Handlers
 
+import { productionSecretProblem } from '../config/production-env';
+
 export const AUTH_COOKIE_NAME = process.env.AUTH_COOKIE_NAME || '10q_auth_token';
 export const CSRF_COOKIE_NAME = process.env.CSRF_COOKIE_NAME || '10q_csrf_token';
 
@@ -39,6 +41,11 @@ function getJwtSecret(): string {
       throw new JwtConfigurationError(
         `The configured JWT secret is shorter than ${MIN_PRODUCTION_JWT_SECRET_LENGTH} characters.`
       );
+    }
+    // Phase 4.2: placeholder / published / low-variety secrets are refused (message never contains the value).
+    const problem = productionSecretProblem('JWT_SECRET', configured);
+    if (problem) {
+      throw new JwtConfigurationError(problem);
     }
     return configured;
   }

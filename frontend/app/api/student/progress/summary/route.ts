@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/serverAuth';
-import { checkRateLimit } from '@/lib/auth/rateLimiter';
+import { consumeRateLimit } from '@/lib/auth/rateLimiter';
 import { LearningProgressService } from '@/lib/learning/progress-service';
 
 export const dynamic = 'force-dynamic';
@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   }
 
   // 2. Rate limit: 60 requests per minute per authenticated student
-  const rateLimit = checkRateLimit(`progress_summary_${auth.user.id}`, 60, 60 * 1000);
+  const rateLimit = consumeRateLimit(`progress_summary_${auth.user.id}`, 60, 60 * 1000);
   if (!rateLimit.allowed) {
     return NextResponse.json(
       {

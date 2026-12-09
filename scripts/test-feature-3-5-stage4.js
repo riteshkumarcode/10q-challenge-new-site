@@ -10,6 +10,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { DatabaseSync } = require('node:sqlite');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 const PORT = 3000;
 const BASE_URL = `http://localhost:${PORT}`;
@@ -69,7 +70,7 @@ function makeRequest(urlPath, options = {}) {
   });
 }
 
-async function loginUser(email, password = 'StudentPass2026!') {
+async function loginUser(email, password = TEST_CREDS.passwordFor(email)) {
   const res = await makeRequest('/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

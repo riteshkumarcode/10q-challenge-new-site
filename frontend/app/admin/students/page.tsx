@@ -35,7 +35,7 @@ interface StudentSummary {
   targetExam: string;
   isActive: boolean;
   enrolledCoursesCount: number;
-  testsAttemptedCount: number;
+  testsAttemptedCount: number | null; // null = attempt store unavailable
   lastLogin: string;
   createdAt: string;
 }
@@ -78,18 +78,35 @@ export default function AdminStudentsPage() {
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
 
+  // Server-side search, status filter and pagination.
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [matchingTotal, setMatchingTotal] = useState(0);
+  const [summary, setSummary] = useState({ totalStudents: 0, activeStudents: 0, studentsWithActiveEnrolment: 0, totalTestAttempts: 0 });
+  const [listError, setListError] = useState<string | null>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => { setDebouncedSearch(searchTerm.trim()); setPage(1); }, 300);
+    return () => clearTimeout(t);
+  }, [searchTerm]);
+
   const fetchStudents = async () => {
     setIsLoading(true);
+    setListError(null);
     try {
-      const res = await apiClient('/api/admin/students');
-      if (res.ok) {
-        const j = await res.json();
-        if (j.success && Array.isArray(j.data)) {
-          setStudents(j.data);
-        }
-      }
-    } catch (err) {
-      console.error('[AdminStudents] Fetch error:', err);
+      const qs = new URLSearchParams({ page: String(page), pageSize: '50' });
+      if (debouncedSearch) qs.set('search', debouncedSearch);
+      if (statusFilter !== 'ALL') qs.set('status', statusFilter);
+      const res = await apiClient(`/api/admin/students?${qs.toString()}`);
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.success) throw new Error(j.error || 'Could not load students.');
+      setStudents(Array.isArray(j.data) ? j.data : []);
+      setTotalPages(j.totalPages || 1);
+      setMatchingTotal(j.total || 0);
+      if (j.summary) setSummary(j.summary);
+    } catch (err: any) {
+      setListError(err.message || 'Could not load students.');
     } finally {
       setIsLoading(false);
     }
@@ -97,7 +114,8 @@ export default function AdminStudentsPage() {
 
   useEffect(() => {
     fetchStudents();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, debouncedSearch, statusFilter]);
 
   const openStudentDrawer = async (id: number) => {
     setSelectedStudentId(id);
@@ -135,46 +153,30 @@ export default function AdminStudentsPage() {
         }),
       });
 
-      if (res.ok) {
-        await fetchStudents();
-        if (selectedStudentId === studentId && studentDetail) {
-          setStudentDetail({
-            ...studentDetail,
-            student: { ...studentDetail.student, isActive: !currentActive },
-          });
-        }
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.success) throw new Error(j.error || 'Could not update the student account.');
+      await fetchStudents();
+      if (selectedStudentId === studentId && studentDetail) {
+        setStudentDetail({
+          ...studentDetail,
+          student: { ...studentDetail.student, isActive: !currentActive },
+        });
       }
-    } catch (err) {
-      alert('Error updating student status.');
+    } catch (err: any) {
+      setListError(err.message || 'Could not update the student account.');
     } finally {
       setIsUpdatingStatus(false);
     }
   };
 
-  const filteredStudents = useMemo(() => {
-    return students.filter((s) => {
-      if (statusFilter === 'ACTIVE' && !s.isActive) return false;
-      if (statusFilter === 'INACTIVE' && s.isActive) return false;
-      if (searchTerm.trim()) {
-        const q = searchTerm.toLowerCase().trim();
-        const matchesName = s.fullName.toLowerCase().includes(q);
-        const matchesEmail = s.email.toLowerCase().includes(q);
-        const matchesPhone = s.mobileNumber ? s.mobileNumber.includes(q) : false;
-        const matchesExam = s.targetExam ? s.targetExam.toLowerCase().includes(q) : false;
-        if (!matchesName && !matchesEmail && !matchesPhone && !matchesExam) return false;
-      }
-      return true;
-    });
-  }, [students, statusFilter, searchTerm]);
+  // Search/status filtering and pagination are applied by the server.
+  const filteredStudents = students;
 
-  // Aggregate stats
-  const stats = useMemo(() => {
-    const total = students.length;
-    const active = students.filter((s) => s.isActive).length;
-    const enrolled = students.filter((s) => s.enrolledCoursesCount > 0).length;
-    const tests = students.reduce((acc, s) => acc + s.testsAttemptedCount, 0);
-    return { total, active, enrolled, tests };
-  }, [students]);
+  // Aggregate stats across all student accounts (computed server-side from real records).
+  const stats = useMemo(
+    () => ({ total: summary.totalStudents, active: summary.activeStudents, enrolled: summary.studentsWithActiveEnrolment, tests: summary.totalTestAttempts }),
+    [summary]
+  );
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
@@ -219,7 +221,7 @@ export default function AdminStudentsPage() {
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
           <p className="text-[11px] font-black uppercase text-slate-400">Total Test Attempts</p>
-          <p className="text-2xl font-black text-amber-500 mt-1">{stats.tests}</p>
+          <p className="text-2xl font-black text-amber-500 mt-1">{stats.tests === null || stats.tests === undefined ? '—' : stats.tests}</p>
         </div>
       </div>
 
@@ -238,7 +240,7 @@ export default function AdminStudentsPage() {
 
         <select
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as any)}
+          onChange={(e) => { setStatusFilter(e.target.value as any); setPage(1); }}
           className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           <option value="ALL">All Account Status</option>
@@ -309,7 +311,9 @@ export default function AdminStudentsPage() {
                       )}
                     </td>
                     <td className="py-3.5 px-4">
-                      {s.testsAttemptedCount > 0 ? (
+                      {s.testsAttemptedCount === null ? (
+                        <span className="text-amber-700 text-[11px] font-semibold">Unavailable</span>
+                      ) : s.testsAttemptedCount > 0 ? (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-100">
                           {s.testsAttemptedCount} Attempts
                         </span>
@@ -365,7 +369,22 @@ export default function AdminStudentsPage() {
             </table>
           </div>
         )}
+        {!isLoading && matchingTotal > 0 && (
+          <nav aria-label="Student pages" className="flex items-center justify-between gap-3 px-4 py-3 border-t border-slate-100 text-xs text-slate-600">
+            <span>
+              Page {page} of {totalPages} · {matchingTotal} matching student{matchingTotal === 1 ? '' : 's'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="px-3 py-1.5 rounded-lg border border-slate-200 font-bold disabled:opacity-40">Previous</button>
+              <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="px-3 py-1.5 rounded-lg border border-slate-200 font-bold disabled:opacity-40">Next</button>
+            </div>
+          </nav>
+        )}
       </div>
+
+      {listError && (
+        <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">{listError}</div>
+      )}
 
       {/* STUDENT DETAIL DRAWER / MODAL */}
       {selectedStudentId !== null && (
@@ -476,9 +495,13 @@ export default function AdminStudentsPage() {
                 <div className="space-y-2">
                   <h4 className="text-xs font-black uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                     <Award className="w-3.5 h-3.5 text-amber-500" />
-                    <span>CBT Test History ({studentDetail.attempts.length})</span>
+                    <span>CBT Test History ({studentDetail.attempts ? studentDetail.attempts.length : 'unavailable'})</span>
                   </h4>
-                  {studentDetail.attempts.length === 0 ? (
+                  {!studentDetail.attempts ? (
+                    <div role="alert" className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-center text-xs text-amber-800">
+                      Test attempt records are temporarily unavailable. They have not been changed.
+                    </div>
+                  ) : studentDetail.attempts.length === 0 ? (
                     <div className="p-4 rounded-xl border border-dashed border-slate-200 text-center text-xs text-slate-400">
                       No CBT mock tests attempted yet.
                     </div>

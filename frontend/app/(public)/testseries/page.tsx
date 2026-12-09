@@ -1,8 +1,6 @@
-export const dynamic = 'force-dynamic';
-export const revalidate = 0;
+import { permanentRedirect } from 'next/navigation';
 
-import TestSeries from '@/src/views/TestSeries';
-
-export default function TestSeriesRootPage() {
-  return <TestSeries />;
+// Obsolete URL (previously listed courses, not test series) — redirects to /test-series.
+export default function LegacyTestSeriesRedirect() {
+  permanentRedirect('/test-series');
 }

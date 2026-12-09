@@ -1,12 +1,16 @@
 import React from 'react';
 import { MessageCircle } from 'lucide-react';
 
-export default function WhatsAppButton() {
+/** Original floating WhatsApp button. Rendered only for a number saved in Platform Settings. */
+/** @param {Record<string, any>} props */
+export default function WhatsAppButton({ phone = null }) {
+  const digits = phone ? String(phone).replace(/\D/g, '') : '';
+  if (digits.length < 10) return null;
   return (
     <a
-      href="https://wa.me/918839737146"
+      href={`https://wa.me/${digits}`}
       target="_blank"
-      rel="noreferrer"
+      rel="noopener noreferrer"
       aria-label="Chat on WhatsApp"
       className="fixed bottom-6 right-6 z-50 bg-emerald-500 hover:bg-emerald-600 text-white p-3.5 rounded-full shadow-2xl flex items-center justify-center transition-transform hover:scale-110 whatsapp-pulse group"
     >
@@ -16,4 +20,11 @@ export default function WhatsAppButton() {
       </span>
     </a>
   );
+}
+
+/** wa.me link for a verified number (or null). */
+export function whatsappHref(phone, text) {
+  const digits = phone ? String(phone).replace(/\D/g, '') : '';
+  if (digits.length < 10) return null;
+  return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
 }

@@ -1,0 +1,26 @@
+# Allow-list build context for deploy/operator/Dockerfile: only what the operator tools need.
+# Nothing else from the repository (no data, databases, env files, TLS keys, reports or tests).
+*
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/tsconfig.json
+!frontend/lib/**
+!frontend/types/**
+!migrations/**
+migrations/drafts
+migrations/drafts/**
+!deploy/operator/tenq-operator.js
+!scripts/prod-init/tenq-prod-init.js
+!scripts/backup/tenq-backup.js
+!scripts/operator/tenq-db.js
+!scripts/lib/bootstrap-marker.js
+!scripts/lib/uuidv7.js
+!scripts/create-owner-admin.js
+!scripts/assign-admin-role.js
+!scripts/replace-owner-admin.js
+!scripts/set-credential-status.js
+!scripts/remove-admin-role.js
+!scripts/password-blocklist.js
+!scripts/migrate-auth-lms.js
+!scripts/init-content-store.js
+!scripts/check-payu-readiness.js

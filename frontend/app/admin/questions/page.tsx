@@ -694,7 +694,7 @@ export default function AdminQuestionsPage() {
           </div>
 
           {/* Quick Type & Difficulty Toggles */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value as any)}

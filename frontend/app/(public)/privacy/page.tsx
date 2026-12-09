@@ -1,8 +1,14 @@
-'use client';
 
 import React from 'react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ShieldCheck, ArrowLeft, Lock, Eye, Database } from 'lucide-react';
+
+export const metadata: Metadata = {
+  title: "Privacy Policy",
+  description: "How 10Q Challenge collects, uses and protects your personal data.",
+  alternates: { canonical: "/privacy" },
+};
 
 export default function PrivacyPolicyPage() {
   return (
@@ -99,7 +105,7 @@ export default function PrivacyPolicyPage() {
             </p>
             <div className="text-xs text-slate-600 bg-slate-50 p-4 rounded-xl border border-slate-200">
               <p><strong>Grievance Officer, 10Q Challenge</strong></p>
-              <p>Email: privacy@10qchallenge.in</p>
+              <p>Contact us through <Link href="/contact" className="font-semibold text-[var(--primary)] underline">our Contact page</Link>.</p>
               <p>Address: 10Q Challenge Learning Technologies, India</p>
             </div>
           </section>

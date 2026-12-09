@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const search = searchParams.get('search') || undefined;
 
-    const coupons = getAdminCoupons(search);
+    const coupons = await getAdminCoupons(search); // Phase 4.3: PostgreSQL commerce.coupons (single source)
 
     return NextResponse.json({
       success: true,

@@ -1,7 +1,7 @@
-'use client';
-import React from 'react';
-import TestSeries from '@/src/views/TestSeries';
+import { permanentRedirect } from 'next/navigation';
 
-export default function TestSeriesPage() {
-  return <TestSeries />;
+// Obsolete URL — the old page showed courses keyed by course slug, so there is no reliable
+// mapping to a specific test series; send visitors to the real test-series catalogue.
+export default function LegacyTestSeriesDetailRedirect() {
+  permanentRedirect('/test-series');
 }

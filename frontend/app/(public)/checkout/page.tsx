@@ -22,7 +22,7 @@ import { apiClient } from '@/lib/apiClient';
 
 export default function CheckoutPage() {
   const router = useRouter();
-  const { items, subtotal, clearCart } = useCart();
+  const { items, subtotal, clearCart, isHydrated } = useCart();
   const { user } = useAuth();
 
   const [formData, setFormData] = useState({
@@ -56,6 +56,17 @@ export default function CheckoutPage() {
       }));
     }
   }, [user]);
+
+  // The saved cart is read from localStorage after mount; until then, show a neutral
+  // loading state instead of a misleading "No Items in Checkout" (e.g. on refresh).
+  if (!isHydrated) {
+    return (
+      <div className="max-w-md mx-auto py-20 text-center space-y-4" role="status" aria-live="polite">
+        <Loader2 className="w-8 h-8 animate-spin mx-auto text-[#3F328A]" aria-hidden="true" />
+        <p className="text-xs text-[#6E6990]">Loading your checkout…</p>
+      </div>
+    );
+  }
 
   if (items.length === 0) {
     return (

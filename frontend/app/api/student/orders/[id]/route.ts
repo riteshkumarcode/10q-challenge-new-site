@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { hasPermission } from '@/lib/auth/permissions';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { OrderService } from '@/lib/commerce/order-service';
 
@@ -25,7 +26,7 @@ export async function GET(
     }
 
     // Strict Anti-IDOR Authorization Check: Order must belong to authenticated student
-    if (order.userId !== auth.user.id && auth.user.role !== 'ADMIN') {
+    if (order.userId !== auth.user.id && !(auth.user.role === 'ADMIN' && hasPermission((auth.user as any).adminRole, 'ORDERS', 'read'))) {
       return NextResponse.json(
         { success: false, error: 'Forbidden: You do not have permission to access another student\'s order.' },
         { status: 403 }

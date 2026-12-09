@@ -1,7 +1,7 @@
-'use client';
-import React from 'react';
-import MentorshipDetail from '@/src/views/MentorshipDetail';
+import { permanentRedirect } from 'next/navigation';
 
-export default function MentorshipDetailPage() {
-  return <MentorshipDetail />;
+// Obsolete duplicate URL — permanently redirects to the canonical /mentorship/[slug].
+export default async function LegacyMentorshipDetailRedirect({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params;
+  permanentRedirect(`/mentorship/${encodeURIComponent(slug)}`);
 }

@@ -9,6 +9,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const { spawn } = require('child_process');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -288,7 +289,7 @@ async function runFeature33Tests() {
     const studentALogin = await probeUrl(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: TEST_CREDS.designatedStudent.password }),
     });
     assert(studentALogin.status === 200, 'Student A authenticated successfully');
     const studentACookie = getCookieHeader(studentALogin);
@@ -297,7 +298,7 @@ async function runFeature33Tests() {
     const studentBLogin = await probeUrl(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'student.isolation.test@example.com', password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: 'student.isolation.test@example.com', password: TEST_CREDS.isolationStudent.password }),
     });
     assert(studentBLogin.status === 200, 'Student B authenticated successfully');
     const studentBCookie = getCookieHeader(studentBLogin);

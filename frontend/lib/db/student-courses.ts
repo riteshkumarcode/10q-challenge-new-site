@@ -5,6 +5,7 @@
 
 import { getCommerceDb } from '@/lib/commerce/db';
 import { getCourseBySlugOrId } from './courses';
+import { isTestSeriesKey } from '../commerce/products';
 
 export interface StudentCourseItemDTO {
   enrollmentId: string;
@@ -75,8 +76,18 @@ export async function getStudentCoursesData(userId: number): Promise<StudentCour
     );
 
     if (res && Array.isArray(res.rows)) {
+      // A revoked enrolment followed by a new verified purchase (approved Rule 1) leaves two rows
+      // for one course; show the current entitlement only. Revoked-only courses are still shown.
+      const currentCourses = new Set(
+        res.rows.filter((r: any) => String(r.access_state || '').toUpperCase() !== 'REVOKED').map((r: any) => String(r.course_id))
+      );
       for (const row of res.rows) {
-        const course = getCourseBySlugOrId(row.course_id);
+        // Test-series purchases ("TS:<paperId>") are not courses; they are listed under My Tests.
+        if (isTestSeriesKey(row.course_id)) continue;
+        if (String(row.access_state || '').toUpperCase() === 'REVOKED' && currentCourses.has(String(row.course_id))) continue;
+        // Enrolled students keep seeing the real title of a course that was later archived (historical
+        // Course 1 enrolments); this is display only, access is decided by the entitlement checks.
+        const course = getCourseBySlugOrId(row.course_id, { includeInactive: true });
         const title = course ? course.title : `Course #${row.course_id}`;
         const slug = course ? course.slug : String(row.course_id);
         const examTag = course ? course.exam : 'General';
@@ -130,6 +141,10 @@ export async function getStudentCoursesData(userId: number): Promise<StudentCour
           pendingCount++;
           statusLabel = settlementStatus === 'PROCESSING' ? 'Payment Processing' : 'Payment Settlement Pending';
           statusCategory = 'PENDING';
+        } else if (enrollmentSource === 'COMPLIMENTARY_GRANT' && settlementStatus === 'NOT_APPLICABLE' && (accessState === 'ACTIVE' || accessState === 'PROVISIONED')) {
+          settledCount++;
+          statusLabel = 'Enrolled (Complimentary)';
+          statusCategory = 'ACTIVE';
         } else if (settlementStatus === 'UNVERIFIED_HISTORICAL') {
           statusLabel = 'Historical Verification Pending';
           statusCategory = 'UNVERIFIED';

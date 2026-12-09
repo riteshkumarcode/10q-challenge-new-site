@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { AccessNotices } from '@/components/student/AccessNotices';
 import Image from 'next/image';
 import {
   BookOpen,
@@ -131,6 +132,7 @@ export default function StudentDashboardPage() {
 
   return (
     <div className="space-y-8 pb-16 max-w-7xl mx-auto">
+      <AccessNotices />
       {/* =========================================================================
           SECTION 1: HERO COMMAND BANNER (What am I currently studying?)
          ========================================================================= */}

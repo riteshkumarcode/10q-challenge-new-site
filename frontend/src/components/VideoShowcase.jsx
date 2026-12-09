@@ -41,7 +41,7 @@ export default function VideoShowcase() {
               What is 10Q Challenge?
             </h2>
             <p className="text-slate-300 text-base md:text-lg leading-relaxed text-justify md:text-center font-normal">
-              10Q Challenge was founded by a team of experienced BITSians and IITians in the year 2020 with a vision of revolutionizing Engineering Exam Preparation. Since then we have helped thousands of students in clearing entrance exams like JEE, BITSAT, VITEEE etc. Today our students are studying in prestigious institutes like BITS Pilani, IIT Bombay and other Tier-1 Colleges. We have always believed in excellence and pursued it.
+              10Q Challenge is focused on making competitive exam preparation more structured and accessible. We bring together learning resources, exam-focused courses and practice opportunities to help students approach their entrance examinations with greater clarity and confidence.
             </p>
           </div>
         </div>

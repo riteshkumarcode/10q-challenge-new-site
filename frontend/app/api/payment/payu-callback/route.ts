@@ -102,6 +102,21 @@ export async function POST(req: NextRequest) {
       merchantTxnId: attempt.merchantTxnId,
     });
 
+    // R4 / A3: verified payment for an expired or cancelled order. It is recorded (RECEIVED_LATE)
+    // and flagged for refund / reconciliation; no access is granted. Duplicate callbacks are
+    // idempotent (LATE_PAYMENT_IDEMPOTENT).
+    if (settlementResult.latePayment) {
+      console.warn('[PayU Callback] Verified late payment recorded for reconciliation:', {
+        orderId: order.id,
+        statusCode: settlementResult.statusCode,
+        caseType: settlementResult.reconciliationCaseType,
+      });
+      return NextResponse.redirect(
+        `${appUrl}/payment-failure?reason=LATE_PAYMENT_UNDER_REVIEW&orderId=${order.orderNumber}`,
+        { status: 303 }
+      );
+    }
+
     if (!settlementResult.success) {
       console.error('[PayU Callback] Settlement rejected by database:', settlementResult);
       return NextResponse.redirect(

@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCourseBySlugOrId, updateCourse, deleteCourse } from '@/lib/db/courses';
 import { assignSubjectsToCourse } from '@/lib/db/subjects';
 import { requireAdmin } from '@/lib/auth/serverAuth';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
+import { OrderService } from '@/lib/commerce/order-service';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +29,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 }
 
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function PUT_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireAdmin(req, 'COURSES', 'UPDATE_COURSE');
   if (!auth.authenticated || !auth.user) {
     return auth.errorResponse!;
@@ -42,11 +45,27 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
     const body = await req.json();
     const adminUser = `${auth.user.fullName} (${auth.user.email})`;
+    const before = getCourseBySlugOrId(String(courseId), true) as any;
 
     const result = await updateCourse(courseId, body, adminUser);
 
     if (!result.success) {
       return NextResponse.json({ success: false, error: result.error }, { status: 400 });
+    }
+
+    // A3 (owner-approved): archiving a course cancels its unpaid open orders (audited). Paid
+    // orders, payments, invoices and existing access are untouched. If this step fails, the
+    // archive stands and settlement still refuses access for the archived course.
+    let openOrderCancellation: { status: 'NOT_APPLICABLE' | 'DONE' | 'FAILED'; cancelledOrders?: string[] } = { status: 'NOT_APPLICABLE' };
+    const withdrawn = (c: any) => !!c && (c.isActive === false || String(c.status || '').toLowerCase() === 'archived');
+    if (before && !withdrawn(before) && withdrawn(result.course)) {
+      try {
+        const r = await OrderService.cancelOpenOrdersForArchivedCourse(String(courseId), { id: auth.user.id, label: adminUser });
+        openOrderCancellation = { status: 'DONE', cancelledOrders: r.cancelled.map((o) => o.orderNumber) };
+      } catch (err) {
+        console.error('[PUT /api/admin/courses/[id]] open-order cancellation failed', err);
+        openOrderCancellation = { status: 'FAILED' };
+      }
     }
 
     // Persist Course-Subject many-to-many relationships if subjectIds passed
@@ -58,6 +77,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
       success: true,
       data: result.course,
       message: 'Course updated successfully.',
+      openOrderCancellation,
     });
   } catch (error: any) {
     console.error('[PUT /api/admin/courses/[id] Exception]', error);
@@ -65,7 +85,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requireAdmin(req, 'COURSES', 'DELETE_COURSE');
   if (!auth.authenticated || !auth.user) {
     return auth.errorResponse!;
@@ -107,3 +127,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     return NextResponse.json({ success: false, error: error?.message || 'Server error.' }, { status: 500 });
   }
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const PUT = withAudit({ module: 'COURSES', action: 'UPDATE_COURSE', entityType: 'course', operation: 'update', load: auditLoaders.course }, PUT_handler);
+export const DELETE = withAudit({ module: 'COURSES', action: 'DELETE_COURSE', entityType: 'course', operation: 'delete', load: auditLoaders.course }, DELETE_handler);

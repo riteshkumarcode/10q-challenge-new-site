@@ -7,6 +7,7 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
 
 const PORT = 3009;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
@@ -150,7 +151,7 @@ async function runStage32Tests() {
     const adminLoginRes = await httpProbe(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.admin@10qchallenge.in', password: 'AdminPass2026!' }),
+      body: JSON.stringify({ email: TEST_CREDS.admin.email, password: TEST_CREDS.admin.password }),
     });
     assert(adminLoginRes.status === 200, 'Admin login succeeds with 200 OK');
     const adminCookie = getCookieHeader(adminLoginRes);
@@ -160,7 +161,7 @@ async function runStage32Tests() {
     const studentLoginRes = await httpProbe(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: 'StudentPass2026!' }),
+      body: JSON.stringify({ email: 'test.student@10qchallenge.in', password: TEST_CREDS.designatedStudent.password }),
     });
     assert(studentLoginRes.status === 200, 'Student login succeeds with 200 OK');
     const studentCookie = getCookieHeader(studentLoginRes);

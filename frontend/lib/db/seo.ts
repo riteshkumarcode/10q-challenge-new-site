@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export interface SeoConfigRecord {
   route: string; // e.g. '/', '/courses', '/test-series', '/blog', 'global'
@@ -76,7 +77,12 @@ export const CANONICAL_DEFAULT_SEO: SeoConfigRecord[] = [
   },
 ];
 
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getSeoDataPaths(): string[] {
+  return storeFilePaths('seo-configs.json', legacyGetSeoDataPaths);
+}
+
+function legacyGetSeoDataPaths(): string[] {
   const cwd = process.cwd();
   const persistentDir = process.env.DATA_STORE_DIR;
   const candidates = [
@@ -103,6 +109,9 @@ function getSeoDataPaths(): string[] {
 }
 
 export function readSeoConfigs(): SeoConfigRecord[] {
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('seo-configs.json')) return readStoreArrayStrict<SeoConfigRecord>(getSeoDataPaths());
   const paths = getSeoDataPaths();
   for (const p of paths) {
     try {

@@ -1,4 +1,8 @@
-name: 10Q Challenge CI/CD Pipeline
+name: 10Q Challenge CI
+
+# Phase 4.2: Node.js 24 (built-in node:sqlite), root build (standalone + packaged migrations),
+# production-URL build verification and a Docker image build. The retired .NET / SQL Server steps
+# were removed: that stack is not the live application. This workflow never deploys.
 
 on:
   push:
@@ -6,42 +10,57 @@ on:
   pull_request:
     branches: [ main, master ]
 
-jobs:
-  build-and-test:
-    name: Build & Verify Next.js and .NET Solution
-    runs-on: ubuntu-latest
+permissions:
+  contents: read
 
+jobs:
+  build:
+    name: Type-check, production build, image build
+    runs-on: ubuntu-latest
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
     steps:
-      - name: Checkout Code
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20.x
+      - name: Setup Node.js 24
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: 'npm'
-          cache-dependency-path: 'frontend/package-lock.json'
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
 
-      - name: Install Frontend Dependencies
-        working-directory: ./frontend
-        run: npm ci
+      - name: Verify runtime (node:sqlite)
+        run: node -e "require('node:sqlite'); console.log(process.version, 'node:sqlite OK')"
 
-      - name: Build Next.js Production Bundle
+      - name: Install dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          cd frontend && npm ci --include=dev --no-audit --no-fund
+
+      - name: TypeScript
         working-directory: ./frontend
+        run: npx tsc --noEmit
+
+      - name: Production build (canonical URL compiled in)
+        working-directory: ./frontend
+        env:
+          NODE_ENV: production
+          NEXT_PUBLIC_APP_URL: https://10qchallenge.in
+          NEXT_PUBLIC_SITE_URL: https://10qchallenge.in
         run: npm run build
 
-      - name: Setup .NET 8.0 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-
-      - name: Verify Backend Compilation
+      - name: Verify build artefact
         run: |
-          echo "Verifying .NET Clean Architecture structure..."
-          ls -la backend/src/
+          test -f standalone/server.js
+          for m in commerce/01_init_commerce_schema.sql commerce/07_order_lifecycle.sql learning/02_doubts_and_notes_schema.sql content/01_blog_cms_schema.sql content/02_preview_tokens_schema.sql; do
+            test -f "standalone/migrations/$m" || { echo "missing migration $m"; exit 1; }
+          done
+          test ! -e standalone/migrations/drafts
+          if grep -rl "localhost:3000" standalone/.next/server/app/api/payment 2>/dev/null; then echo "localhost URL compiled into payment routes"; exit 1; fi
+          grep -rlq "https://10qchallenge.in" standalone/.next/server/app/api/payment
 
-      - name: Verify SQL Scripts
-        run: |
-          test -f database/10QChallenge_DbSchema.sql
-          test -f database/10QChallenge_SeedData.sql
-          echo "Database schema and seed data validated!"
+      - name: Docker image build (not pushed)
+        run: docker build --pull -t tenq-app:ci .

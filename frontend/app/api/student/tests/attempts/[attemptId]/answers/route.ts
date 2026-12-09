@@ -52,11 +52,12 @@ export async function POST(
       numericalValue,
       isMarkedForReview,
       clientVersion: typeof clientVersion === 'number' ? clientVersion : undefined,
+      sessionId: req.headers.get('x-exam-session') || (typeof body.sessionId === 'string' ? body.sessionId : null),
     });
 
     if (!result.success) {
       return NextResponse.json(
-        { success: false, error: result.error || 'Failed to save answer.' },
+        { success: false, error: result.error || 'Failed to save answer.', ...((result as any).code ? { code: (result as any).code } : {}) },
         { status: result.status || 400 }
       );
     }

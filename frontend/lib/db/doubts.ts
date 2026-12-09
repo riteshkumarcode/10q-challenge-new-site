@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export interface DoubtRecord {
   id: number;
@@ -26,7 +27,7 @@ export const CANONICAL_DEFAULT_DOUBTS: DoubtRecord[] = [
     id: 1,
     studentId: 101,
     studentName: 'Aarav Sharma',
-    studentEmail: 'aarav.sharma@gmail.com',
+    studentEmail: 'aarav.sharma.demo@example.invalid',
     courseId: 1,
     courseTitle: 'BITSAT 2026 Crash Course',
     lessonTitle: 'Mechanics & 1D Kinematics - Complete Masterclass',
@@ -43,7 +44,7 @@ export const CANONICAL_DEFAULT_DOUBTS: DoubtRecord[] = [
     id: 2,
     studentId: 102,
     studentName: 'Rohan Deshmukh',
-    studentEmail: 'rohan.d@yahoo.com',
+    studentEmail: 'rohan.deshmukh.demo@example.invalid',
     courseId: 1,
     courseTitle: 'BITSAT 2026 Crash Course',
     lessonTitle: 'Chemical Bonding & Hybridization Speed Techniques',
@@ -57,9 +58,17 @@ export const CANONICAL_DEFAULT_DOUBTS: DoubtRecord[] = [
 
 function getDoubtDataPaths(): string[] {
   const cwd = process.cwd();
-  const persistentDir = process.env.DATA_STORE_DIR;
+  // Phase 3.1D: when DATA_STORE_DIR is configured it is the ONLY location (no write-through to the
+  // application folder); production without it throws instead of using the application folder.
+  const persistentDir = mutableStoreRoot('doubts');
+  if (persistentDir) {
+    const candidates = [path.join(persistentDir, 'data', 'doubts.json'), path.join(persistentDir, 'doubts.json')];
+    for (const p of candidates) if (fs.existsSync(p)) return [p];
+    const target = fs.existsSync(path.join(persistentDir, 'data')) ? candidates[0] : candidates[1];
+    if (!fs.existsSync(path.dirname(target))) fs.mkdirSync(path.dirname(target), { recursive: true });
+    return [target];
+  }
   const candidates = [
-    ...(persistentDir ? [path.join(persistentDir, 'data', 'doubts.json'), path.join(persistentDir, 'doubts.json')] : []),
     path.join(cwd, 'data', 'doubts.json'),
     path.join(cwd, 'frontend', 'data', 'doubts.json'),
   ];
@@ -82,6 +91,9 @@ function getDoubtDataPaths(): string[] {
 }
 
 export function readDoubtsFromDb(): DoubtRecord[] {
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('doubts.json')) return readStoreArrayStrict<DoubtRecord>(getDoubtDataPaths());
   const paths = getDoubtDataPaths();
   for (const filePath of paths) {
     try {
@@ -94,6 +106,7 @@ export function readDoubtsFromDb(): DoubtRecord[] {
       }
     } catch (err) {}
   }
+  if (process.env.NODE_ENV === 'production') return [];
   writeDoubtsToDb(CANONICAL_DEFAULT_DOUBTS);
   return CANONICAL_DEFAULT_DOUBTS;
 }

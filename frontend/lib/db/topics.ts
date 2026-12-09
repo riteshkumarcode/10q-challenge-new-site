@@ -3,6 +3,8 @@ import path from 'path';
 import { readCoursesFromDb } from './courses';
 import { readSubjectsFromDb, readCourseSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
+import { readJsonArrayUnion } from './dependency-scan';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export interface TopicRecord {
   id: number;
@@ -186,7 +188,12 @@ export const CANONICAL_DEFAULT_TOPICS: TopicRecord[] = [
 ];
 
 // Helper to determine persistent storage file paths for topics
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getTopicDataPaths(): string[] {
+  return storeFilePaths('topics.json', legacyGetTopicDataPaths);
+}
+
+function legacyGetTopicDataPaths(): string[] {
   const cwd = process.cwd();
   const persistentDir = process.env.DATA_STORE_DIR;
   const candidates = [
@@ -274,6 +281,9 @@ async function acquireFileLock(lockName: string, timeoutMs = 8000): Promise<() =
 
 // Read topics from disk with multi-path fallback and dual-mirroring synchronization
 export function readTopicsFromDb(): TopicRecord[] {
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('topics.json')) return readStoreArrayStrict<TopicRecord>(getTopicDataPaths());
   const paths = getTopicDataPaths();
   let candidateWithData: { path: string; data: TopicRecord[] } | null = null;
   let emptyPaths: string[] = [];
@@ -690,9 +700,24 @@ export function getTopicDependencies(topicId: number, topicName: string): {
 } {
   const details: string[] = [];
   let count = 0;
-
-  // In the current LMS, checks for learning resources referencing this topic:
-  // e.g. videos, documents, question banks, or assessment papers
+  // Learning resources that reference this topic, read from every store location (DATA_STORE_DIR first).
+  const sources: Array<[string, string, (r: any) => string]> = [
+    ['questions.json', 'question', (r) => `#${r.id}`],
+    ['videos.json', 'video', (r) => `'${r.title || r.id}'`],
+    ['documents.json', 'document', (r) => `'${r.title || r.id}'`],
+  ];
+  try {
+    for (const [file, label, describe] of sources) {
+      const rows = readJsonArrayUnion(file).filter((r: any) => r && r.topicId !== undefined && r.topicId !== null && Number(r.topicId) === Number(topicId));
+      if (rows.length > 0) {
+        count += rows.length;
+        details.push(`${rows.length} ${label}(s) (e.g. ${describe(rows[0])})`);
+      }
+    }
+  } catch (err) {
+    console.error('[getTopicDependencies Error]', err);
+  }
+  void topicName;
   return { count, details };
 }
 

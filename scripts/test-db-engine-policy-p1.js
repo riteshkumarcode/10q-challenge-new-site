@@ -17,6 +17,8 @@
 // ==============================================================================
 
 const path = require('path');
+// Expected commerce migrations = the ordered list in frontend/lib/commerce/db.ts (single source of truth).
+const MIGRATION_VERSIONS = (require('fs').readFileSync(require('path').join(__dirname, '..', 'frontend', 'lib', 'commerce', 'db.ts'), 'utf8').match(/version: '(\d{2}_[a-z0-9_]+)'/g) || []).map((m) => m.slice(10, -1));
 const fs = require('fs');
 const os = require('os');
 const { spawnSync } = require('child_process');
@@ -276,7 +278,7 @@ const scenarios = {
     await test('5a commerce uses PGlite at $DATA_STORE_DIR/database/pg_commerce_dev and migrations apply', async () => {
       const db = await commerce.getCommerceDb();
       const r = await db.query('SELECT COUNT(*)::int AS n FROM commerce.schema_migrations;');
-      assert(r.rows[0].n === 6, `expected 6 migrations, got ${r.rows[0].n}`);
+      assert(r.rows[0].n === MIGRATION_VERSIONS.length, `expected ${MIGRATION_VERSIONS.length} migrations, got ${r.rows[0].n}`);
       assert(pgliteDirs().some((d) => d.endsWith(path.join('database', 'pg_commerce_dev'))), `dirs: ${pgliteDirs()}`);
     });
     await test('5b content uses PGlite at $DATA_STORE_DIR/database/pg_content_dev', async () => {
@@ -306,7 +308,7 @@ const scenarios = {
       for (let i = 0; i < 4; i++) await commerce.getCommerceDb();
       const db = await commerce.getCommerceDb();
       const r = await db.query('SELECT version, COUNT(*)::int AS n FROM commerce.schema_migrations GROUP BY version;');
-      assert(r.rows.length === 6 && r.rows.every((x) => x.n === 1), `migration rows: ${JSON.stringify(r.rows)}`);
+      assert(r.rows.length === MIGRATION_VERSIONS.length && r.rows.every((x) => x.n === 1), `migration rows: ${JSON.stringify(r.rows)}`);
       assert(pgliteCount() === 1, `expected 1 engine, got ${pgliteCount()}`);
     });
     await commerce.closeCommerceDb();
@@ -369,7 +371,7 @@ const scenarios = {
       const r = await clients[0].query('SELECT v FROM public.p1_reopen;');
       assert(r.rows.length === 1 && r.rows[0].v === 7, 'row written before close must survive reopen');
       const m = await clients[0].query('SELECT COUNT(*)::int AS n FROM commerce.schema_migrations;');
-      assert(m.rows[0].n === 6, `migrations must not be duplicated on reopen (got ${m.rows[0].n})`);
+      assert(m.rows[0].n === MIGRATION_VERSIONS.length, `migrations must not be duplicated on reopen (got ${m.rows[0].n})`);
     });
     await commerce.closeCommerceDb();
     await content.closeContentDb();
@@ -397,7 +399,9 @@ const scenarios = {
     await test('S2 migration file unavailable -> getContentDb rejects (never marked initialised), and keeps rejecting', async () => {
       // Either the inline preview-table DDL fails (schema "content" absent) or the final
       // verification reports an incomplete schema — both are fail-closed outcomes.
-      const re = /incomplete|schema "content" does not exist/;
+      // Phase 4.2: a missing migration file is now reported explicitly before any DDL runs
+      // ("... was not found in the application package"); the two older outcomes remain accepted.
+      const re = /incomplete|schema "content" does not exist|was not found in the application package/;
       await expectReject(content.getContentDb(), null, re);
       await expectReject(content.getContentDb(), null, re);
       assert(pgliteCount() === 1, 'exactly one engine, even across retries');
@@ -509,7 +513,9 @@ module.exports = { ...real, PGlite: CountingPGlite };
 `);
   fs.writeFileSync(path.join(root, 'pg-stub.cjs'), `
 globalThis.__pgStub = globalThis.__pgStub || { pools: [] };
-const VERSIONS = ['01_init_commerce_schema','02_settlement_procedure','03_orders_coupons_settlement_schema','04_invoices_schema','05_init_learning_schema','06_doubts_and_notes_schema'];
+// Literal on purpose: this block is serialized into a stub module where outer constants do not exist.
+// Keep in step with the migration list in frontend/lib/commerce/db.ts.
+const VERSIONS = ['01_init_commerce_schema','02_settlement_procedure','03_orders_coupons_settlement_schema','04_invoices_schema','05_init_learning_schema','06_doubts_and_notes_schema','07_enrolment_corrections','08_entitlement_lifecycle','09_order_lifecycle','10_student_uuid'];
 function respond(sql) {
   if (globalThis.__pgStub.failNext > 0) { globalThis.__pgStub.failNext--; throw new Error('stub transient failure'); }
   if (/blogs_exists/.test(sql)) return { rows: [{ blogs_exists: 'stub', tokens_exists: 'stub' }], rowCount: 1 };
@@ -549,6 +555,9 @@ function runRunner() {
       P1_CASE_DIR: caseDir,
       DATA_STORE_DIR: path.join(caseDir, 'data_store'),
     });
+    // Phase 3.1D: production PGlite requires the persistent store to EXIST (a missing mount fails safe),
+    // so the opt-in case provisions it like a real deployment would.
+    if (sc.name === 'prod-optin') fs.mkdirSync(env.DATA_STORE_DIR, { recursive: true });
     if (sc.env.ISO || sc.env.ISO_NO_DIR) env.TEST_ENV_ROOT = caseDir;
     if (sc.env.ISO) env.TEST_PGLITE_DIR = path.join(caseDir, 'isolated_pglite');
     delete env.ISO; delete env.ISO_NO_DIR;

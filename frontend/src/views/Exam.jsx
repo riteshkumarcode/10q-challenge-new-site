@@ -1,71 +1,33 @@
 'use client';
-import React, { useState, useEffect } from 'react';
-import { useParams, Link } from '@/src/compat/router';
-import { BookOpen, CheckCircle, Clock, Award, ShieldCheck, ArrowRight, Star, Flame } from 'lucide-react';
+import React from 'react';
+import { Link } from '@/src/compat/router';
+import { BookOpen, ArrowRight, ExternalLink, CalendarDays } from 'lucide-react';
 import { examsData } from '../data/exams';
-import { coursesData, getStoredCourses } from '../data/courses';
+import LegacyCourseCard from '../components/LegacyCourseCard';
+import LegacyTestSeriesCard from '../components/LegacyTestSeriesCard';
 
-export default function Exam() {
-  const params = useParams();
-  const rawName = params.examName || params.slug || 'BITSAT';
-  const examKey = Object.keys(examsData).find(k => k.toLowerCase() === rawName.toLowerCase()) || 'BITSAT';
-  const staticExam = examsData[examKey] || examsData.BITSAT;
-  const [liveExam, setLiveExam] = useState(null);
+// Exam Master slug -> original static exam guide key.
+const STATIC_KEY = { bitsat: 'BITSAT', comedk: 'Comedk', jee: 'JEE', 'manipal-met': 'MET', viteee: 'VITEEE' };
 
-  const exam = liveExam ? {
-    ...staticExam,
-    name: liveExam.examName || staticExam.name,
-    heroTitle: liveExam.metaTitle || staticExam.heroTitle,
-    description: liveExam.description || staticExam.description,
-  } : staticExam;
-
-  const [courses, setCourses] = useState(() => {
-    const stored = getStoredCourses();
-    return stored.length > 0 ? stored : coursesData;
-  });
-
-  useEffect(() => {
-    // Fetch live exam metadata from Exam Master
-    fetch(`/api/exams/${encodeURIComponent(rawName)}`, { cache: 'no-store' })
-      .then((res) => res.json())
-      .then((json) => {
-        if (json.success && json.data) {
-          setLiveExam(json.data);
-          if (typeof document !== 'undefined' && json.data.metaTitle) {
-            document.title = json.data.metaTitle;
-          }
-        }
-      })
-      .catch(() => {});
-
-    const handleUpdate = () => {
-      const stored = getStoredCourses();
-      setCourses(stored.length > 0 ? stored : coursesData);
-    };
-    handleUpdate();
-    window.addEventListener('10q_courses_updated', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
-
-    // Fetch live exam courses from server database
-    fetch(`/api/courses?exam=${encodeURIComponent(rawName)}`, { cache: 'no-store' })
-      .then((res) => res.json())
-      .then((json) => {
-        if (json.success && Array.isArray(json.data)) {
-          setCourses(json.data);
-          saveStoredCourses(json.data);
-        }
-      })
-      .catch((err) => console.warn('[Exam View] Using cached courses fallback:', err));
-
-    return () => {
-      window.removeEventListener('10q_courses_updated', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
-    };
-  }, [rawName]);
-
-  const relatedCourses = courses.filter(
-    (c) => (c.exam && c.exam.toLowerCase() === rawName.toLowerCase()) || c.exam === 'BITSAT'
+/** @param {Record<string, any>} props */
+function TextCard({ id, title, text }) {
+  if (!text) return null;
+  return (
+    <article aria-labelledby={id} className="bg-slate-50 p-6 rounded-3xl border border-slate-200 shadow-xs">
+      <h3 id={id} className="text-lg font-extrabold text-slate-900 mb-2">{title}</h3>
+      <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">{text}</p>
+    </article>
   );
+}
+
+/** Original exam guide page, combining Exam Master data with the original exam pattern guide. */
+/** @param {Record<string, any>} props */
+export default function Exam({ exam, courses = [], testSeries = [], official = null, mentorshipHref }) {
+  const guide = examsData[STATIC_KEY[exam.slug]] || null;
+  // Curated factual description first (Exam Master descriptions are short placeholders such as
+  // "BITSAT Prep"); exams without a curated guide fall back to the Exam Master text.
+  const description = guide?.description || exam.description || null;
+  const hasDetails = Boolean(exam.overview || exam.eligibility || exam.pattern || exam.syllabus || exam.strategy || exam.importantDates.length);
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900 pt-24 pb-16 selection:bg-amber-400 selection:text-slate-950">
@@ -73,32 +35,39 @@ export default function Exam() {
       {/* Exam Hero */}
       <section className="py-20 bg-gradient-to-b from-[#21174d] via-[#1c1340] to-[#150e30] text-white border-b border-purple-900/50 relative overflow-hidden">
         <div className="absolute top-0 right-10 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
-        
+
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-x-2 text-xs text-purple-200/80 mb-6">
+            <Link to="/" className="hover:text-amber-400 transition-colors font-medium">Home</Link>
+            <span aria-hidden="true">/</span>
+            <Link to="/exams" className="hover:text-amber-400 transition-colors font-medium">Exams</Link>
+            <span aria-hidden="true">/</span>
+            <span className="text-amber-400 font-bold" aria-current="page">{exam.name}</span>
+          </nav>
           <div className="max-w-3xl space-y-4">
             <span className="text-slate-950 font-black text-xs uppercase tracking-widest px-3.5 py-1 bg-amber-400 rounded-full inline-block shadow-sm">
               Exam Guide &amp; Prep
             </span>
             <h1 className="text-3xl sm:text-5xl font-black text-white tracking-tight">
-              {exam.heroTitle}
+              {guide?.heroTitle || `${exam.name} Preparation`}
             </h1>
-            <p className="text-purple-200 text-base sm:text-lg leading-relaxed font-normal">
-              {exam.description}
-            </p>
+            {description && (
+              <p className="text-purple-200 text-base sm:text-lg leading-relaxed font-normal">{description}</p>
+            )}
 
             <div className="pt-4 flex flex-wrap gap-4">
-              <Link
-                to="/course-all"
+              <a
+                href="#exam-courses"
                 className="px-7 py-3.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-sm rounded-2xl shadow-md flex items-center space-x-2 transition-all hover:scale-105 active:scale-95 cursor-pointer"
               >
-                <span>Enroll in {exam.name} Batch</span>
+                <span>Explore {exam.name} Batches</span>
                 <ArrowRight className="w-4 h-4" />
-              </Link>
+              </a>
               <Link
-                to={`/mentorship/${rawName}`}
+                to={mentorshipHref}
                 className="px-7 py-3.5 bg-[#36277b]/80 hover:bg-[#433198] text-white font-bold text-sm rounded-2xl border border-purple-700/60 shadow-xs transition-all cursor-pointer"
               >
-                <span>1-on-1 Mentorship Program</span>
+                <span>Mentorship Programs</span>
               </Link>
             </div>
           </div>
@@ -106,157 +75,145 @@ export default function Exam() {
       </section>
 
       {/* Pattern & Breakdown */}
-      <section className="py-16 border-b border-slate-200 bg-white">
+      <section className="py-16 border-b border-slate-200 bg-white" aria-labelledby="pattern-title">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mb-8">
+          <h2 id="pattern-title" className="text-2xl sm:text-3xl font-black text-slate-900 mb-8">
             {exam.name} Exam Pattern &amp; Highlights
           </h2>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
-            <div className="bg-slate-50 p-6 rounded-3xl border border-slate-200 shadow-xs">
-              <div className="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Total Questions</div>
-              <div className="text-3xl font-black text-amber-600">{exam.totalQuestions} Questions</div>
-            </div>
-            <div className="bg-slate-50 p-6 rounded-3xl border border-slate-200 shadow-xs">
-              <div className="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Exam Duration</div>
-              <div className="text-3xl font-black text-purple-700">{exam.duration}</div>
-            </div>
-            <div className="bg-slate-50 p-6 rounded-3xl border border-slate-200 shadow-xs">
-              <div className="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Marking Scheme</div>
-              <div className="text-lg font-black text-emerald-700 mt-2">{exam.markingScheme}</div>
-            </div>
-          </div>
-
-          {/* Sectional Breakdown */}
-          <div className="bg-slate-50 p-8 rounded-3xl border border-slate-200 shadow-xs">
-            <h3 className="text-lg font-extrabold text-slate-900 mb-6">Subject Breakdown:</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-              {exam.sections.map((sec, idx) => (
-                <div key={idx} className="bg-white p-5 rounded-2xl border border-slate-200 text-center shadow-xs">
-                  <div className="text-amber-600 font-black text-2xl">{sec.questions}</div>
-                  <div className="text-xs text-slate-700 font-bold mt-1">{sec.name}</div>
+          {guide && (
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
+                <div className="bg-slate-50 p-6 rounded-3xl border border-slate-200 shadow-xs">
+                  <div className="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Total Questions</div>
+                  <div className="text-3xl font-black text-amber-600">{guide.totalQuestions} Questions</div>
                 </div>
-              ))}
+                <div className="bg-slate-50 p-6 rounded-3xl border border-slate-200 shadow-xs">
+                  <div className="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Exam Duration</div>
+                  <div className="text-3xl font-black text-purple-700">{guide.duration}</div>
+                </div>
+                <div className="bg-slate-50 p-6 rounded-3xl border border-slate-200 shadow-xs">
+                  <div className="text-xs text-slate-500 uppercase font-bold tracking-wider mb-1">Marking Scheme</div>
+                  <div className="text-lg font-black text-emerald-700 mt-2">{guide.markingScheme}</div>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 p-8 rounded-3xl border border-slate-200 shadow-xs mb-12">
+                <h3 className="text-lg font-extrabold text-slate-900 mb-6">Subject Breakdown:</h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+                  {guide.sections.map((sec, idx) => (
+                    <div key={idx} className="bg-white p-5 rounded-2xl border border-slate-200 text-center shadow-xs">
+                      <div className="text-amber-600 font-black text-2xl">{sec.questions}</div>
+                      <div className="text-xs text-slate-700 font-bold mt-1">{sec.name}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+
+          {hasDetails && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <TextCard id="overview" title="Overview" text={exam.overview} />
+              <TextCard id="eligibility" title="Eligibility" text={exam.eligibility} />
+              <TextCard id="pattern" title="Exam Pattern" text={exam.pattern} />
+              <TextCard id="exam-syllabus" title="Syllabus" text={exam.syllabus} />
+              <TextCard id="strategy" title="Preparation Strategy" text={exam.strategy} />
+              {exam.importantDates.length > 0 && (
+                <article aria-labelledby="dates" className="bg-slate-50 p-6 rounded-3xl border border-slate-200 shadow-xs">
+                  <h3 id="dates" className="text-lg font-extrabold text-slate-900 mb-3 flex items-center gap-2">
+                    <CalendarDays className="w-5 h-5 text-amber-600" /> Important Dates
+                  </h3>
+                  <dl className="divide-y divide-slate-200 text-sm">
+                    {exam.importantDates.map((d) => (
+                      <div key={d.label} className="flex justify-between gap-4 py-2">
+                        <dt className="text-slate-500">{d.label}</dt>
+                        <dd className="font-bold text-slate-900">{d.date}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </article>
+              )}
             </div>
-          </div>
+          )}
+
+          {official && (
+            <p className="mt-8 text-xs sm:text-sm text-slate-500">
+              Always confirm dates, eligibility and the latest exam pattern on the official website:{' '}
+              <a href={official.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-bold text-amber-700 hover:text-amber-800 underline">
+                {official.label} <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </p>
+          )}
         </div>
       </section>
 
       {/* Recommended Batches */}
-      <section className="py-16 bg-slate-50 text-slate-900">
+      <section id="exam-courses" className="py-16 bg-slate-50 text-slate-900 scroll-mt-24" aria-labelledby="exam-courses-title">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="mb-8">
             <span className="text-amber-800 font-black text-xs uppercase tracking-widest px-3.5 py-1 bg-amber-100 rounded-full inline-block mb-2 border border-amber-200">
               Exam Target Batches
             </span>
-            <h2 className="text-2xl sm:text-3xl font-black text-slate-900">
+            <h2 id="exam-courses-title" className="text-2xl sm:text-3xl font-black text-slate-900">
               Recommended Courses for {exam.name}
             </h2>
           </div>
 
-          {relatedCourses.length === 0 ? (
+          {courses.length === 0 ? (
             <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center max-w-md mx-auto shadow-xs space-y-3">
               <BookOpen className="w-10 h-10 text-amber-500 mx-auto" />
               <h3 className="text-lg font-extrabold text-slate-900">No {exam.name} Batches Published Yet</h3>
-              <p className="text-xs text-slate-500 leading-relaxed">
-                New courses for {exam.name} will appear here once published from the Admin Panel.
-              </p>
+              <p className="text-xs text-slate-500 leading-relaxed">New courses for {exam.name} will appear here once published.</p>
+              <Link to="/courses" className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-xs rounded-xl shadow-xs">
+                <span>See All Courses</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
             </div>
           ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {relatedCourses.map((course) => (
-              <div
-                key={course.id}
-                className="bg-white rounded-3xl overflow-hidden border border-slate-200/90 hover:border-amber-400 shadow-md hover:shadow-2xl transition-all duration-300 transform hover:-translate-y-1 flex flex-col justify-between group"
-              >
-                <div>
-                  {/* Clickable Image */}
-                  <Link
-                    to={`/course-detail/${course.slug || course.id}`}
-                    className="block relative h-52 overflow-hidden bg-slate-100 cursor-pointer"
-                    aria-label={`View ${course.title}`}
-                  >
-                    <img
-                      src={course.image}
-                      alt={course.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent" />
-                    
-                    <span className="absolute top-3.5 left-3.5 bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider px-3 py-1 rounded-full shadow-md flex items-center gap-1">
-                      <Flame className="w-3 h-3 fill-slate-950" />
-                      <span>{course.tag || 'POPULAR'}</span>
-                    </span>
-
-                    <span className="absolute bottom-3 right-3.5 bg-white/95 text-slate-900 font-bold text-xs px-2.5 py-1 rounded-lg border border-slate-200 shadow flex items-center space-x-1">
-                      <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                      <span>{course.rating || '4.9'}</span>
-                      <span className="text-slate-500 text-[10px]">({course.reviewsCount || '120'})</span>
-                    </span>
-                  </Link>
-
-                  <div className="p-6 space-y-3.5">
-                    <div className="flex items-center space-x-2 text-xs font-semibold text-slate-600">
-                      <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span className="truncate">{course.mentor || 'Harshal Jain'}</span>
-                    </div>
-
-                    <Link to={`/course-detail/${course.slug || course.id}`}>
-                      <h3 className="text-lg font-black text-slate-900 group-hover:text-amber-600 transition-colors line-clamp-2 leading-snug cursor-pointer">
-                        {course.title}
-                      </h3>
-                    </Link>
-
-                    <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed font-normal">
-                      {course.description || course.shortDescription}
-                    </p>
-
-                    <div className="pt-2 flex items-center justify-between text-xs text-slate-600 border-t border-slate-100">
-                      <div className="flex items-center space-x-1">
-                        <Clock className="w-3.5 h-3.5 text-amber-600" />
-                        <span>{course.duration || '60+ Hours'}</span>
-                      </div>
-                      <div className="flex items-center space-x-1">
-                        <BookOpen className="w-3.5 h-3.5 text-amber-600" />
-                        <span>{course.lectures || course.tests || '50+ Lessons'}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-6 pt-0 border-t border-slate-100 mt-2 flex items-center justify-between gap-2">
-                  <div>
-                    <div className="flex items-baseline space-x-2">
-                      <span className="text-2xl font-black text-slate-900">₹{course.price || course.discountedPrice || '4,999'}</span>
-                      <span className="text-xs text-slate-400 line-through">₹{course.originalPrice || '9,999'}</span>
-                    </div>
-                    <span className="text-[10px] text-emerald-600 font-bold block mt-0.5">
-                      {course.discount || '50% OFF'}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center space-x-2">
-                    <Link
-                      to={`/course-detail/${course.slug || course.id}`}
-                      className="px-3.5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-900 font-bold text-xs rounded-xl border border-slate-200 transition-colors cursor-pointer"
-                    >
-                      View Details
-                    </Link>
-                    <Link
-                      to={`/course-detail/${course.slug || course.id}`}
-                      className="px-4 py-2.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-xs rounded-xl shadow-md transition-all hover:scale-105 active:scale-95 cursor-pointer"
-                    >
-                      Enroll
-                    </Link>
-                  </div>
-                </div>
-
-              </div>
-            ))}
-          </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+              {courses.map((course) => (
+                <LegacyCourseCard key={course.id} course={course} />
+              ))}
+            </div>
           )}
         </div>
       </section>
+
+      {/* Test Series for this exam */}
+      {testSeries.length > 0 && (
+        <section className="py-16 bg-white border-t border-slate-200" aria-labelledby="exam-tests-title">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="mb-8">
+              <span className="text-amber-800 font-black text-xs uppercase tracking-widest px-3.5 py-1 bg-amber-100 rounded-full inline-block mb-2 border border-amber-200">
+                Mock Tests
+              </span>
+              <h2 id="exam-tests-title" className="text-2xl sm:text-3xl font-black text-slate-900">{exam.name} Test Series</h2>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+              {testSeries.map((t) => <LegacyTestSeriesCard key={t.id} series={t} />)}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* FAQs */}
+      {exam.faqs.length > 0 && (
+        <section className="py-16 bg-slate-50 border-t border-slate-200" aria-labelledby="exam-faqs-title">
+          <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+            <h2 id="exam-faqs-title" className="text-2xl sm:text-3xl font-black text-slate-900">{exam.name} FAQs</h2>
+            {exam.faqs.map((f) => (
+              <details key={f.question} className="group bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
+                <summary className="cursor-pointer list-none font-bold text-slate-900 flex justify-between gap-4 [&::-webkit-details-marker]:hidden">
+                  <span>{f.question}</span>
+                  <span aria-hidden="true" className="text-amber-600 transition-transform group-open:rotate-45">+</span>
+                </summary>
+                <p className="mt-3 text-sm text-slate-600 leading-relaxed">{f.answer}</p>
+              </details>
+            ))}
+          </div>
+        </section>
+      )}
 
     </main>
   );

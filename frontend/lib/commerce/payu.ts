@@ -22,27 +22,55 @@ export interface PayUVerificationResult {
 
 export type PayUEnvironment = 'sandbox' | 'production';
 
-export class PayUService {
-  public static getEnvironment(): PayUEnvironment {
-    const explicitEnv = (process.env.PAYU_ENV || process.env.NEXT_PUBLIC_PAYU_ENV || '').toLowerCase().trim();
-    if (explicitEnv === 'production') return 'production';
-    if (explicitEnv === 'sandbox' || explicitEnv === 'test') return 'sandbox';
+/** Payment configuration is missing or invalid. Callers answer 503 and never create an order. */
+export class PaymentConfigurationError extends Error {
+  readonly code = 'PAYMENT_NOT_CONFIGURED';
+  constructor(message: string) { super(message); this.name = 'PaymentConfigurationError'; }
+}
 
-    const isLiveProductionHost =
-      (process.env.NEXT_PUBLIC_SITE_URL || '').includes('10qchallenge.in') ||
-      (process.env.NEXT_PUBLIC_APP_URL || '').includes('10qchallenge.in');
-
-    if (process.env.NODE_ENV === 'production' && isLiveProductionHost) {
-      return 'production';
-    }
-    // Fail closed: a production server must never fall into sandbox mode implicitly
-    // (sandbox uses public PayU test credentials). Set PAYU_ENV explicitly.
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error(
+/**
+ * Phase 4.2: the PayU mode comes ONLY from the runtime variable PAYU_ENV.
+ *   production            -> live PayU
+ *   sandbox | test        -> PayU sandbox ("test" is an explicit synonym used by the test suites)
+ *   unset                 -> sandbox outside NODE_ENV=production; REFUSED in production
+ *   anything else         -> REFUSED in every environment
+ * The mode is never inferred from the application / site URL (those are compiled into the build and
+ * would turn a production-URL build into live mode implicitly), and NEXT_PUBLIC_PAYU_ENV is no longer
+ * read (NEXT_PUBLIC_* values are compiled in at build time). The value itself is never echoed.
+ */
+export function resolvePayuMode(env: Record<string, string | undefined> = process.env): PayUEnvironment {
+  const raw = (env.PAYU_ENV ?? '').trim().toLowerCase();
+  if (raw === 'production') return 'production';
+  if (raw === 'sandbox' || raw === 'test') return 'sandbox';
+  if (raw === '') {
+    if (env.NODE_ENV === 'production') {
+      throw new PaymentConfigurationError(
         '[PayUService] Configuration Error: PAYU_ENV must be set explicitly to "production" or "sandbox" when NODE_ENV=production.'
       );
     }
     return 'sandbox';
+  }
+  throw new PaymentConfigurationError('[PayUService] Configuration Error: PAYU_ENV has an invalid value. Allowed: "production" or "sandbox".');
+}
+
+export class PayUService {
+  public static getEnvironment(): PayUEnvironment {
+    return resolvePayuMode(process.env);
+  }
+
+  /**
+   * Validates the complete payment configuration for the current mode (mode, key, salt, payment and
+   * verification URLs) without returning or logging any value. Throws PaymentConfigurationError.
+   */
+  public static assertConfigured(): PayUEnvironment {
+    const mode = this.getEnvironment();
+    try {
+      this.getKey(); this.getSalt(); this.getPaymentUrl(); this.getPostServiceUrl();
+    } catch (e: any) {
+      if (e instanceof PaymentConfigurationError) throw e;
+      throw new PaymentConfigurationError(String(e?.message || 'Payment configuration is invalid.'));
+    }
+    return mode;
   }
 
   public static getKey(): string {
@@ -51,7 +79,7 @@ export class PayUService {
 
     if (env === 'production') {
       if (!key || key.trim() === '' || key === 'gtKFFx' || key === 'YourPayUMerchantKeyHere') {
-        throw new Error(
+        throw new PaymentConfigurationError(
           '[PayUService] Production Configuration Error: Valid production PAYU_MERCHANT_KEY is required in production environment. Silently falling back to sandbox credentials is not permitted.'
         );
       }
@@ -67,7 +95,7 @@ export class PayUService {
 
     if (env === 'production') {
       if (!salt || salt.trim() === '' || salt === '4R38IvwiV57FwVpsgOvTXBdLE4tHUXFW' || salt === 'YourPayUMerchantSaltHere') {
-        throw new Error(
+        throw new PaymentConfigurationError(
           '[PayUService] Production Configuration Error: Valid production PAYU_MERCHANT_SALT is required in production environment. Silently falling back to sandbox credentials is not permitted.'
         );
       }
@@ -82,7 +110,7 @@ export class PayUService {
     if (env === 'production') {
       const url = process.env.PAYU_PAYMENT_URL || 'https://secure.payu.in/_payment';
       if (url.includes('test.payu.in')) {
-        throw new Error('[PayUService] Production Configuration Error: PAYU_PAYMENT_URL cannot point to test sandbox in production.');
+        throw new PaymentConfigurationError('[PayUService] Production Configuration Error: PAYU_PAYMENT_URL cannot point to test sandbox in production.');
       }
       return url;
     }
@@ -94,7 +122,7 @@ export class PayUService {
     if (env === 'production') {
       const url = process.env.PAYU_POST_SERVICE_URL || 'https://info.payu.in/merchant/postservice.php?form=2';
       if (url.includes('test.payu.in')) {
-        throw new Error('[PayUService] Production Configuration Error: PAYU_POST_SERVICE_URL cannot point to test sandbox in production.');
+        throw new PaymentConfigurationError('[PayUService] Production Configuration Error: PAYU_POST_SERVICE_URL cannot point to test sandbox in production.');
       }
       return url;
     }

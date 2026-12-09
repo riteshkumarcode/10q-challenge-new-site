@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSubjectById, updateSubject, deleteSubject } from '@/lib/db/subjects';
 import { requireAdmin } from '@/lib/auth/serverAuth';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,7 +35,7 @@ export async function GET(
   }
 }
 
-export async function PUT(
+async function PUT_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -70,7 +72,7 @@ export async function PUT(
   }
 }
 
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -109,3 +111,7 @@ export async function DELETE(
     return NextResponse.json({ success: false, error: error?.message || 'Failed to delete subject.' }, { status: 500 });
   }
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const PUT = withAudit({ module: 'SUBJECTS', action: 'UPDATE_SUBJECT', entityType: 'subject', operation: 'update', load: auditLoaders.subject }, PUT_handler);
+export const DELETE = withAudit({ module: 'SUBJECTS', action: 'DELETE_SUBJECT', entityType: 'subject', operation: 'delete', load: auditLoaders.subject, recycle: 'subject' }, DELETE_handler);

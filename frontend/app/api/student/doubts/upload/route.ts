@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/serverAuth';
-import { checkRateLimit } from '@/lib/auth/rateLimiter';
+import { consumeRateLimit } from '@/lib/auth/rateLimiter';
 import { saveDoubtAttachment } from '@/lib/doubts/attachments';
 
 export const dynamic = 'force-dynamic';
@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
     return auth.errorResponse!;
   }
 
-  const rl = checkRateLimit(`doubt_upload_${auth.user.id}`, 20, 60 * 1000);
+  const rl = consumeRateLimit(`doubt_upload_${auth.user.id}`, 20, 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: 'Upload rate limit exceeded. Please wait a moment.' },

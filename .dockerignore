@@ -1,0 +1,38 @@
+# ==============================================================================
+# 10Q CHALLENGE — Docker build context (Phase 4.2). Allow-list: everything is excluded unless listed.
+# No secrets, databases, runtime/student data, evidence or acceptance environments enter the image.
+# ==============================================================================
+**
+
+!package.json
+!package-lock.json
+!migrations/
+migrations/drafts/
+migrations/**/*.DRAFT.sql
+!scripts/sync-build.js
+
+!frontend/
+frontend/node_modules/
+frontend/.next/
+frontend/standalone/
+frontend/database/
+frontend/storage/
+frontend/uploads/
+frontend/recycle-bin/
+frontend/logs/
+frontend/**/*.db
+frontend/**/*.db-*
+frontend/**/*.sqlite*
+frontend/.env*
+frontend/**/.env*
+frontend/data/test-attempts.json
+frontend/data/doubts.json
+frontend/test-attempts.json
+frontend/tsconfig.tsbuildinfo
+
+# Content JSON used as build input (the runtime reads DATA_STORE_DIR). Student data never.
+!data/
+data/backups/
+data/test-attempts.json
+data/doubts.json
+!public/

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminExams, createExam } from '@/lib/db/exams';
 import { requireAdmin } from '@/lib/auth/serverAuth';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,7 +33,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
+async function POST_handler(req: NextRequest) {
   const auth = await requireAdmin(req, 'EXAMS', 'CREATE_EXAM');
   if (!auth.authenticated || !auth.user) {
     return auth.errorResponse!;
@@ -60,3 +62,6 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const POST = withAudit({ module: 'EXAMS', action: 'CREATE_EXAM', entityType: 'exam', operation: 'create', load: auditLoaders.exam }, POST_handler);

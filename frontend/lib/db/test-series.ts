@@ -3,6 +3,8 @@ import path from 'path';
 import { readQuestionsFromDb, QuestionRecord } from './questions';
 import { readSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
+import { readJsonArrayUnion } from './dependency-scan';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict, readStoreJsonStrict } from '../storage/runtime-store';
 
 export interface MarkingSchemeConfig {
   positiveMarks: number;
@@ -201,7 +203,12 @@ async function acquireTestSeriesFileLock(lockName = 'test-series', timeoutMs = 8
   };
 }
 
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getTestSeriesDataPaths(): string[] {
+  return storeFilePaths('test-series.json', legacyGetTestSeriesDataPaths);
+}
+
+function legacyGetTestSeriesDataPaths(): string[] {
   const cwd = process.cwd();
   const persistentDir = process.env.DATA_STORE_DIR;
   const candidates = [
@@ -229,27 +236,14 @@ function getTestSeriesDataPaths(): string[] {
 
 // Read student attempts safely to check dependencies without circular imports
 function getAttemptsForSafetyCheck(): Array<{ id: string; paperId: number }> {
-  const cwd = process.cwd();
-  const candidates = [
-    path.join(cwd, 'data', 'test-attempts.json'),
-    path.join(cwd, 'frontend', 'data', 'test-attempts.json'),
-    path.join(cwd, '..', 'data', 'test-attempts.json'),
-  ];
-  for (const p of candidates) {
-    try {
-      if (fs.existsSync(p)) {
-        const raw = fs.readFileSync(p, 'utf-8');
-        if (raw.trim()) {
-          const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed)) return parsed;
-        }
-      }
-    } catch {}
-  }
-  return [];
+  // Union of every store location (DATA_STORE_DIR first): a paper with student attempts anywhere must not be deleted.
+  return readJsonArrayUnion('test-attempts.json');
 }
 
 export function readTestSeriesFromDb(): TestSeriesRecord[] {
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('test-series.json')) return readStoreArrayStrict<TestSeriesRecord>(getTestSeriesDataPaths()).map((t) => ({ ...t, version: t.version || 1 }));
   const paths = getTestSeriesDataPaths();
   for (const filePath of paths) {
     try {
@@ -322,9 +316,22 @@ export interface TestPaperVersionInfo {
   questionSnapshots?: Record<string, any>;
 }
 
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getCompatibilitySnapshotDataPaths(): string[] {
+  return storeFilePaths('compatibility-snapshots.json', legacyGetCompatibilitySnapshotDataPaths);
+}
+
+function legacyGetCompatibilitySnapshotDataPaths(): string[] {
   const root = process.cwd();
+  // Persistent storage first (production): snapshots protect legacy attempts' original question
+  // content and answer keys, so they must live with the other persistent stores, not only in the
+  // deployed code directory (which a redeploy replaces).
+  const persistentDir = process.env.DATA_STORE_DIR?.trim();
+  const persistent = persistentDir
+    ? [path.resolve(persistentDir, 'compatibility-snapshots.json'), path.resolve(persistentDir, 'data', 'compatibility-snapshots.json')]
+    : [];
   return [
+    ...persistent.filter((p, i) => i === 0 || fs.existsSync(path.dirname(p))),
     path.resolve(root, 'data', 'compatibility-snapshots.json'),
     path.resolve(root, 'frontend', 'data', 'compatibility-snapshots.json'),
   ];
@@ -356,6 +363,8 @@ export function saveCompatibilitySnapshot(
   questionSnapshots: Record<string, any>
 ): void {
   const paths = getCompatibilitySnapshotDataPaths();
+  // Phase 3.1E: never replace an unreadable persistent snapshot store with {} (throws instead).
+  if (mutableStoreRoot('compatibility-snapshots.json')) readStoreJsonStrict(paths);
   const key = `${paperId}_v${version}`;
   for (const p of paths) {
     try {

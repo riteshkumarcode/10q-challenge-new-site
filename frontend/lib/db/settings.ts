@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { storeFilePaths, mutableStoreRoot, readStoreJsonStrict } from '../storage/runtime-store';
 
 export interface PlatformSettings {
   platformName: string;
@@ -31,7 +32,12 @@ export const CANONICAL_DEFAULT_SETTINGS: PlatformSettings = {
   updatedBy: 'System',
 };
 
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getSettingsPaths(): string[] {
+  return storeFilePaths('platform-settings.json', legacyGetSettingsPaths);
+}
+
+function legacyGetSettingsPaths(): string[] {
   const cwd = process.cwd();
   const persistentDir = process.env.DATA_STORE_DIR;
   const candidates = [
@@ -58,6 +64,14 @@ function getSettingsPaths(): string[] {
 }
 
 export function readPlatformSettings(): PlatformSettings {
+  // Phase 3.1E: persistent settings are never overwritten with defaults (missing -> defaults in
+  // memory only; corrupted -> error, file left untouched).
+  if (mutableStoreRoot('platform-settings.json')) {
+    const parsed = readStoreJsonStrict(getSettingsPaths());
+    if (parsed === undefined) return CANONICAL_DEFAULT_SETTINGS;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('[DATA_INTEGRITY_ERROR] platform-settings.json does not contain a JSON object.');
+    return { ...CANONICAL_DEFAULT_SETTINGS, ...(parsed as Partial<PlatformSettings>) };
+  }
   const paths = getSettingsPaths();
   for (const p of paths) {
     try {

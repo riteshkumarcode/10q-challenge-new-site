@@ -1,37 +1,40 @@
+// Homepage "Why 10Q Challenge" items. Each describes a capability that exists in the
+// student platform today (classroom video lessons, CBT test runner with scorecard,
+// subject → chapter → topic courses, dashboard doubts, notes and progress pages).
 export const featuresData = [
   {
     id: 1,
     icon: "video",
-    title: "Live + Recorded Classes with India's Best Mentors",
-    description: "Learn directly from IITians and BITS graduates who know what it takes to get there. Real-time Q&A, concept clarity, and learning feedback — every session.",
+    title: "Recorded Video Lessons",
+    description: "Topic-wise video lessons inside your course classroom, so you can learn at your own pace and revisit a concept whenever you need to.",
     bgColor: "bg-blue-50 text-blue-600"
   },
   {
     id: 2,
     icon: "bookmark",
-    title: "AI-Powered Mock Tests & Analytics",
-    description: "Stop guessing your performance, measure it. Our adaptive test engine tracks your weak areas, predicts your percentile, and personalizes your next step.",
+    title: "Exam-Style Mock Tests",
+    description: "Timed, computer-based tests with question navigation and mark-for-review, followed by a scorecard showing your score, percentage and time taken.",
     bgColor: "bg-amber-50 text-amber-600"
   },
   {
     id: 3,
     icon: "note",
     title: "Structured Course for Every Stage",
-    description: "Whether you're starting your prep or revising for the final stretch — we've got you covered. Full syllabus coverage + crash courses + daily practice drills.",
+    description: "Courses are organised subject → chapter → topic, so you always know what to study next — whether you are starting out or revising.",
     bgColor: "bg-emerald-50 text-emerald-600"
   },
   {
     id: 4,
-    icon: "chart",
-    title: "Constant Doubt Solving & Mentorship",
-    description: "Never get stuck again. Ask doubts anytime, get detailed solutions, and access mentors who actually care about your progress.",
+    icon: "users",
+    title: "Doubt Support",
+    description: "Raise doubts from your student dashboard and follow the replies in one place, alongside your course.",
     bgColor: "bg-purple-50 text-purple-600"
   },
   {
     id: 5,
-    icon: "users",
-    title: "Student Community & Motivation Booster",
-    description: "Join a community that's eager to win. Weekly challenges, live discussions, and a support system that keeps you accountable and inspired.",
+    icon: "chart",
+    title: "Notes & Progress Tracking",
+    description: "Keep personal notes next to your lessons and track lesson completion and test history from your dashboard.",
     bgColor: "bg-rose-50 text-rose-600"
   }
 ];

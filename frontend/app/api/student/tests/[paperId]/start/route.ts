@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getTestSeriesById } from '@/lib/db/test-series';
-import { createTestAttempt, getAttemptsForStudent } from '@/lib/db/test-attempts';
+import { createTestAttempt, getAttemptsForStudent, getActiveAttemptForStudent } from '@/lib/db/test-attempts';
 import { requireAuth } from '@/lib/auth/serverAuth';
+import { hasPermission } from '@/lib/auth/permissions';
+import { decideTestStartAccess } from '@/lib/commerce/products';
 
 export const dynamic = 'force-dynamic';
 
@@ -68,6 +70,30 @@ export async function POST(
       }
     }
 
+    // Paid-test entitlement (server-side only: price from the test-series store, entitlement from
+    // commerce.enrollments, staff status from the session's role). Free papers stay open to any
+    // signed-in user; paid papers need a verified purchase or a Super Admin complimentary grant.
+    const access = await decideTestStartAccess(
+      auth.user as any,
+      paper,
+      hasPermission((auth.user as any).adminRole, 'TEST_SERIES', 'update')
+    );
+    // Resuming an attempt that is already IN_PROGRESS grants no new access (it was started while
+    // the student was entitled or before enforcement); it is returned by the idempotent create below.
+    const resumable = !access.allowed && !!getActiveAttemptForStudent(auth.user.id, paperId);
+    if (!access.allowed && !resumable) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'PURCHASE_REQUIRED',
+          message: 'This is a paid test series. Purchase it to start an attempt.',
+          price: access.price,
+          productKey: access.productKey,
+        },
+        { status: 402 }
+      );
+    }
+
     // Attempt Limits Enforcement
     const studentAttempts = getAttemptsForStudent(auth.user.id);
     const completedAttemptsCount = studentAttempts.filter(
@@ -105,6 +131,7 @@ export async function POST(
       studentId: auth.user.id,
       studentName: auth.user.fullName,
       studentEmail: auth.user.email,
+      studentUuid: auth.user.publicId ?? null,
       paperId: paper.id,
       paperTitle: paper.title,
       examTag: paper.examTag || 'BITSAT',

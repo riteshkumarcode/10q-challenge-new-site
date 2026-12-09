@@ -1,0 +1,200 @@
+{
+  "approvedOn": "2026-12-04",
+  "approvedIn": "Phase 3.1A owner review (Phase 3.1B instruction: deactivate 21 identified test administrators)",
+  "sourceLoginDbSha256": "52053bdf56aa4ae6d374117d13bd6aa55cd24449e6aff38da86d08db84b6e008",
+  "protectedIds": [
+    26
+  ],
+  "note": "emailSha256 = sha256(lower(trim(email))). Every entry must match exactly or the operation refuses.",
+  "accounts": [
+    {
+      "id": 1,
+      "emailSha256": "d92c0567897cbb1ffe6f8796bc11dbb4b87594c62c3874e6153a6064bc00fb9c",
+      "emailShape": "l***.admin.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Platform Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-17T22:23:28.731Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 3,
+      "emailSha256": "79ed1175ea489c818cf0c4745725c6893a7581bd5c3eb04970410c26821b3483",
+      "emailShape": "l***.admin.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Platform Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-17T22:27:08.366Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 5,
+      "emailSha256": "53c8331da84f5d061fb0167638f5c036c81dca1a85a4599abb42acb1c4d9f985",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-17T22:32:54.694Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 7,
+      "emailSha256": "0384a04f142e3d96161d4b544635bcf5e7d576099b8a902648de11b6787b09d3",
+      "emailShape": "t***.admin@10qchallenge.in",
+      "fullName": "Master Admin",
+      "role": "ADMIN",
+      "createdAt": "2026-11-17T22:36:48.040Z",
+      "classification": "TEST_QA_AUTOMATION"
+    },
+    {
+      "id": 10,
+      "emailSha256": "b325b90ebb8f431c01f9c55518221973fb455a8f67297561a63b895c4cef23ee",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T08:12:23.010Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 12,
+      "emailSha256": "d7aed1255addc9df4ae053b5f06dcff5a19fd332ba3f08916ebe3cf54e6c3968",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T08:24:41.495Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 14,
+      "emailSha256": "e8e303ae6b2b88470260590ba0d0bf11a557dc07b4ef0ef0863dad09e1852e26",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T10:49:36.838Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 16,
+      "emailSha256": "cebffa00815661285e92b7196a613b3a682f59b40afd52fd4adc3506b64326ab",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T10:55:22.031Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 18,
+      "emailSha256": "f5ff9fe3eef9fee244d5bd83f51e8d2c0142a4bff7940e0f84cf118ba8f7903c",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T11:02:04.690Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 20,
+      "emailSha256": "27f3eb4be6b6d5a4ad6d9aad68c718358af5ac26877ae86d36b9eaa437b015e6",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T14:17:08.796Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 22,
+      "emailSha256": "5b5c6e33c2685129bd837ca0841bb1ed1fb84d24c7be7fac44e444cba3724e17",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T14:27:12.972Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 24,
+      "emailSha256": "a7ad4f2efaa859e5d75c69d7961a408446f12d95187237cbe42881473ca085c5",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T14:32:25.941Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 27,
+      "emailSha256": "4a647cc1bc581e4ad60e2c67360a2f846714ba1722ca7f3386ac184c11384e98",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T14:36:30.651Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 29,
+      "emailSha256": "6fa656126c2c5a1b973822688e8bccb96becac32d5e0847e88657ac3ebb4ac62",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T14:43:35.174Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 31,
+      "emailSha256": "e776869dbaca94414753dc38b998007ebbeaeef0e990ded0142a99a1ed071103",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T14:56:09.299Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 33,
+      "emailSha256": "b503f4357f71cd68fbe0d7479b9f9e058a11c3159cb71b0a5f1ee5bfed98f85a",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T15:10:36.277Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 36,
+      "emailSha256": "eec46d7b6ec6df7383aa4dae972a25a9d1f196ec02e91eb830696deb91a0f80d",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T15:22:48.768Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 38,
+      "emailSha256": "c8ff3f85eff0869abc0d71d1dd56bd5635e8c5abd2ce1afab017490c38476ebf",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T15:35:13.939Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 40,
+      "emailSha256": "fd1f5371acda83dab560579adfe78cf2f041a8b55b7f520518b696fae363b46a",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T15:52:08.717Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 42,
+      "emailSha256": "7b822bd297434e8081d3ce16ae5600d5451099920870a0d721328ec0dd016662",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T18:04:31.249Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    },
+    {
+      "id": 44,
+      "emailSha256": "592224245a1513168824f62d4aba42a9804e51619fb3daa9ae27bb62c03ab4bc",
+      "emailShape": "a***.<timestamp>@10qchallenge.in",
+      "fullName": "Lead Administrator",
+      "role": "ADMIN",
+      "createdAt": "2026-11-18T18:32:25.227Z",
+      "classification": "TEST_AUTOMATED_RUN"
+    }
+  ]
+}

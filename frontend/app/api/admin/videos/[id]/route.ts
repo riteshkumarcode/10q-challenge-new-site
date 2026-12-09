@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getVideoById, updateVideo, deleteVideo, validateVideoHierarchy, validateVideoProviderSecurity, extractProviderVideoId } from '@/lib/db/videos';
 import { requireAdmin } from '@/lib/auth/serverAuth';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +26,7 @@ export async function GET(
   return NextResponse.json({ success: true, data: video });
 }
 
-export async function PUT(
+async function PUT_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -111,7 +113,7 @@ export async function PUT(
   }
 }
 
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -136,3 +138,7 @@ export async function DELETE(
 
   return NextResponse.json({ success: true, message: `Video #${videoId} deleted successfully.` });
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const PUT = withAudit({ module: 'VIDEOS', action: 'UPDATE_VIDEO', entityType: 'video', operation: 'update', load: auditLoaders.video }, PUT_handler);
+export const DELETE = withAudit({ module: 'VIDEOS', action: 'DELETE_VIDEO', entityType: 'video', operation: 'delete', load: auditLoaders.video, recycle: 'video' }, DELETE_handler);

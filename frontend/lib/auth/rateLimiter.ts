@@ -70,3 +70,21 @@ export function clearRateLimit(key: string): void {
     console.error('[RateLimiter Reset Error]', err);
   }
 }
+
+/**
+ * R6: count this request AND decide in one step (for throttles on successful actions, e.g. doubt
+ * creation, document streaming, registration). checkRateLimit() alone never increments, so a
+ * check-only throttle could never trigger. On a rate-limit store error the request is allowed and
+ * the error is logged (availability for students; login/reset keep their own fail paths).
+ */
+export function consumeRateLimit(key: string, maxAttempts: number, windowMs: number): RateLimitResult {
+  try {
+    const r = AuthDb.consumeRateLimit(key, windowMs);
+    const retryAfterSeconds = Math.max(1, Math.ceil((r.expiresAt - Date.now()) / 1000));
+    if (r.points > maxAttempts) return { allowed: false, remaining: 0, retryAfterSeconds };
+    return { allowed: true, remaining: Math.max(0, maxAttempts - r.points), retryAfterSeconds: 0 };
+  } catch (err) {
+    console.error('[RateLimiter Consume Error]', err);
+    return { allowed: true, remaining: maxAttempts, retryAfterSeconds: 0 };
+  }
+}

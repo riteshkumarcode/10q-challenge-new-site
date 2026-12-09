@@ -1,11 +1,7 @@
-import React from 'react';
-import PublicBlogDetail from '@/components/blog/PublicBlogDetail';
+import { permanentRedirect } from 'next/navigation';
 
-interface PageProps {
-  params: Promise<{ slug: string }>;
-}
-
-export default async function BlogDetailAliasPage({ params }: PageProps) {
+// Obsolete duplicate URL — permanently redirects to the canonical /blog/[slug].
+export default async function LegacyBlogDetailRedirect({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  return <PublicBlogDetail slug={slug} />;
+  permanentRedirect(`/blog/${encodeURIComponent(slug)}`);
 }

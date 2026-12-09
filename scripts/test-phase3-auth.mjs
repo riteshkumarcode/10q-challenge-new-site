@@ -1,6 +1,10 @@
 // 10Q Challenge LMS — Phase 3 Authentication & Access Control Verification Suite
 // Tests all 12 required security and functional scenarios
 
+// Phase 3.1C: run on a throw-away login database (never database/10q_auth_dev.db) with generated passwords.
+// This side-effect import is evaluated before the auth modules imported below.
+import './lib/use-temporary-auth-db.js';
+import { generateTestPassword } from './lib/test-credentials.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -65,7 +69,7 @@ async function runTestSuite() {
   const initialAdminCount = AuthDb.countAdmins();
 
   const adminEmail = `lead.admin.${Date.now()}@10qchallenge.in`;
-  const adminHash = await hashPassword('AdminPass2026!');
+  const adminHash = await hashPassword(generateTestPassword('Adm'));
   const adminUser = AuthDb.createUser({
     fullName: 'Lead Platform Administrator',
     email: adminEmail,
@@ -86,7 +90,7 @@ async function runTestSuite() {
   // --------------------------------------------------------------------------
   console.log('\n--- TEST GROUP 3: Registration & Duplicate Email Handling ---');
   const studentEmail = `student.test.${Date.now()}@example.com`;
-  const studentHash = await hashPassword('StudentPass2026!');
+  const studentHash = await hashPassword(generateTestPassword('Stu'));
 
   const studentUser = AuthDb.createUser({
     fullName: 'Aarav Student',

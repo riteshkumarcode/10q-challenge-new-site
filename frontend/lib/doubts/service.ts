@@ -1,6 +1,5 @@
-import fs from 'fs';
-import path from 'path';
 import { getCommerceDb } from '@/lib/commerce/db';
+import { LearningProgressService } from '@/lib/learning/progress-service';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import {
   DoubtRecord,
@@ -11,49 +10,7 @@ import {
   ReplyVisibility,
   DoubtAttachmentItem,
 } from './types';
-
-function getDoubtDataPaths(): string[] {
-  const cwd = process.cwd();
-  const persistentDir = process.env.DATA_STORE_DIR;
-  const candidates = [
-    ...(persistentDir
-      ? [
-          path.join(persistentDir, 'data', 'doubts.json'),
-          path.join(persistentDir, 'doubts.json'),
-        ]
-      : []),
-    path.join(cwd, 'data', 'doubts.json'),
-    path.join(cwd, 'frontend', 'data', 'doubts.json'),
-  ];
-  const uniqueDirs = new Set<string>();
-  const validPaths: string[] = [];
-  for (const p of candidates) {
-    const dir = path.dirname(p);
-    if (!uniqueDirs.has(dir) && fs.existsSync(dir)) {
-      uniqueDirs.add(dir);
-      validPaths.push(p);
-    }
-  }
-  if (validPaths.length === 0) {
-    const fallback = path.join(cwd, 'data', 'doubts.json');
-    const dir = path.dirname(fallback);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    validPaths.push(fallback);
-  }
-  return validPaths;
-}
-
-function syncToFile(doubts: any[]): void {
-  const json = JSON.stringify(doubts, null, 2);
-  const paths = getDoubtDataPaths();
-  for (const p of paths) {
-    try {
-      const dir = path.dirname(p);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(p, json, 'utf-8');
-    } catch {}
-  }
-}
+import { resolveStudentUuid } from '@/lib/identity/student-uuid';
 
 export class DoubtService {
   /**
@@ -86,6 +43,11 @@ export class DoubtService {
     const course = courses.find((c) => Number(c.id) === courseId);
     if (!course) {
       return { success: false, error: `Course #${courseId} does not exist.` };
+    }
+    // Doubts reach faculty / support staff: only students with a current entitlement to the course
+    // may raise them (same access rule as the classroom).
+    if (!(await LearningProgressService.isStudentEligibleForCourse(userId, courseId))) {
+      return { success: false, error: 'You need active access to this course to ask a doubt.' };
     }
 
     const title = (payload.title || '').trim();
@@ -144,7 +106,7 @@ export class DoubtService {
         video_timestamp_minutes, document_id,
         title, description,
         status, priority,
-        created_at, updated_at
+        created_at, updated_at, student_uuid
       ) VALUES (
         $1, $2, $3,
         $4, $5,
@@ -155,7 +117,7 @@ export class DoubtService {
         $14, $15,
         $16, $17,
         'OPEN', 'NORMAL',
-        NOW(), NOW()
+        NOW(), NOW(), $18
       ) RETURNING *;`,
       [
         userId,
@@ -175,6 +137,7 @@ export class DoubtService {
         payload.documentId || null,
         title,
         description,
+        resolveStudentUuid(userId), // Phase 4.3 (D-13): permanent student UUID
       ]
     );
 
@@ -198,32 +161,11 @@ export class DoubtService {
       );
     }
 
-    // Mirror to legacy file store
-    try {
-      const allRes = await db.query(
-        `SELECT id, student_id, student_name, student_email, course_id, course_title,
-                lesson_title, subject_name, title, description, video_timestamp_minutes,
-                status, assigned_faculty_name, created_at, resolved_at
-         FROM learning.student_doubts ORDER BY id ASC;`
-      );
-      const legacyList = allRes.rows.map((r: any) => ({
-        id: Number(r.id),
-        studentId: Number(r.student_id),
-        studentName: r.student_name,
-        studentEmail: r.student_email,
-        courseId: Number(r.course_id),
-        courseTitle: r.course_title,
-        lessonTitle: r.lesson_title,
-        subject: r.subject_name,
-        queryText: r.description,
-        timestampMinutes: r.video_timestamp_minutes,
-        status: r.status === 'RESOLVED' ? 'RESOLVED' : 'PENDING',
-        facultyName: r.assigned_faculty_name,
-        createdAt: r.created_at,
-        solvedAt: r.resolved_at,
-      }));
-      syncToFile(legacyList);
-    } catch {}
+    // R3 (Student LMS completion): the former "mirror to legacy file store" rewrote doubts.json
+    // from learning.student_doubts on every new doubt, which DESTROYED the historical doubts that
+    // exist only in doubts.json. learning.student_doubts is authoritative; doubts.json is historical
+    // evidence and is never written by the application. Import of the JSON-only doubts is a
+    // separate owner-approved step (scripts/plan-doubt-import.js, dry run only).
 
     return { success: true, doubt: createdDoubt };
   }
@@ -649,6 +591,9 @@ export class DoubtService {
          WHERE id = $2;`,
         [authorDetails.fullName || 'Academic Faculty', doubtId]
       );
+      // Phase 3.17: notify the student (deduplicated per reply; internal notes never notify).
+      const { notifyDoubtResponse } = await import('@/lib/email/journeys');
+      await notifyDoubtResponse(doubtId, replyRes.rows[0].id);
     } else {
       await db.query(
         `UPDATE learning.student_doubts SET updated_at = NOW() WHERE id = $1;`,

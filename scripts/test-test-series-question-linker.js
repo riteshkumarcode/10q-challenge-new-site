@@ -9,6 +9,12 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { DatabaseSync } = require('node:sqlite');
+const ISO = require('./lib/isolated-suite-env');
+// Authoritative protected-attempt baseline (13 attempts) — single source of truth.
+const { INVARIANTS } = require('./lib/invariants');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
+// Accounts seeded ONLY into the disposable sandbox SQLite.
+const CREDS_ADMIN = { email: TEST_CREDS.admin.email, password: TEST_CREDS.admin.password };
 
 const PORT = 3012;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
@@ -115,25 +121,27 @@ async function runQuestionLinkerTests() {
 
   // --- Phase 0: Baseline Verification of Existing 12 Attempts ---
   console.log('--- Phase 0: Baseline Verification of Existing 12 Attempts ---');
-  const attemptsPath = path.resolve(__dirname, '..', 'data', 'test-attempts.json');
-  assert(fs.existsSync(attemptsPath), 'data/test-attempts.json exists on disk');
+  // Isolation: the server and every file access below use a disposable sandbox copy.
+  const sandbox = await ISO.createIsolatedSuiteEnv({ name: 'linker', accounts: [{ ...CREDS_ADMIN, role: 'ADMIN', adminRole: 'SUPER_ADMIN' }] });
+  const attemptsPath = path.join(sandbox.dataDir, 'test-attempts.json');
+  assert(fs.existsSync(attemptsPath), 'sandbox copy of data/test-attempts.json exists');
   const initialAttemptsHash = hashFile(attemptsPath);
   console.log(`  [BASELINE] Initial attempts SHA-256: ${initialAttemptsHash}`);
   assert(
-    initialAttemptsHash === '8139ace4cf76a13bcb2b8dace913c1cd07de7dc54ddbc632d95e7c8e244b411e',
+    initialAttemptsHash === INVARIANTS.AUTHORITATIVE_ATTEMPTS_HASH,
     'Initial attempts SHA-256 matches canonical protected baseline exactly'
   );
 
   const initialAttempts = JSON.parse(fs.readFileSync(attemptsPath, 'utf-8'));
-  assert(initialAttempts.length === 12, 'Exactly 12 baseline attempts found');
+  assert(initialAttempts.length === INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT, `Exactly ${INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT} baseline attempts found`);
   const completedAtt = initialAttempts.find((a) => a.status === 'COMPLETED');
   assert(completedAtt && completedAtt.result.finalScore === 6, 'Completed attempt #11 score strictly 6/15');
 
   // Launch test server
   console.log(`\nStarting test server on port ${PORT}...`);
-  const serverProcess = spawn('node', ['server.js'], {
-    cwd: path.resolve(__dirname, '..'),
-    env: { ...process.env, PORT: String(PORT), NODE_ENV: 'test' },
+  const serverProcess = spawn('node', [sandbox.serverEntry], {
+    cwd: sandbox.runtimeCwd,
+    env: { ...sandbox.env, PORT: String(PORT), NODE_ENV: 'development' }, // dev server from the sandbox cwd (the production server cannot run from another cwd on Windows)
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
@@ -147,7 +155,7 @@ async function runQuestionLinkerTests() {
 
   // Wait for server readiness
   let serverReady = false;
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 200; i++) { // dev server first compile can take a minute
     await wait(500);
     const probe = await httpProbe(`${BASE_URL}/api/auth/me`);
     if (probe.status === 401 || probe.status === 200) {
@@ -181,10 +189,7 @@ async function runQuestionLinkerTests() {
     const loginProbe = await httpProbe(`${BASE_URL}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: 'admin@10qchallenge.in',
-        password: 'AdminPass2026!',
-      }),
+      body: JSON.stringify(CREDS_ADMIN),
     });
 
     assert(loginProbe.status === 200, 'Admin login succeeded');
@@ -315,7 +320,7 @@ async function runQuestionLinkerTests() {
 
     // --- Phase 5: SQLite Admin Activity Audit Log ---
     console.log('\n--- Phase 5: Admin Activity Audit Log Verification ---');
-    const authDbPath = path.resolve(__dirname, '..', 'database', '10q_auth_dev.db');
+    const authDbPath = sandbox.authDbPath;
     const authDb = new DatabaseSync(authDbPath, { readOnly: true });
     const recentLogs = authDb
       .prepare(
@@ -336,12 +341,12 @@ async function runQuestionLinkerTests() {
       'Final test-attempts.json SHA-256 is 100% IDENTICAL to baseline hash'
     );
     assert(
-      finalHash === '8139ace4cf76a13bcb2b8dace913c1cd07de7dc54ddbc632d95e7c8e244b411e',
-      'Baseline SHA-256 remains strictly 8139ace4cf76a13bcb2b8dace913c1cd07de7dc54ddbc632d95e7c8e244b411e'
+      finalHash === INVARIANTS.AUTHORITATIVE_ATTEMPTS_HASH,
+      'Baseline SHA-256 remains the authoritative hash'
     );
 
     const finalAttempts = JSON.parse(fs.readFileSync(attemptsPath, 'utf-8'));
-    assert(finalAttempts.length === 12, 'All 12 attempts intact');
+    assert(finalAttempts.length === INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT, `All ${INVARIANTS.AUTHORITATIVE_ATTEMPTS_COUNT} attempts intact`);
     const finalComp = finalAttempts.find((a) => a.status === 'COMPLETED');
     assert(finalComp.result.finalScore === 6, 'Completed attempt score remains strictly 6/15');
   } finally {
@@ -349,6 +354,7 @@ async function runQuestionLinkerTests() {
     console.log('\nStopping test server...');
     serverProcess.kill('SIGTERM');
     await wait(1000);
+    sandbox.cleanup();
   }
 
   console.log('\n================================================================');

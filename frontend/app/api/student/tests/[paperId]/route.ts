@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getTestSeriesById } from '@/lib/db/test-series';
 import { requireAuth } from '@/lib/auth/serverAuth';
+import { hasPermission } from '@/lib/auth/permissions';
+import { decideTestStartAccess, hasProductEntitlement, testPaperPrice, testSeriesProductKey } from '@/lib/commerce/products';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,6 +34,15 @@ export async function GET(
       );
     }
 
+    const price = testPaperPrice(test);
+    const decision = await decideTestStartAccess(auth.user as any, test, hasPermission((auth.user as any).adminRole, 'TEST_SERIES', 'update'));
+    const access = {
+      isFree: price <= 0,
+      purchased: price > 0 ? await hasProductEntitlement(auth.user.id, testSeriesProductKey(test.id)) : false,
+      canStart: decision.allowed,
+      productKey: price > 0 ? testSeriesProductKey(test.id) : null,
+    };
+
     // Return student-safe test paper metadata without answer keys
     const sanitized = {
       id: test.id,
@@ -61,6 +72,7 @@ export async function GET(
       startDate: test.startDate,
       endDate: test.endDate,
       createdAt: test.createdAt,
+      access,
     };
 
     return NextResponse.json({

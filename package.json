@@ -2,6 +2,9 @@
   "name": "10q-challenge-root",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": ">=24.0.0 <25"
+  },
   "scripts": {
     "postinstall": "cd frontend && npm install --include=dev",
     "build": "cd frontend && npm run build && cd .. && node scripts/sync-build.js",

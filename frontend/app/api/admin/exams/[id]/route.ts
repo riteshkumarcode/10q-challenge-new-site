@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getExamBySlugOrId, updateExam, deleteExam } from '@/lib/db/exams';
 import { requireAdmin } from '@/lib/auth/serverAuth';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,7 +35,7 @@ export async function GET(
   }
 }
 
-export async function PUT(
+async function PUT_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -70,7 +72,7 @@ export async function PUT(
   }
 }
 
-export async function DELETE(
+async function DELETE_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -109,3 +111,7 @@ export async function DELETE(
     return NextResponse.json({ success: false, error: error?.message || 'Failed to delete exam.' }, { status: 500 });
   }
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const PUT = withAudit({ module: 'EXAMS', action: 'UPDATE_EXAM', entityType: 'exam', operation: 'update', load: auditLoaders.exam }, PUT_handler);
+export const DELETE = withAudit({ module: 'EXAMS', action: 'DELETE_EXAM', entityType: 'exam', operation: 'delete', load: auditLoaders.exam, recycle: 'exam' }, DELETE_handler);

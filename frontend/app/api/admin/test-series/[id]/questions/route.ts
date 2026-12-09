@@ -13,6 +13,8 @@ import { readCoursesFromDb } from '@/lib/db/courses';
 import { readTopicsFromDb } from '@/lib/db/topics';
 import { requireAdmin } from '@/lib/auth/serverAuth';
 import { AuthDb } from '@/lib/auth/database';
+import { withAudit } from '@/lib/admin/with-audit';
+import { auditLoaders } from '@/lib/admin/audit-loaders';
 
 export const dynamic = 'force-dynamic';
 
@@ -206,7 +208,7 @@ export async function GET(
   });
 }
 
-export async function PUT(
+async function PUT_handler(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
@@ -324,9 +326,13 @@ export async function PUT(
 }
 
 // Support POST as well for environments or clients that send POST
-export async function POST(
+async function POST_handler(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   return PUT(req, context);
 }
+
+// Detailed change audit (before/after/result) and recycle bin on delete: lib/admin/with-audit.ts
+export const PUT = withAudit({ module: 'TEST_SERIES', action: 'LINK_TEST_QUESTIONS', entityType: 'test_series', operation: 'update', load: auditLoaders.testSeries }, PUT_handler);
+export const POST = withAudit({ module: 'TEST_SERIES', action: 'LINK_TEST_QUESTIONS', entityType: 'test_series', operation: 'update', load: auditLoaders.testSeries }, POST_handler);

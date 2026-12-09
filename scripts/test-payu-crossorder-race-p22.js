@@ -104,7 +104,11 @@ function removeRoot() { if (root) { try { fs.rmSync(root, { recursive: true, for
   // Apply the commerce + learning migrations directly (simple-query protocol, multi-statement).
   const mig = new Client({ connectionString: url });
   await mig.connect();
-  for (const f of ['commerce/01_init_commerce_schema.sql', 'commerce/02_settlement_procedure.sql', 'commerce/03_orders_coupons_settlement_schema.sql', 'commerce/04_invoices_schema.sql', 'learning/01_init_learning_schema.sql', 'learning/02_doubts_and_notes_schema.sql']) {
+  for (const f of ['commerce/01_init_commerce_schema.sql', 'commerce/02_settlement_procedure.sql', 'commerce/03_orders_coupons_settlement_schema.sql', 'commerce/04_invoices_schema.sql', 'learning/01_init_learning_schema.sql', 'learning/02_doubts_and_notes_schema.sql',
+    // registry versions 07-09 (enrolment corrections, entitlement lifecycle, order lifecycle), in registry order
+    'commerce/05_enrolment_corrections.sql', 'commerce/06_entitlement_lifecycle.sql', 'commerce/07_order_lifecycle.sql',
+    // Phase 4.3: registry version 10_student_uuid (OrderService now writes orders.student_uuid)
+    'commerce/08_student_uuid.sql']) {
     await mig.query(fs.readFileSync(path.join(frontendDir, '..', 'migrations', f), 'utf8'));
   }
   await mig.end();

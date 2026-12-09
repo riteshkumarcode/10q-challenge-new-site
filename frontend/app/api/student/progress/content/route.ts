@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/serverAuth';
-import { checkRateLimit } from '@/lib/auth/rateLimiter';
+import { consumeRateLimit } from '@/lib/auth/rateLimiter';
 import { LearningProgressService } from '@/lib/learning/progress-service';
+import { checkContentInCourse, videoProgressIdentifiers } from '@/lib/learning/content-binding';
+import { evaluateVideoCompletion } from '@/lib/learning/video-watch';
+import { getCommerceDb } from '@/lib/commerce/db';
 import { LearningContentType, ContentProgressStatus } from '@/lib/learning/types';
 
 export const dynamic = 'force-dynamic';
@@ -83,7 +86,7 @@ export async function POST(req: NextRequest) {
   }
 
   // 4. Rate limiting: 60 mutations per minute
-  const rateLimit = checkRateLimit(`progress_content_mut_${auth.user.id}`, 60, 60 * 1000);
+  const rateLimit = consumeRateLimit(`progress_content_mut_${auth.user.id}`, 60, 60 * 1000);
   if (!rateLimit.allowed) {
     return NextResponse.json(
       {
@@ -111,6 +114,34 @@ export async function POST(req: NextRequest) {
       },
       { status: 403 }
     );
+  }
+
+  // R10: the content must belong to this course (Chapter Master id binding).
+  const binding = checkContentInCourse(contentType as 'VIDEO' | 'PDF', contentIdentifier.trim(), numericCourseId);
+  if (!binding.ok) {
+    return NextResponse.json({ success: false, error: binding.error, code: binding.code }, { status: binding.status });
+  }
+
+  // R8: video completion is decided by the server (see lib/learning/content-binding.ts).
+  if (contentType === 'VIDEO' && status === 'COMPLETED') {
+    const db = await getCommerceDb();
+    const row = (await db.query(
+      `SELECT status, created_at FROM learning.student_content_progress WHERE user_id = $1 AND content_type = 'VIDEO' AND content_identifier = ANY($2::text[]) ORDER BY created_at ASC LIMIT 1`,
+      [auth.user.id, videoProgressIdentifiers(binding.item)]
+    )).rows[0];
+    if (!row) {
+      return NextResponse.json({ success: false, code: 'VIDEO_NOT_STARTED', error: 'Play the video before marking it as watched.' }, { status: 409 });
+    }
+    if (row.status !== 'COMPLETED') {
+      // Phase 3.18: unique, server-observed playback coverage against the configured policy.
+      const ev = await evaluateVideoCompletion(auth.user.id, binding.item, binding.durationSeconds);
+      if (!ev.eligible) {
+        return NextResponse.json(
+          { success: false, code: 'COMPLETION_TOO_EARLY', error: 'Keep watching: this video cannot be marked as watched yet.', secondsRemaining: ev.secondsRemaining, watchedSeconds: ev.watchedSeconds, requiredSeconds: ev.requiredSeconds },
+          { status: 409 }
+        );
+      }
+    }
   }
 
   try {

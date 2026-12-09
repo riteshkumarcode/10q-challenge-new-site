@@ -46,6 +46,8 @@ interface AttemptMetrics {
   inProgressCount: number;
   avgScore: number;
   topScore: number;
+  staffAttemptsExcluded?: number;
+  testDataAttemptsExcluded?: number;
 }
 
 export default function AdminAttemptedTestsPage() {
@@ -58,6 +60,7 @@ export default function AdminAttemptedTestsPage() {
     topScore: 0,
   });
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [examFilter, setExamFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -70,13 +73,16 @@ export default function AdminAttemptedTestsPage() {
   const fetchAttempts = async () => {
     setIsLoading(true);
     try {
+      setLoadError(null);
       const res = await apiClient('/api/admin/attempted-tests');
-      if (res.ok) {
-        const j = await res.json();
-        if (j.success && Array.isArray(j.data)) {
-          setAttempts(j.data);
-          if (j.metrics) setMetrics(j.metrics);
-        }
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.success && Array.isArray(j.data)) {
+        setAttempts(j.data);
+        if (j.metrics) setMetrics(j.metrics);
+      } else {
+        // Never present an unreadable attempt store as "no attempts".
+        setAttempts([]);
+        setLoadError(j.error || 'Test attempts could not be loaded.');
       }
     } catch (err) {
       console.error('[AdminAttemptedTests] Error fetching attempts:', err);
@@ -130,6 +136,11 @@ export default function AdminAttemptedTestsPage() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
+      {loadError && (
+        <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
+          Test attempts are unavailable: {loadError}
+        </div>
+      )}
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -158,7 +169,7 @@ export default function AdminAttemptedTestsPage() {
       {/* KPI Stats Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-          <p className="text-[11px] font-black uppercase text-slate-400">Total Attempts</p>
+          <p className="text-[11px] font-black uppercase text-slate-400">Student Attempts</p>
           <p className="text-2xl font-black text-slate-900 mt-1">{metrics.total}</p>
         </div>
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
@@ -176,6 +187,16 @@ export default function AdminAttemptedTestsPage() {
           </p>
         </div>
       </div>
+      {(metrics.staffAttemptsExcluded ?? 0) > 0 && (
+        <p className="text-xs text-slate-500">
+          Statistics cover student accounts only. {metrics.staffAttemptsExcluded} attempt(s) by admin accounts are excluded from these figures but remain in the list below and are preserved unchanged.
+        </p>
+      )}
+      {(metrics.testDataAttemptsExcluded ?? 0) > 0 && (
+        <p className="text-xs text-slate-500">
+          {metrics.testDataAttemptsExcluded} attempt(s) by designated test accounts are excluded from these figures but remain in the list below and are preserved unchanged.
+        </p>
+      )}
 
       {/* Filter and Search Bar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center gap-3">

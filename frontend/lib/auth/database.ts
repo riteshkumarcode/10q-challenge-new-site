@@ -1,7 +1,10 @@
+import { uuidv7, isUuidV7 } from '../identity/uuidv7';
 import path from 'path';
 import fs from 'fs';
 import { createRequire } from 'module';
 import { assertSafeDatabaseTarget } from '../db-guard';
+import { isAdminRole } from './permissions';
+import { assertLoginDbNotQuarantined } from '../db-quarantine';
 
 export interface UserEntity {
   id: number;
@@ -10,8 +13,18 @@ export interface UserEntity {
   mobileNumber?: string | null;
   passwordHash: string;
   role: 'ADMIN' | 'STUDENT' | 'FACULTY';
+  /** Administrator permission role (lib/auth/permissions.ts); null for non-admins. */
+  adminRole?: string | null;
   targetExam?: string | null;
   isActive: boolean;
+  /**
+   * Phase 3.1D credential status. null = normal. 'RESET_REQUIRED' / 'COMPROMISED' block password
+   * login and invalidate every session until the password is reset (lib/auth/credential-status.ts).
+   */
+  credentialStatus?: string | null;
+  passwordChangedAt?: string | null;
+  /** Permanent public identity (UUIDv7); NULL until assigned (new accounts after the auth migration). */
+  publicId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -98,6 +111,10 @@ function getSqliteDb() {
 
     const baseDir = dataStoreDir ? path.resolve(dataStoreDir) : process.cwd();
     const dbDir = path.join(baseDir, 'database');
+
+    // Phase 3.1B: never fall back to a quarantined login database (checked before anything is
+    // created or opened; see lib/db-quarantine.ts).
+    assertLoginDbNotQuarantined(path.join(dbDir, '10q_auth_dev.db'));
 
     // Create database directory recursively when necessary
     if (!fs.existsSync(dbDir)) {
@@ -204,8 +221,134 @@ function getSqliteDb() {
     CREATE INDEX IF NOT EXISTS idx_logs_user ON admin_activity_logs(userId);
   `);
 
+  // ---- Phase 2 additive migration: admin sub-roles + append-only audit trail ----------
+  // users.adminRole holds the administrator's permission role (see lib/auth/permissions.ts);
+  // users.role stays 'ADMIN' for every administrator so existing admin gates are unchanged.
+  const userColumns = (db.prepare('PRAGMA table_info(users)').all() as any[]).map((c) => c.name);
+  if (!userColumns.includes('adminRole')) {
+    db.exec('ALTER TABLE users ADD COLUMN adminRole TEXT');
+  }
+  // Phase 3.1A safety: existing adminRole values are NEVER rewritten when the database opens.
+  // An administrator whose adminRole is NULL (pre-dates roles, or created without one) keeps
+  // NULL and therefore holds no admin permissions (hasPermission fails closed) until the owner
+  // assigns a role explicitly through an authorised, audited action: PUT /api/admin/roles, or
+  // scripts/assign-admin-role.js when no Super Admin exists. Silent elevation at startup removed.
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_logs_module_time ON admin_activity_logs(module, timestamp);
+    CREATE TRIGGER IF NOT EXISTS trg_admin_logs_no_update BEFORE UPDATE ON admin_activity_logs
+      BEGIN SELECT RAISE(ABORT, 'admin_activity_logs is append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_admin_logs_no_delete BEFORE DELETE ON admin_activity_logs
+      BEGIN SELECT RAISE(ABORT, 'admin_activity_logs is append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_admin_users_no_delete BEFORE DELETE ON users WHEN OLD.role = 'ADMIN'
+      BEGIN SELECT RAISE(ABORT, 'Administrator accounts are deactivated, not deleted (audit history must be preserved)'); END;
+  `);
+
+  // ---- Phase 2 additive migration: student invitations (bulk import) + e-mail provider checks ----
+  // Invitation tokens are never stored: only their SHA-256 hash. Tokens are single-use and expire.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS student_invitations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      userId INTEGER NOT NULL,
+      tokenHash TEXT NOT NULL UNIQUE,
+      expiresAt TEXT NOT NULL,
+      usedAt TEXT,
+      revokedAt TEXT,
+      createdAt TEXT NOT NULL,
+      createdBy INTEGER NOT NULL,
+      deliveryStatus TEXT NOT NULL DEFAULT 'PENDING',
+      deliveryError TEXT,
+      deliveryAttempts INTEGER NOT NULL DEFAULT 0,
+      lastDeliveryAt TEXT,
+      FOREIGN KEY (userId) REFERENCES users(id) ON DELETE RESTRICT
+    );
+    CREATE INDEX IF NOT EXISTS idx_invitations_user ON student_invitations(userId);
+    CREATE TABLE IF NOT EXISTS email_provider_checks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      provider TEXT NOT NULL,
+      configFingerprint TEXT NOT NULL,
+      status TEXT NOT NULL,
+      error TEXT,
+      checkedBy INTEGER NOT NULL,
+      checkedAt TEXT NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS trg_email_checks_no_update BEFORE UPDATE ON email_provider_checks
+      BEGIN SELECT RAISE(ABORT, 'email_provider_checks is append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_email_checks_no_delete BEFORE DELETE ON email_provider_checks
+      BEGIN SELECT RAISE(ABORT, 'email_provider_checks is append-only'); END;
+  `);
+
+  // ---- Phase 3.1D additive migration: credential compromise handling + password reset ----------
+  // credentialStatus NULL = normal; RESET_REQUIRED / COMPROMISED block password login and every
+  // session until a password reset (lib/auth/credential-status.ts). Columns are only ADDED; no
+  // existing value is rewritten when the database opens. Reset tokens are never stored: only their
+  // SHA-256 hash; they are single-use and expire (lib/auth/password-reset.ts).
+  const userCols31d = (db.prepare('PRAGMA table_info(users)').all() as any[]).map((c) => c.name);
+  for (const [col, ddl] of [
+    ['credentialStatus', 'ALTER TABLE users ADD COLUMN credentialStatus TEXT'],
+    ['credentialStatusReason', 'ALTER TABLE users ADD COLUMN credentialStatusReason TEXT'],
+    ['credentialStatusAt', 'ALTER TABLE users ADD COLUMN credentialStatusAt TEXT'],
+    ['passwordChangedAt', 'ALTER TABLE users ADD COLUMN passwordChangedAt TEXT'],
+  ] as const) {
+    if (!userCols31d.includes(col)) db.exec(ddl);
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      userId INTEGER NOT NULL,
+      tokenHash TEXT NOT NULL UNIQUE,
+      expiresAt TEXT NOT NULL,
+      usedAt TEXT,
+      revokedAt TEXT,
+      createdAt TEXT NOT NULL,
+      FOREIGN KEY (userId) REFERENCES users(id) ON DELETE RESTRICT
+    );
+    CREATE INDEX IF NOT EXISTS idx_reset_tokens_user ON password_reset_tokens(userId);
+    CREATE TRIGGER IF NOT EXISTS trg_reset_tokens_no_delete BEFORE DELETE ON password_reset_tokens
+      BEGIN SELECT RAISE(ABORT, 'password_reset_tokens is retained as audit evidence'); END;
+    CREATE TRIGGER IF NOT EXISTS trg_sessions_no_delete_31d BEFORE DELETE ON user_sessions
+      WHEN OLD.isRevoked = 1 AND OLD.userId IN (SELECT id FROM users WHERE credentialStatus IS NOT NULL)
+      BEGIN SELECT RAISE(ABORT, 'sessions of a compromised account are retained as evidence'); END;
+  `);
+
   sqliteDbInstance = db;
   return db;
+}
+
+// Phase 4.4 test seam: lets the UUID suite simulate generator failure / collisions. Refused in
+// production; the default is the real UUIDv7 generator.
+let publicIdFactory: () => string = () => uuidv7();
+export function __setPublicIdFactoryForTests(factory: (() => string) | null): void {
+  if (process.env.NODE_ENV === 'production') throw new Error('test seam not available in production');
+  publicIdFactory = factory ?? (() => uuidv7());
+}
+
+const columnCache = new WeakMap<object, Set<string>>();
+function usersHasColumn(db: any, col: string): boolean {
+  let cols = columnCache.get(db);
+  if (!cols || !cols.has(col)) {
+    cols = new Set((db.prepare("PRAGMA table_info('users')").all() as any[]).map((c) => String(c.name)));
+    columnCache.set(db, cols);
+  }
+  return cols.has(col);
+}
+
+function rowToUser(row: any): UserEntity {
+  return {
+    id: Number(row.id),
+    fullName: row.fullName,
+    email: row.email,
+    mobileNumber: row.mobileNumber,
+    passwordHash: row.passwordHash,
+    role: row.role as 'ADMIN' | 'STUDENT' | 'FACULTY',
+    adminRole: row.role === 'ADMIN' ? (row.adminRole ?? null) : null,
+    targetExam: row.targetExam,
+    isActive: Boolean(row.isActive),
+    credentialStatus: row.credentialStatus ?? null,
+    passwordChangedAt: row.passwordChangedAt ?? null,
+    publicId: row.publicId ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
 }
 
 export const AuthDb = {
@@ -215,18 +358,7 @@ export const AuthDb = {
     const stmt = db.prepare('SELECT * FROM users WHERE email = ? COLLATE NOCASE LIMIT 1');
     const row = stmt.get(email.trim().toLowerCase()) as any;
     if (!row) return null;
-    return {
-      id: Number(row.id),
-      fullName: row.fullName,
-      email: row.email,
-      mobileNumber: row.mobileNumber,
-      passwordHash: row.passwordHash,
-      role: row.role as 'ADMIN' | 'STUDENT' | 'FACULTY',
-      targetExam: row.targetExam,
-      isActive: Boolean(row.isActive),
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    };
+    return rowToUser(row);
   },
 
   findUserById(id: number): UserEntity | null {
@@ -234,18 +366,7 @@ export const AuthDb = {
     const stmt = db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
     const row = stmt.get(id) as any;
     if (!row) return null;
-    return {
-      id: Number(row.id),
-      fullName: row.fullName,
-      email: row.email,
-      mobileNumber: row.mobileNumber,
-      passwordHash: row.passwordHash,
-      role: row.role as 'ADMIN' | 'STUDENT' | 'FACULTY',
-      targetExam: row.targetExam,
-      isActive: Boolean(row.isActive),
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    };
+    return rowToUser(row);
   },
 
   getDb(): any {
@@ -271,6 +392,7 @@ export const AuthDb = {
   listUsers(options?: {
     role?: string;
     search?: string;
+    isActive?: boolean;
     limit?: number;
     offset?: number;
   }): { users: UserEntity[]; total: number } {
@@ -281,6 +403,11 @@ export const AuthDb = {
     if (options?.role && options.role !== 'ALL') {
       conditions.push('role = ?');
       params.push(options.role.toUpperCase());
+    }
+
+    if (typeof options?.isActive === 'boolean') {
+      conditions.push('isActive = ?');
+      params.push(options.isActive ? 1 : 0);
     }
 
     if (options?.search && options.search.trim()) {
@@ -301,20 +428,26 @@ export const AuthDb = {
     const queryStmt = db.prepare(querySql);
     const rows = queryStmt.all(...params, limit, offset) as any[];
 
-    const users: UserEntity[] = rows.map((row) => ({
-      id: Number(row.id),
-      fullName: row.fullName,
-      email: row.email,
-      mobileNumber: row.mobileNumber,
-      passwordHash: row.passwordHash,
-      role: row.role as 'ADMIN' | 'STUDENT' | 'FACULTY',
-      targetExam: row.targetExam,
-      isActive: Boolean(row.isActive),
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-    }));
+    const users: UserEntity[] = rows.map(rowToUser);
 
     return { users, total };
+  },
+
+  /**
+   * Phase 4.4: the publicId for an account about to be INSERTed by another module (bulk invitation
+   * import), under the same rules as createUser: null only when the column does not exist outside
+   * production; throws in production without the column, or when generation fails, so the caller's
+   * transaction rolls back and no account is created without its identity.
+   */
+  newAccountPublicId(): string | null {
+    const db = getSqliteDb();
+    if (!usersHasColumn(db, 'publicId')) {
+      if (process.env.NODE_ENV === 'production') throw new Error('users.publicId is missing: apply scripts/migrate-auth-lms.js (lms_01_account_identity); no account created');
+      return null;
+    }
+    const id = publicIdFactory();
+    if (!isUuidV7(id)) throw new Error('publicId generation failed; no account created');
+    return id;
   },
 
   countAdmins(): number {
@@ -330,27 +463,60 @@ export const AuthDb = {
     mobileNumber?: string | null;
     passwordHash: string;
     role: 'ADMIN' | 'STUDENT' | 'FACULTY';
+    adminRole?: string | null;
     targetExam?: string | null;
     isActive?: boolean;
   }): UserEntity {
     const db = getSqliteDb();
     const now = new Date().toISOString();
-    const stmt = db.prepare(`
-      INSERT INTO users (fullName, email, mobileNumber, passwordHash, role, targetExam, isActive, createdAt, updatedAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    // Never default an administrator to SUPER_ADMIN. Only an explicitly supplied, valid role is
+    // stored; a missing or unknown role is stored as NULL, which grants no admin permissions.
+    const adminRoleValue = user.role === 'ADMIN' && isAdminRole(user.adminRole) ? user.adminRole : null;
+    // Phase 4.4 (UUID, D-13 option A): the permanent public identity is written IN THE SAME INSERT
+    // as the account, so an account can never exist without it: if the UUID cannot be generated or
+    // stored, the INSERT fails and no row is created (the caller returns an error; the user may
+    // simply retry). The same publicId is what PostgreSQL stores as student_uuid
+    // (lib/identity/student-uuid.ts). Existing accounts are never backfilled here (rule 9).
+    // In production the column is mandatory (tenq-prod-init applies lms_01); a missing column
+    // refuses account creation instead of silently creating an account without an identity.
+    const hasPublicId = usersHasColumn(db, 'publicId');
+    if (!hasPublicId && process.env.NODE_ENV === 'production') {
+      throw new Error('users.publicId is missing: apply scripts/migrate-auth-lms.js (lms_01_account_identity); no account created');
+    }
+    const insert = (publicId: string | null) => {
+      const cols = 'fullName, email, mobileNumber, passwordHash, role, adminRole, targetExam, isActive, createdAt, updatedAt' + (hasPublicId ? ', publicId' : '');
+      const values = [
+        user.fullName.trim(),
+        user.email.trim().toLowerCase(),
+        user.mobileNumber || null,
+        user.passwordHash,
+        user.role,
+        adminRoleValue,
+        user.targetExam || null,
+        user.isActive !== false ? 1 : 0,
+        now,
+        now,
+        ...(hasPublicId ? [publicId] : []),
+      ];
+      return db.prepare(`INSERT INTO users (${cols}) VALUES (${values.map(() => '?').join(', ')})`).run(...values);
+    };
 
-    const result = stmt.run(
-      user.fullName.trim(),
-      user.email.trim().toLowerCase(),
-      user.mobileNumber || null,
-      user.passwordHash,
-      user.role,
-      user.targetExam || null,
-      user.isActive !== false ? 1 : 0,
-      now,
-      now
-    );
+    let result: any;
+    let publicId: string | null = null;
+    // Only a publicId collision (practically impossible with UUIDv7) is retried, with a NEW UUID;
+    // every other failure (duplicate e-mail, generator failure, I/O) propagates with nothing written.
+    for (let attempt = 1; ; attempt++) {
+      publicId = hasPublicId ? publicIdFactory() : null;
+      if (hasPublicId && !isUuidV7(publicId)) throw new Error('publicId generation failed; no account created');
+      try {
+        result = insert(publicId);
+        break;
+      } catch (e: any) {
+        const collision = hasPublicId && /UNIQUE constraint failed: users\.publicId/i.test(String(e?.message));
+        if (!collision || attempt >= 3) throw e;
+        console.warn(`[AuthDb] publicId collision on account creation; retrying with a new UUID (attempt ${attempt + 1})`);
+      }
+    }
 
     const insertedId = Number(result.lastInsertRowid);
     return {
@@ -360,8 +526,10 @@ export const AuthDb = {
       mobileNumber: user.mobileNumber || null,
       passwordHash: user.passwordHash,
       role: user.role,
+      adminRole: adminRoleValue,
       targetExam: user.targetExam || null,
       isActive: user.isActive !== false,
+      publicId,
       createdAt: now,
       updatedAt: now,
     };
@@ -411,6 +579,28 @@ export const AuthDb = {
     stmt.run(...params);
 
     return this.findUserById(id);
+  },
+
+  /** Sets an administrator's permission role. Callers validate the role value and their authority. */
+  setAdminRole(id: number, adminRole: string): UserEntity | null {
+    if (!isAdminRole(adminRole)) throw new Error('setAdminRole: invalid administrator role');
+    const db = getSqliteDb();
+    db.prepare("UPDATE users SET adminRole = ?, updatedAt = ? WHERE id = ? AND role = 'ADMIN'").run(adminRole, new Date().toISOString(), id);
+    return this.findUserById(id);
+  },
+
+  /** Activates/deactivates an account (accounts are never deleted). */
+  setUserActive(id: number, isActive: boolean): UserEntity | null {
+    const db = getSqliteDb();
+    db.prepare('UPDATE users SET isActive = ?, updatedAt = ? WHERE id = ?').run(isActive ? 1 : 0, new Date().toISOString(), id);
+    return this.findUserById(id);
+  },
+
+  /** Number of active administrators holding the given permission role. */
+  countActiveAdminsWithRole(adminRole: string): number {
+    const db = getSqliteDb();
+    const row = db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'ADMIN' AND isActive = 1 AND adminRole = ?").get(adminRole) as any;
+    return Number(row?.c || 0);
   },
 
   // Session operations
@@ -536,6 +726,20 @@ export const AuthDb = {
       db.prepare('INSERT OR REPLACE INTO rate_limits (key, points, expiresAt) VALUES (?, 1, ?)').run(key, expiresAt);
       return { points: 1, expiresAt };
     }
+  },
+
+  /** Atomically count one hit (R6). Expired windows restart at 1. Single SQL statement. */
+  consumeRateLimit(key: string, windowMs: number): { points: number; expiresAt: number } {
+    const db = getSqliteDb();
+    const now = Date.now();
+    const row = db.prepare(
+      `INSERT INTO rate_limits (key, points, expiresAt) VALUES (?, 1, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         points = CASE WHEN rate_limits.expiresAt <= ? THEN 1 ELSE rate_limits.points + 1 END,
+         expiresAt = CASE WHEN rate_limits.expiresAt <= ? THEN excluded.expiresAt ELSE rate_limits.expiresAt END
+       RETURNING points, expiresAt`
+    ).get(key, now + windowMs, now, now) as any;
+    return { points: Number(row.points), expiresAt: Number(row.expiresAt) };
   },
 
   resetRateLimit(key: string): void {

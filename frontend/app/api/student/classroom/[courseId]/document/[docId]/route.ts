@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { hasPermission } from '@/lib/auth/permissions';
 import fs from 'fs';
 import { Readable } from 'stream';
 import { requireAuth } from '@/lib/auth/serverAuth';
-import { checkRateLimit } from '@/lib/auth/rateLimiter';
+import { consumeRateLimit } from '@/lib/auth/rateLimiter';
 import { LearningProgressService } from '@/lib/learning/progress-service';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { getDocumentById } from '@/lib/db/documents';
@@ -53,7 +54,7 @@ export async function GET(
   }
 
   // 5. Rate limit: 60 requests per minute
-  const rateLimit = checkRateLimit(`classroom_doc_${authenticatedUserId}_${courseId}`, 60, 60 * 1000);
+  const rateLimit = consumeRateLimit(`classroom_doc_${authenticatedUserId}_${courseId}`, 300, 60 * 1000) // PDF viewers fetch in many Range chunks;
   if (!rateLimit.allowed) {
     return NextResponse.json(
       {
@@ -70,7 +71,7 @@ export async function GET(
 
   // 6. Resolve document from Document Master
   const doc = getDocumentById(docId);
-  const isAdmin = auth.user.role === 'ADMIN';
+  const isAdmin = auth.user.role === 'ADMIN' && hasPermission((auth.user as any).adminRole, 'DOCUMENTS', 'read');
   if (!doc || (!isAdmin && doc.status && doc.status !== 'Published')) {
     return NextResponse.json(
       { success: false, error: `Document #${docId} not found or unavailable.` },
@@ -96,14 +97,23 @@ export async function GET(
   }
 
   // 8. Validate that document strictly belongs to the requested course's academic hierarchy
+  // R10: bind by Chapter Master ID. A document with a chapterId is matched ONLY by that id; the
+  // legacy name match is used only for documents without a chapterId and only when the name is
+  // unambiguous (two chapters with the same name in different courses can no longer cross-grant).
   const chapters = AcademicHierarchyValidator.getChapters();
-  const matchingChapter = chapters.find(
-    (ch) =>
-      ch.chapterName.trim().toLowerCase() === doc.chapter.trim().toLowerCase() ||
-      (doc as any).chapterId === ch.id
-  );
+  const docChapterId = Number((doc as any).chapterId);
+  let matchingChapter: any;
+  if (Number.isInteger(docChapterId) && docChapterId > 0) {
+    matchingChapter = chapters.find((ch) => Number(ch.id) === docChapterId);
+  } else {
+    const docChapterName = String(doc.chapter || '').trim().toLowerCase();
+    const byName = docChapterName ? chapters.filter((ch) => String(ch.chapterName || '').trim().toLowerCase() === docChapterName) : [];
+    matchingChapter = byName.length === 1 ? byName[0] : undefined;
+  }
+  const docCourseId = Number((doc as any).courseId);
+  const courseConflict = Number.isInteger(docCourseId) && docCourseId > 0 && docCourseId !== courseId;
 
-  if (!matchingChapter || Number(matchingChapter.courseId) !== courseId) {
+  if (!matchingChapter || Number(matchingChapter.courseId) !== courseId || courseConflict) {
     return NextResponse.json(
       {
         success: false,
@@ -137,6 +147,24 @@ export async function GET(
     );
   }
 
+  // R18: download-disabled documents may only be rendered INSIDE the classroom viewer (<object> /
+  // <iframe> embed). A top-level navigation (opening the URL in a tab shows the browser's own
+  // download/save button) and requests without Fetch Metadata (non-browser clients) are refused.
+  // Note: a document that can be viewed can always be captured on screen; this enforces the
+  // download control on the server, it is not DRM.
+  const downloadDisabled = doc.allowDownload === false && !isAdmin;
+  if (downloadDisabled) {
+    const dest = (req.headers.get('sec-fetch-dest') || '').toLowerCase();
+    const site = (req.headers.get('sec-fetch-site') || '').toLowerCase();
+    const embedded = ['object', 'embed', 'iframe', 'empty'].includes(dest);
+    if (!dest || !embedded || (site && site !== 'same-origin')) {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: this study material can only be viewed inside the classroom; downloading is disabled.' },
+        { status: 403 }
+      );
+    }
+  }
+
   // 11. Resolve physical PDF in private document storage outside public web root
   const resolvedFile = resolvePrivatePdfFile(doc.fileUrl);
   if (!resolvedFile.success || !resolvedFile.filePath) {
@@ -154,7 +182,11 @@ export async function GET(
     const safeTitle = (doc.title || 'document').replace(/[^a-zA-Z0-9_\-\.]/g, '_');
     const safeFilename = `${safeTitle}.pdf`;
     const dispositionType = isDownload ? 'attachment' : 'inline';
-    const contentDisposition = `${dispositionType}; filename="${safeFilename}"`;
+    // Download-disabled: inline without a filename (no "save as" name offered).
+    const contentDisposition = downloadDisabled ? 'inline' : `${dispositionType}; filename="${safeFilename}"`;
+    const protectHeaders: Record<string, string> = downloadDisabled
+      ? { 'Cross-Origin-Resource-Policy': 'same-origin', 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "frame-ancestors 'self'" }
+      : {};
 
     // 12. Support HTTP Range requests (RFC 7233)
     const rangeHeader = req.headers.get('range');
@@ -213,6 +245,7 @@ export async function GET(
           'Content-Length': String(chunkSize),
           'Cache-Control': 'private, no-cache, no-store, must-revalidate',
           'X-Content-Type-Options': 'nosniff',
+          ...protectHeaders,
         },
       });
     }
@@ -230,6 +263,7 @@ export async function GET(
         'Cache-Control': 'private, no-cache, no-store, must-revalidate',
         'X-Content-Type-Options': 'nosniff',
         'Content-Length': String(fileSize),
+        ...protectHeaders,
       },
     });
   } catch (err: any) {

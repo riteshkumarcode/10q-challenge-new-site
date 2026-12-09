@@ -695,7 +695,7 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
                   <span className="text-[10px] text-slate-400 mt-0.5">PNG, JPG, WEBP up to 5MB</span>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
                     onChange={(e) => {
                       if (e.target.files?.[0]) handleFileUpload(e.target.files[0], 'image');
                     }}
@@ -752,7 +752,7 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
                   <span className="text-[10px] text-slate-400 mt-0.5">Wide header image up to 5MB</span>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp,image/gif"
                     onChange={(e) => {
                       if (e.target.files?.[0]) handleFileUpload(e.target.files[0], 'bannerImage');
                     }}

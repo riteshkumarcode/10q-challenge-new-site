@@ -1,0 +1,15 @@
+# ==============================================================================
+# 10Q CHALLENGE — backup schedule EXAMPLE (Phase 4.3). Install on the server as
+# /etc/cron.d/tenq-backup (root, 0644) after adapting the paths. Times are server-local.
+# Proposed targets (not yet proven in production): RPO 24 h, health checked twice a day.
+# ==============================================================================
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Daily backup at 02:15 (low traffic): backup -> verify -> retention -> optional off-site copy.
+# Add --quiesce to stop the application for ~1 minute for a fully quiesced snapshot (see the runbook).
+15 2 * * * root /bin/sh /opt/tenq/app/deploy/backup/tenq-backup-host.sh daily >> /var/log/tenq-backup.log 2>&1
+
+# Health: latest complete backup younger than 26 h, verified end to end, no interrupted backups.
+# Non-zero exit is logged to syslog; wire it to the owner's monitoring / e-mail of choice.
+30 7,19 * * * root /bin/sh /opt/tenq/app/deploy/backup/tenq-backup-host.sh health >> /var/log/tenq-backup.log 2>&1 || logger -t tenq-backup -p user.err "backup health check FAILED"

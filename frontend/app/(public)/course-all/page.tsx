@@ -1,8 +1,6 @@
-export const dynamic = 'force-dynamic';
-export const revalidate = 0;
+import { permanentRedirect } from 'next/navigation';
 
-import CourseAll from '@/src/views/CourseAll';
-
-export default function CourseAllPage() {
-  return <CourseAll />;
+// Obsolete duplicate of /courses — kept so existing links keep working (HTTP 308).
+export default function CourseAllRedirect() {
+  permanentRedirect('/courses');
 }

@@ -3,9 +3,10 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Coupon } from '@/types';
 import { api } from '@/lib/api';
+import { addCartLine, singleCourseCart } from './cartOperations';
 
 export interface CartItem {
-  courseId: number;
+  courseId: number | string; // course id, or "TS:<paperId>" for a test series
   courseTitle: string;
   courseSlug: string;
   thumbnailUrl?: string;
@@ -19,11 +20,15 @@ interface CartContextType {
   items: CartItem[];
   addItem: (item: CartItem) => void;
   addToCart: (item: CartItem) => void;
-  removeItem: (courseId: number) => void;
-  removeFromCart: (courseId: number) => void;
+  /** Atomically makes the cart exactly [item] (single-course checkout hand-off). */
+  enrollInCourse: (item: CartItem) => void;
+  /** False until the saved cart has been read from localStorage after mount. */
+  isHydrated: boolean;
+  removeItem: (courseId: number | string) => void;
+  removeFromCart: (courseId: number | string) => void;
   clearCart: () => void;
-  isInCart: (courseId: number) => boolean;
-  isItemInCart: (courseId: number) => boolean;
+  isInCart: (courseId: number | string) => boolean;
+  isItemInCart: (courseId: number | string) => boolean;
   appliedCoupon: Coupon | null;
   coupon: Coupon | null;
   couponCode: string;
@@ -79,14 +84,23 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const subtotal = items.reduce((acc, item) => acc + item.price, 0);
 
+  // Dedupe against the latest state (not the render-time `items`), so it is safe when
+  // called right after another cart update in the same event.
   const addItem = (item: CartItem) => {
-    if (!items.some((i) => i.courseId === item.courseId)) {
-      setItems((prev) => [...prev, item]);
-    }
+    setItems((prev) => addCartLine(prev, item));
     setIsCartOpen(true);
   };
 
-  const removeItem = (courseId: number) => {
+  // Enrol hand-off: one functional update replaces the cart with this course, the
+  // previous course's coupon is dropped, and the side cart stays closed because the
+  // caller navigates straight to /checkout.
+  const enrollInCourse = (item: CartItem) => {
+    setItems((prev) => singleCourseCart(prev, item));
+    removeCoupon();
+    setIsCartOpen(false);
+  };
+
+  const removeItem = (courseId: number | string) => {
     setItems((prev) => prev.filter((i) => i.courseId !== courseId));
   };
 
@@ -95,7 +109,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     removeCoupon();
   };
 
-  const isInCart = (courseId: number) => {
+  const isInCart = (courseId: number | string) => {
     return items.some((i) => i.courseId === courseId);
   };
 
@@ -120,6 +134,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         items,
         addItem,
         addToCart: addItem,
+        enrollInCourse,
+        isHydrated: isLoaded,
         removeItem,
         removeFromCart: removeItem,
         clearCart,

@@ -23,6 +23,7 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import Link from 'next/link';
+import AccountSecurityPanel from '@/components/student/AccountSecurityPanel';
 
 interface StudentProfile {
   id: number;
@@ -626,6 +627,8 @@ export default function StudentProfilePage() {
           </div>
         )}
       </form>
+
+      <AccountSecurityPanel />
     </div>
   );
 }

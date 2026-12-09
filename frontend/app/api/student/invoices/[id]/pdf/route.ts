@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { hasPermission } from '@/lib/auth/permissions';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { InvoiceService } from '@/lib/commerce/invoice-service';
 import { InvoicePdfGenerator } from '@/lib/commerce/invoice-pdf';
@@ -19,7 +20,7 @@ export async function GET(
     const invoice = await InvoiceService.getInvoiceById(
       invoiceId,
       Number(auth.user.id),
-      auth.user.role === 'ADMIN'
+      auth.user.role === 'ADMIN' && hasPermission((auth.user as any).adminRole, 'INVOICES', 'read')
     );
 
     if (!invoice) {

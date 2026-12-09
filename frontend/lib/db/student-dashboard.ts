@@ -293,7 +293,12 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
   // 2. Authoritative Enrolled Courses from PostgreSQL Commerce Layer
   const coursesData = await getStudentCoursesData(numericUserId);
   const settledEnrollments = coursesData.courses.filter(
-    (c) => ['SETTLED', 'UNVERIFIED_HISTORICAL'].includes(c.settlementStatus) && ['ACTIVE', 'PROVISIONED'].includes(c.accessState)
+    // Phase 3.20: same access rule as the classroom gate (LearningProgressService.isStudentEligibleForCourse
+    // / ACCESS_GRANTING_ENROLMENT_SQL): a Super Admin complimentary grant opens the classroom, so the
+    // dashboard must count it too (it was previously omitted).
+    (c) => (['SETTLED', 'UNVERIFIED_HISTORICAL'].includes(c.settlementStatus)
+        || (c.enrollmentSource === 'COMPLIMENTARY_GRANT' && c.settlementStatus === 'NOT_APPLICABLE'))
+      && ['ACTIVE', 'PROVISIONED'].includes(c.accessState)
   );
 
   // 3. Aggregate Course Progress using LearningProgressService
@@ -413,7 +418,7 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
     const eventsRes = await db.query(
       `SELECT id, course_id, event_type, content_type, content_identifier, subject_id, chapter_id, topic_id, event_at
        FROM learning.student_learning_events
-       WHERE user_id = $1
+       WHERE user_id = $1 AND COALESCE(metadata->>'kind', '') <> 'WATCH_LEDGER'
        ORDER BY event_at DESC
        LIMIT 50;`,
       [numericUserId]

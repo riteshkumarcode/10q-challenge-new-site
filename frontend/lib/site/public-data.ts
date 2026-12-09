@@ -1,0 +1,497 @@
+// ==============================================================================
+// 10Q CHALLENGE — PUBLIC WEBSITE DATA FACADE (server-only, read-only)
+//
+// Every public page reads through this module. It wraps the EXISTING stores and
+// services — it never writes, never invents content, and applies the same public
+// filters as the existing public APIs:
+//   courses     -> lib/db/courses getPublicCourses / getCourseBySlugOrId  (as /api/courses)
+//   prices      -> lib/commerce/pricing PricingEngine.calculatePrice      (as checkout)
+//   syllabus    -> lib/db/curriculum getCourseCurriculum                   (course→subject→chapter→topic)
+//   exams       -> lib/db/exams getPublicExams / getExamBySlugOrId          (as /api/exams)
+//   test series -> lib/db/test-series readTestSeriesFromDb (Published only, safe fields only)
+//   blogs       -> lib/db/blogs readBlogsFromDb (Published only, as /api/blogs)
+//   contact     -> lib/db/settings readPlatformSettings (only when saved by an admin)
+// Server-only: import exclusively from Server Components and route handlers (it reads
+// the filesystem-backed stores). No 'server-only' package is installed, so this is by
+// convention; no client component imports it.
+// ==============================================================================
+
+import fs from 'fs';
+import path from 'path';
+import { getPublicCourses, getCourseBySlugOrId, type CourseRecord } from '@/lib/db/courses';
+import { getCourseCurriculum, type CourseCurriculumStructure } from '@/lib/db/curriculum';
+import { getPublicExams, getExamBySlugOrId, type ExamRecord } from '@/lib/db/exams';
+import { readTestSeriesFromDb, type TestSeriesRecord } from '@/lib/db/test-series';
+import { readBlogsFromDb, getCategories, getAuthors } from '@/lib/db/blogs';
+import { readPlatformSettings } from '@/lib/db/settings';
+import { PricingEngine } from '@/lib/commerce/pricing';
+import { sanitizeHtml } from '@/lib/content/security';
+import { slugify } from './format';
+
+export { SITE_URL, SITE_NAME, absoluteUrl, slugify, formatDate, formatINR } from './format';
+
+/**
+ * Returns the image URL only if it can actually be served: absolute http(s) URLs pass
+ * through; site-relative paths must exist in public/ (or, for course uploads, in the
+ * persistent upload store served by /uploads/courses/[filename]). Missing files → null,
+ * so pages show a designed placeholder instead of a broken image.
+ */
+function servableImage(v: unknown): string | null {
+  const url = nonEmpty(v);
+  if (!url) return null;
+  if (/^https?:\/\//i.test(url)) return url;
+  if (!url.startsWith('/') || url.includes('..')) return null;
+  const clean = url.split('?')[0];
+  const candidates = [path.join(process.cwd(), 'public', clean), path.join(process.cwd(), 'frontend', 'public', clean)];
+  const m = clean.match(/^\/uploads\/courses\/([A-Za-z0-9_.-]+)$/);
+  if (m && process.env.DATA_STORE_DIR) candidates.push(path.join(process.env.DATA_STORE_DIR.trim(), 'uploads', 'courses', m[1]));
+  try {
+    return candidates.some((c) => fs.existsSync(c)) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function nonEmpty(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v.trim();
+  return t.length ? t : null;
+}
+
+function stringList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean);
+}
+
+function faqList(v: unknown): Array<{ question: string; answer: string }> {
+  if (!Array.isArray(v)) return [];
+  return v
+    .map((x: any) => ({ question: nonEmpty(x?.question || x?.q) || '', answer: nonEmpty(x?.answer || x?.a) || '' }))
+    .filter((f) => f.question && f.answer);
+}
+
+// ------------------------------------------------------------------------------
+// Contact details (verified = explicitly saved by an admin in Platform Settings)
+// ------------------------------------------------------------------------------
+const PLACEHOLDER_PHONES = new Set(['+91 98765 43210', '+919876543210', '9876543210']);
+
+export interface SiteContact {
+  phone: string | null;
+  email: string | null;
+  verified: boolean;
+}
+
+export function getSiteContact(): SiteContact {
+  try {
+    const s = readPlatformSettings();
+    const adminSaved = Boolean(s.updatedBy) && s.updatedBy !== 'System';
+    const phone = nonEmpty(s.supportPhone);
+    const email = nonEmpty(s.supportEmail);
+    return {
+      phone: adminSaved && phone && !PLACEHOLDER_PHONES.has(phone.replace(/\s+/g, ' ')) ? phone : null,
+      email: adminSaved ? email : null,
+      verified: adminSaved,
+    };
+  } catch {
+    return { phone: null, email: null, verified: false };
+  }
+}
+
+// Official social profiles already published in the existing site footer.
+export const SOCIAL_LINKS = [
+  { label: 'YouTube', href: 'https://www.youtube.com/@10QChallengeBITSATJEE' },
+  { label: 'Instagram', href: 'https://www.instagram.com/10q_challenge_bitsatjee' },
+  { label: 'Facebook', href: 'https://www.facebook.com/10qchallenge' },
+];
+
+// ------------------------------------------------------------------------------
+// Courses
+// ------------------------------------------------------------------------------
+export interface PublicPrice {
+  netPayable: number;
+  original: number;
+  discount: number;
+  purchasable: boolean;
+}
+
+export interface PublicCourse {
+  id: number;
+  slug: string;
+  title: string;
+  shortDescription: string | null;
+  descriptionHtml: string | null;
+  exam: string | null;
+  image: string | null;
+  imageAlt: string;
+  bannerImage: string | null;
+  mentor: string | null;
+  duration: string | null;
+  learningOutcomes: string[];
+  faqs: Array<{ question: string; answer: string }>;
+  metaTitle: string | null;
+  metaDescription: string | null;
+  price: PublicPrice | null;
+  expiryDate: string | null;
+  showOnHome: boolean;
+  showInMentorship: boolean;
+  /**
+   * Social-proof metrics are public only when the course record marks them as verified
+   * (reviewsVerified / enrolmentVerified === true), i.e. backed by a genuine review or
+   * enrolment source. The stored values are never altered here; until then they are hidden.
+   */
+  rating: number | null;
+  reviewsCount: number | null;
+  enrolledCount: number | null;
+  /**
+   * The strike-through original price and "% OFF" badge are shown only when the reference
+   * price is confirmed genuine (referencePriceVerified === true). The payable price,
+   * PricingEngine and checkout are unaffected.
+   */
+  referencePriceVerified: boolean;
+  tag: string | null;
+  additionalDetails: string | null;
+}
+
+function positiveNumber(v: unknown): number | null {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Server-authoritative price — the same calculation checkout uses (no coupon). */
+export function getCoursePrice(courseId: number | string): PublicPrice | null {
+  try {
+    const p = PricingEngine.calculatePrice(String(courseId), 0);
+    return { netPayable: p.netPayableAmount, original: p.originalAmount, discount: p.discountAmount, purchasable: true };
+  } catch {
+    return null; // not purchasable (inactive/expired) or not found
+  }
+}
+
+function toPublicCourse(c: CourseRecord & Record<string, any>): PublicCourse {
+  const image = servableImage(c.thumbnailUrl) || servableImage(c.image);
+  return {
+    id: Number(c.id),
+    slug: String(c.slug),
+    title: String(c.title),
+    shortDescription: nonEmpty(c.shortDescription),
+    descriptionHtml: nonEmpty(c.description) ? sanitizeHtml(String(c.description)) : null,
+    exam: nonEmpty(c.examTag) || nonEmpty(c.exam),
+    image,
+    imageAlt: nonEmpty(c.altCourseImage) || String(c.title),
+    bannerImage: servableImage(c.bannerUrl) || servableImage(c.bannerImage),
+    mentor: nonEmpty(c.mentor),
+    duration: nonEmpty(c.duration),
+    learningOutcomes: stringList(c.learningOutcomes ?? c.whatYouWillLearn),
+    faqs: faqList(c.faqs),
+    metaTitle: nonEmpty(c.metaTitle),
+    metaDescription: nonEmpty(c.metaDescription),
+    price: getCoursePrice(c.id),
+    expiryDate: nonEmpty(c.expiryDate),
+    showOnHome: Boolean(c.isShowInIndex),
+    showInMentorship: Boolean(c.isShowInMentorship),
+    rating: c.reviewsVerified === true ? positiveNumber(c.rating) : null,
+    reviewsCount: c.reviewsVerified === true ? positiveNumber(c.reviewsCount) : null,
+    enrolledCount: c.enrolmentVerified === true ? positiveNumber(c.enrolledStudent ?? c.studentsCount) : null,
+    referencePriceVerified: c.referencePriceVerified === true,
+    tag: nonEmpty(c.tag),
+    additionalDetails: nonEmpty(c.additionalDetails),
+  };
+}
+
+export function listPublicCourses(options?: { exam?: string; showInIndex?: boolean; mentorship?: boolean }): PublicCourse[] {
+  try {
+    return getPublicCourses(options).map((c) => toPublicCourse(c as any));
+  } catch (err) {
+    console.error('[public-data] listPublicCourses failed:', (err as Error).message);
+    return [];
+  }
+}
+
+export function getPublicCourse(slug: string): PublicCourse | null {
+  try {
+    const c = getCourseBySlugOrId(slug, false);
+    return c ? toPublicCourse(c as any) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getPublicCurriculum(courseId: number): CourseCurriculumStructure | null {
+  try {
+    const c = getCourseCurriculum(courseId);
+    return c && c.subjects && c.subjects.length ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+// ------------------------------------------------------------------------------
+// Exams (only fields an admin has actually provided are shown)
+// ------------------------------------------------------------------------------
+export interface PublicExam {
+  id: number;
+  slug: string;
+  name: string;
+  description: string | null;
+  overview: string | null;
+  eligibility: string | null;
+  pattern: string | null;
+  syllabus: string | null;
+  strategy: string | null;
+  importantDates: Array<{ label: string; date: string }>;
+  faqs: Array<{ question: string; answer: string }>;
+}
+
+function toPublicExam(e: ExamRecord & Record<string, any>): PublicExam {
+  const dates = Array.isArray(e.importantDates)
+    ? e.importantDates
+        .map((d: any) => ({ label: nonEmpty(d?.label) || '', date: nonEmpty(d?.date) || '' }))
+        .filter((d: any) => d.label && d.date)
+    : [];
+  return {
+    id: Number(e.id),
+    slug: String(e.slug),
+    name: String(e.examName),
+    description: nonEmpty(e.description),
+    overview: nonEmpty(e.overview),
+    eligibility: nonEmpty(e.eligibility),
+    pattern: nonEmpty(e.examPattern ?? e.pattern),
+    syllabus: nonEmpty(e.syllabus),
+    strategy: nonEmpty(e.preparationStrategy ?? e.strategy),
+    importantDates: dates,
+    faqs: faqList(e.faqs),
+  };
+}
+
+export function listPublicExams(): PublicExam[] {
+  try {
+    return getPublicExams().map((e) => toPublicExam(e as any));
+  } catch {
+    return [];
+  }
+}
+
+/** Resolves current and previous slugs. `canonical` is false when a redirect is due. */
+export function getPublicExam(slug: string): { exam: PublicExam; canonical: boolean } | null {
+  try {
+    const e: any = getExamBySlugOrId(slug, false);
+    if (!e) return null;
+    return { exam: toPublicExam(e), canonical: e.isCanonicalSlug !== false && String(e.slug) === slug };
+  } catch {
+    return null;
+  }
+}
+
+/** Matches the existing exam→course association (course.exam text). */
+export function coursesForExam(exam: PublicExam): PublicCourse[] {
+  return listPublicCourses({ exam: exam.name });
+}
+
+// ------------------------------------------------------------------------------
+// Test series (Published only; never question ids, answers or content)
+// ------------------------------------------------------------------------------
+export interface PublicTestSeries {
+  id: number;
+  slug: string;
+  title: string;
+  examTag: string | null;
+  targetYear: string | null;
+  description: string | null;
+  durationMinutes: number | null;
+  totalQuestions: number | null;
+  totalMarks: number | null;
+  sections: Array<{ name: string; questionCount: number | null }>;
+  price: number | null;
+  isFree: boolean;
+}
+
+export function testSeriesSlug(t: { id: number; title: string }): string {
+  return `${slugify(t.title) || 'test-series'}-${t.id}`;
+}
+
+function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>): PublicTestSeries {
+  const sections = Array.isArray(t.sections)
+    ? t.sections
+        .map((s: any) => ({
+          name: nonEmpty(s?.name) || nonEmpty(s?.subjectName) || nonEmpty(s?.title) || '',
+          questionCount: Number.isFinite(Number(s?.questionCount)) ? Number(s.questionCount) : null,
+        }))
+        .filter((s: any) => s.name)
+    : [];
+  const price = Number.isFinite(Number(t.price)) ? Number(t.price) : null;
+  return {
+    id: Number(t.id),
+    slug: testSeriesSlug({ id: Number(t.id), title: String(t.title) }),
+    title: String(t.title).trim(),
+    examTag: nonEmpty(t.examTag),
+    targetYear: t.targetYear != null ? String(t.targetYear) : null,
+    description: nonEmpty(t.description),
+    durationMinutes: Number(t.durationMinutes) > 0 ? Number(t.durationMinutes) : null,
+    totalQuestions: Number(t.totalQuestions) > 0 ? Number(t.totalQuestions) : null,
+    totalMarks: Number(t.totalMarks) > 0 ? Number(t.totalMarks) : null,
+    sections,
+    price,
+    isFree: price === 0,
+  };
+}
+
+export function listPublicTestSeries(options?: { exam?: string }): PublicTestSeries[] {
+  try {
+    let list = readTestSeriesFromDb().filter((t) => t.status === 'Published').map((t) => toPublicTestSeries(t as any));
+    if (options?.exam) {
+      const want = options.exam.toLowerCase();
+      list = list.filter((t) => {
+        const tag = (t.examTag || '').toLowerCase().trim();
+        return Boolean(tag) && (tag.includes(want) || want.includes(tag));
+      });
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+export function getPublicTestSeries(slug: string): PublicTestSeries | null {
+  const id = Number(String(slug).split('-').pop());
+  if (!Number.isInteger(id) || id <= 0) return null;
+  return listPublicTestSeries().find((t) => t.id === id) || null;
+}
+
+// ------------------------------------------------------------------------------
+// Blogs (Published only)
+// ------------------------------------------------------------------------------
+export interface PublicBlog {
+  id: number;
+  slug: string;
+  title: string;
+  excerpt: string;
+  contentHtml: string;
+  author: string | null;
+  authorSlug: string | null;
+  category: string | null;
+  categorySlug: string | null;
+  tags: string[];
+  coverImage: string | null;
+  publishedAt: string;
+  updatedAt: string;
+  readingMinutes: number;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  toc: Array<{ id: string; text: string; level: 2 | 3 }>;
+}
+
+function stripTags(html: string): string {
+  return html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** Adds stable ids to h2/h3 (for the table of contents) on already-sanitised HTML. */
+function withHeadingIds(html: string): { html: string; toc: PublicBlog['toc'] } {
+  const toc: PublicBlog['toc'] = [];
+  const used = new Set<string>();
+  const out = html.replace(/<h([23])>([\s\S]*?)<\/h\1>/g, (_m, level, inner) => {
+    const text = stripTags(inner);
+    let id = slugify(text) || `section-${toc.length + 1}`;
+    while (used.has(id)) id = `${id}-${toc.length + 1}`;
+    used.add(id);
+    toc.push({ id, text, level: Number(level) as 2 | 3 });
+    return `<h${level} id="${id}">${inner}</h${level}>`;
+  });
+  return { html: out, toc };
+}
+
+function toPublicBlog(b: any): PublicBlog {
+  const safe = sanitizeHtml(String(b.content || ''));
+  const { html, toc } = withHeadingIds(safe);
+  const words = stripTags(safe).split(' ').filter(Boolean).length;
+  const author = nonEmpty(b.author);
+  const category = nonEmpty(b.category);
+  return {
+    id: Number(b.id),
+    slug: String(b.slug),
+    title: String(b.title),
+    excerpt: nonEmpty(b.excerpt) || '',
+    contentHtml: html,
+    author,
+    authorSlug: author ? slugify(author) : null,
+    category,
+    categorySlug: category ? slugify(category) : null,
+    tags: stringList(b.tags),
+    coverImage: servableImage(b.coverImage),
+    publishedAt: String(b.publishedAt || b.createdAt || ''),
+    updatedAt: String(b.updatedAt || b.createdAt || ''),
+    readingMinutes: Math.max(1, Math.round(words / 200)),
+    seoTitle: nonEmpty(b.seo?.metaTitle) || nonEmpty(b.seo?.title),
+    seoDescription: nonEmpty(b.seo?.metaDescription) || nonEmpty(b.seo?.description),
+    toc,
+  };
+}
+
+export function listPublishedBlogs(): PublicBlog[] {
+  try {
+    return readBlogsFromDb()
+      .filter((b: any) => b.status === 'Published')
+      .map(toPublicBlog)
+      .sort((a, b) => (b.publishedAt || '').localeCompare(a.publishedAt || ''));
+  } catch {
+    return [];
+  }
+}
+
+/** Card-only fields (no article body) for listings rendered by client components. */
+export type PublicBlogSummary = Omit<PublicBlog, 'contentHtml' | 'toc'>;
+export function blogSummary(b: PublicBlog): PublicBlogSummary {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { contentHtml, toc, ...rest } = b;
+  return rest;
+}
+
+export function getPublishedBlog(slug: string): PublicBlog | null {
+  return listPublishedBlogs().find((b) => b.slug === slug) || null;
+}
+
+export interface PublicBlogCategory { slug: string; name: string; description: string | null; count: number }
+export interface PublicBlogAuthor { slug: string; name: string; role: string | null; bio: string | null; avatar: string | null; count: number }
+
+/**
+ * Categories actually used by published articles (so every category link resolves),
+ * enriched with the description from the admin category registry when names match.
+ */
+export function listBlogCategories(): PublicBlogCategory[] {
+  const blogs = listPublishedBlogs();
+  let registry: any[] = [];
+  try { registry = getCategories(); } catch { registry = []; }
+  const bySlug = new Map<string, PublicBlogCategory>();
+  for (const b of blogs) {
+    if (!b.category || !b.categorySlug) continue;
+    const existing = bySlug.get(b.categorySlug);
+    if (existing) { existing.count++; continue; }
+    const reg = registry.find((c) => slugify(String(c.name)) === b.categorySlug);
+    bySlug.set(b.categorySlug, { slug: b.categorySlug, name: b.category, description: reg ? nonEmpty(reg.description) : null, count: 1 });
+  }
+  return [...bySlug.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Authors of published articles, enriched with the admin author profile when names match. */
+export function listBlogAuthors(): PublicBlogAuthor[] {
+  const blogs = listPublishedBlogs();
+  let registry: any[] = [];
+  try { registry = getAuthors(); } catch { registry = []; }
+  const bySlug = new Map<string, PublicBlogAuthor>();
+  for (const b of blogs) {
+    if (!b.author || !b.authorSlug) continue;
+    const existing = bySlug.get(b.authorSlug);
+    if (existing) { existing.count++; continue; }
+    const reg = registry.find((a) => slugify(String(a.name)) === b.authorSlug);
+    bySlug.set(b.authorSlug, {
+      slug: b.authorSlug, name: b.author,
+      role: reg ? nonEmpty(reg.role) : null, bio: reg ? nonEmpty(reg.bio) : null, avatar: reg ? servableImage(reg.avatar) : null, count: 1,
+    });
+  }
+  return [...bySlug.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function relatedBlogs(blog: PublicBlog, limit = 3): PublicBlog[] {
+  const others = listPublishedBlogs().filter((b) => b.id !== blog.id);
+  const same = others.filter((b) => b.categorySlug && b.categorySlug === blog.categorySlug);
+  return [...same, ...others.filter((b) => !same.includes(b))].slice(0, limit);
+}

@@ -1,0 +1,73 @@
+# ==============================================================================
+# ARCHIVED — DO NOT DEPLOY (retired in Phase 4.2)
+#
+# This is the former repository-root docker-compose.yml for the legacy .NET 8 API + SQL Server 2022
+# architecture. The live application is the Next.js app (route handlers are the backend) with
+# PostgreSQL 16 + SQLite: see deploy/docker-compose.production.yml.
+#
+# All credentials that were hard-coded in the original (SQL Server SA password, connection string,
+# JWT signing key, PayU merchant key) are REDACTED here. The original file remains only in git
+# history (commit efa00f7 and earlier); those values must be treated as EXPOSED and never reused.
+# The file name deliberately does not match any name `docker compose` discovers automatically.
+# ==============================================================================
+version: '3.8'
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: 10q_sqlserver
+    environment:
+      - ACCEPT_EULA=Y
+      - MSSQL_SA_PASSWORD=<REDACTED>
+      - MSSQL_PID=Developer
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+      - ./database/10QChallenge_DbSchema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      - ./database/10QChallenge_SeedData.sql:/docker-entrypoint-initdb.d/02_seed.sql
+    restart: always
+    networks:
+      - 10q_network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: 10q_backend_api
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ConnectionStrings__DefaultConnection=<REDACTED>
+      - Jwt__Key=<REDACTED>
+      - PayU__MerchantKey=<REDACTED>
+      - PayU__MerchantSalt=${PAYU_MERCHANT_SALT:-PAYU_SALT}
+    ports:
+      - "5000:8080"
+    depends_on:
+      - sqlserver
+    restart: always
+    networks:
+      - 10q_network
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: 10q_frontend_web
+    environment:
+      - NODE_ENV=production
+      - NEXT_PUBLIC_API_URL=http://backend:8080/api
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: always
+    networks:
+      - 10q_network
+
+volumes:
+  sqlserver_data:
+
+networks:
+  10q_network:
+    driver: bridge

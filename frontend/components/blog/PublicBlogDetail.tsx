@@ -25,20 +25,94 @@ import {
 import { BlogRecord } from '@/lib/content/types';
 import { serializeJsonLd } from '@/lib/content/security';
 
+/** Server-rendered published article (from lib/site/public-data). */
+export interface ServerArticle {
+  id: number;
+  slug: string;
+  title: string;
+  excerpt: string;
+  contentHtml: string;
+  author: string | null;
+  authorSlug: string | null;
+  category: string | null;
+  categorySlug: string | null;
+  tags: string[];
+  coverImage: string | null;
+  publishedAt: string;
+  updatedAt: string;
+  readingMinutes: number;
+  toc: Array<{ id: string; text: string; level: 2 | 3 }>;
+}
+
+export interface ServerArticleSummary {
+  id: number;
+  slug: string;
+  title: string;
+  excerpt: string;
+  category: string | null;
+  coverImage: string | null;
+  readingMinutes: number;
+}
+
 interface PublicBlogDetailProps {
   slug?: string;
   previewToken?: string;
+  /** When provided, the article is rendered from server data (no client fetch). */
+  article?: ServerArticle;
+  related?: ServerArticleSummary[];
 }
 
-export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetailProps) {
-  const [blog, setBlog] = useState<BlogRecord | null>(null);
-  const [relatedBlogs, setRelatedBlogs] = useState<BlogRecord[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+function articleToRecord(a: ServerArticle): BlogRecord {
+  return {
+    id: a.id,
+    slug: a.slug,
+    title: a.title,
+    excerpt: a.excerpt,
+    content: '',
+    author: a.author || '10Q Challenge',
+    category: a.category || '',
+    tags: a.tags,
+    coverImage: a.coverImage || '',
+    coverImageAlt: a.title,
+    readTime: `${a.readingMinutes} min read`,
+    status: 'Published',
+    publishedAt: a.publishedAt,
+    createdAt: a.publishedAt,
+    updatedAt: a.updatedAt,
+    viewsCount: 0,
+  } as unknown as BlogRecord;
+}
+
+function summaryToRecord(r: ServerArticleSummary): BlogRecord {
+  return {
+    id: r.id, slug: r.slug, title: r.title, excerpt: r.excerpt, category: r.category || '',
+    coverImage: r.coverImage || '', coverImageAlt: r.title, readTime: `${r.readingMinutes} min read`,
+  } as unknown as BlogRecord;
+}
+
+// Article HTML typography matching the original dark article styling.
+const ARTICLE_HTML_CLASS =
+  'text-slate-300 leading-relaxed space-y-6 ' +
+  '[&_h2]:text-2xl [&_h2]:sm:text-3xl [&_h2]:font-black [&_h2]:text-slate-100 [&_h2]:pt-6 [&_h2]:pb-2 [&_h2]:border-b [&_h2]:border-slate-800/80 [&_h2]:scroll-mt-32 ' +
+  '[&_h3]:text-xl [&_h3]:sm:text-2xl [&_h3]:font-bold [&_h3]:text-amber-400 [&_h3]:pt-4 [&_h3]:pb-1 [&_h3]:scroll-mt-32 ' +
+  '[&_h4]:text-lg [&_h4]:font-bold [&_h4]:text-slate-100 ' +
+  '[&_ul]:list-disc [&_ul]:pl-6 [&_ul]:space-y-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:space-y-2 ' +
+  '[&_blockquote]:p-4 [&_blockquote]:bg-slate-900 [&_blockquote]:border-l-4 [&_blockquote]:border-amber-400 [&_blockquote]:rounded-r-2xl [&_blockquote]:italic ' +
+  '[&_a]:text-amber-400 [&_a]:underline [&_strong]:text-slate-100 ' +
+  '[&_table]:w-full [&_table]:text-xs [&_table]:border [&_table]:border-slate-800 [&_th]:p-3 [&_th]:text-amber-400 [&_th]:bg-slate-950 [&_td]:p-3 [&_td]:border-t [&_td]:border-slate-800 ' +
+  '[&_img]:rounded-2xl [&_img]:border [&_img]:border-slate-800';
+
+export default function PublicBlogDetail({ slug, previewToken, article, related }: PublicBlogDetailProps) {
+  const serverMode = Boolean(article);
+  const [blog, setBlog] = useState<BlogRecord | null>(() => (article ? articleToRecord(article) : null));
+  const [relatedBlogs, setRelatedBlogs] = useState<BlogRecord[]>(() => (related || []).map(summaryToRecord));
+  const [isLoading, setIsLoading] = useState(!serverMode);
   const [error, setError] = useState<string | null>(null);
   const [isCopied, setIsCopied] = useState(false);
   const [activeSection, setActiveSection] = useState<string>('');
 
   useEffect(() => {
+    if (serverMode) return;
     let isMounted = true;
     async function loadArticle() {
       setIsLoading(true);
@@ -96,10 +170,11 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
     return () => {
       isMounted = false;
     };
-  }, [slug, previewToken]);
+  }, [slug, previewToken, serverMode]);
 
   // Extract Table of Contents from content
   const tableOfContents = React.useMemo(() => {
+    if (article) return article.toc;
     if (!blog?.content) return [];
     const lines = blog.content.split('\n');
     const items: { id: string; text: string; level: number }[] = [];
@@ -117,7 +192,7 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
       }
     }
     return items;
-  }, [blog?.content]);
+  }, [blog?.content, article]);
 
   // Social Share Handlers
   const handleCopyLink = () => {
@@ -237,15 +312,19 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
 
   return (
     <>
-      {/* Inject Structured Data */}
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: serializeJsonLd(articleJsonLd) }}
-      />
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbsJsonLd) }}
-      />
+      {/* Inject Structured Data (server-rendered pages emit their own) */}
+      {!serverMode && (
+        <>
+          <script
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{ __html: serializeJsonLd(articleJsonLd) }}
+          />
+          <script
+            type="application/ld+json"
+            dangerouslySetInnerHTML={{ __html: serializeJsonLd(breadcrumbsJsonLd) }}
+          />
+        </>
+      )}
 
       <article className="min-h-screen bg-slate-950 text-slate-100 pt-28 pb-20">
         {/* Private Preview Banner */}
@@ -267,16 +346,26 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
             <Link href="/blog" className="hover:text-amber-400 transition-colors">
               Blog
             </Link>
-            <ChevronRight className="w-3 h-3 text-slate-600" />
-            <span className="text-amber-400 font-bold">{blog.category}</span>
+            {blog.category && (
+              <>
+                <ChevronRight className="w-3 h-3 text-slate-600" />
+                {article?.categorySlug ? (
+                  <Link href={`/blog/category/${article.categorySlug}`} className="text-amber-400 font-bold hover:text-amber-300">{blog.category}</Link>
+                ) : (
+                  <span className="text-amber-400 font-bold">{blog.category}</span>
+                )}
+              </>
+            )}
           </nav>
 
           {/* Article Header */}
           <header className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-amber-400 text-slate-950 shadow-sm">
-                {blog.category}
-              </span>
+              {blog.category && (
+                <span className="px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider bg-amber-400 text-slate-950 shadow-sm">
+                  {blog.category}
+                </span>
+              )}
               <span className="px-3 py-1 rounded-full text-xs font-semibold bg-slate-900 border border-slate-800 text-slate-300 flex items-center gap-1">
                 <Clock className="w-3 h-3 text-amber-400" />
                 <span>{blog.readTime}</span>
@@ -305,8 +394,12 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
                 </div>
                 <div>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-sm font-bold text-slate-200">{blog.author}</span>
-                    <span title="Verified Author">
+                    {article?.authorSlug ? (
+                      <Link href={`/blog/author/${article.authorSlug}`} className="text-sm font-bold text-slate-200 hover:text-amber-400">{blog.author}</Link>
+                    ) : (
+                      <span className="text-sm font-bold text-slate-200">{blog.author}</span>
+                    )}
+                    <span title="Author">
                       <ShieldCheck className="w-4 h-4 text-amber-400" />
                     </span>
                   </div>
@@ -315,6 +408,7 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
                       month: 'long',
                       day: 'numeric',
                       year: 'numeric',
+                      timeZone: 'Asia/Kolkata',
                     })}
                   </span>
                 </div>
@@ -405,6 +499,12 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
 
             {/* Article Content Container */}
             <div className={tableOfContents.length > 0 ? 'lg:col-span-3' : 'lg:col-span-4'}>
+              {article ? (
+                <div
+                  className={`max-w-none text-sm sm:text-base ${ARTICLE_HTML_CLASS}`}
+                  dangerouslySetInnerHTML={{ __html: article.contentHtml }}
+                />
+              ) : (
               <div className="prose prose-invert max-w-none text-slate-200 text-sm sm:text-base leading-relaxed space-y-6">
                 {/* Parse simple markdown sections */}
                 {blog.content.split('\n\n').map((paragraph, index) => {
@@ -508,6 +608,7 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
                   );
                 })}
               </div>
+              )}
 
               {/* Tags Section */}
               {blog.tags && blog.tags.length > 0 && (
@@ -537,13 +638,13 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
                 </div>
                 <div className="space-y-1.5 text-center sm:text-left">
                   <div className="flex items-center justify-center sm:justify-start gap-2">
-                    <h4 className="text-base font-black text-slate-100">{blog.author}</h4>
+                    <h2 className="text-base font-black text-slate-100">{blog.author}</h2>
                     <span className="px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-amber-400/10 border border-amber-400/20 text-amber-400">
-                      Author & Mentor
+                      Author
                     </span>
                   </div>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    Senior mentor at 10Q Challenge specializing in entrance exam pedagogy, computer-based test strategies, and score acceleration.
+                    Author of this article on the 10Q Challenge blog.
                   </p>
                 </div>
               </div>
@@ -552,18 +653,18 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
               <div className="mt-10 p-8 rounded-3xl bg-gradient-to-r from-amber-400 via-amber-500 to-amber-600 text-slate-950 shadow-2xl relative overflow-hidden space-y-4">
                 <div className="space-y-2 relative z-10">
                   <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-slate-950 text-amber-400">
-                    Boost Your Accuracy
+                    Practice
                   </span>
-                  <h3 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
-                    Master BITSAT & JEE with 10Q Challenge Full-Length Test Series
-                  </h3>
+                  <h2 className="text-2xl sm:text-3xl font-black tracking-tight leading-tight">
+                    Practise With 10Q Challenge Mock Tests
+                  </h2>
                   <p className="text-xs sm:text-sm font-semibold text-slate-900 max-w-xl">
-                    Take full-length timed CBT tests with official marking schemes, instant detailed analytics, and question-by-question solutions.
+                    Take timed, computer-based mock tests in the exam format and review your scorecard after every attempt.
                   </p>
                 </div>
                 <div className="relative z-10 pt-2">
                   <Link
-                    href="/course-all"
+                    href="/courses"
                     className="inline-flex items-center gap-2 px-6 py-3 bg-slate-950 hover:bg-slate-900 text-amber-400 font-black text-xs rounded-xl shadow-xl transition-all"
                   >
                     <span>Explore Course Catalog</span>
@@ -579,11 +680,11 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
             <section className="pt-12 border-t border-slate-800 space-y-6">
               <div className="flex items-center justify-between">
                 <div>
-                  <h3 className="text-xl font-black text-slate-100">Related Articles in {blog.category}</h3>
+                  <h2 className="text-xl font-black text-slate-100">Related Articles{blog.category ? ` in ${blog.category}` : ''}</h2>
                   <p className="text-xs text-slate-500">Continue learning with these recommended guides</p>
                 </div>
                 <Link
-                  href={`/blog?category=${encodeURIComponent(blog.category)}`}
+                  href={article?.categorySlug ? `/blog/category/${article.categorySlug}` : '/blog'}
                   className="text-xs font-bold text-amber-400 hover:text-amber-300 flex items-center gap-1"
                 >
                   <span>View All</span>
@@ -611,9 +712,9 @@ export default function PublicBlogDetail({ slug, previewToken }: PublicBlogDetai
                         <span className="text-[10px] font-black uppercase text-amber-400 tracking-wider">
                           {rel.category}
                         </span>
-                        <h4 className="text-sm font-bold text-slate-100 group-hover:text-amber-400 transition-colors line-clamp-2">
+                        <h3 className="text-sm font-bold text-slate-100 group-hover:text-amber-400 transition-colors line-clamp-2">
                           {rel.title}
-                        </h4>
+                        </h3>
                         <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">
                           {rel.excerpt}
                         </p>

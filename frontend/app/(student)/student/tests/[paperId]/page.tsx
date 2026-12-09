@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
+import BuyTestSeriesButton from '@/components/test-series/BuyTestSeriesButton';
 
 interface TestPaperDetail {
   id: number;
@@ -32,6 +33,7 @@ interface TestPaperDetail {
   price: number;
   status: string;
   createdAt: string;
+  access?: { isFree: boolean; purchased: boolean; canStart: boolean; productKey: string | null };
 }
 
 interface TestPaperDetailPageProps {
@@ -102,7 +104,7 @@ export default function TestPaperDetailPage({ params }: TestPaperDetailPageProps
 
       const data = await res.json();
       if (!res.ok || !data.success) {
-        throw new Error(data.error || `Server rejected attempt creation (HTTP ${res.status}).`);
+        throw new Error(data.message || data.error || `Server rejected attempt creation (HTTP ${res.status}).`);
       }
 
       // Navigate to the verified session container
@@ -303,6 +305,12 @@ export default function TestPaperDetailPage({ params }: TestPaperDetailPageProps
             Back to Test Series
           </Link>
 
+          {testPaper.access && !testPaper.access.canStart ? (
+            <div className="sm:w-72 space-y-2">
+              <p className="text-xs font-bold text-[#17152A]">This is a paid test series (₹{Number(testPaper.price).toLocaleString('en-IN')}). Purchase it to start an attempt.</p>
+              <BuyTestSeriesButton paperId={testPaper.id} title={testPaper.title} price={Number(testPaper.price) || 0} examTag={testPaper.examTag} />
+            </div>
+          ) : (
           <button
             onClick={handleStartAttempt}
             disabled={!isReadyConfirmed || isStarting}
@@ -324,6 +332,7 @@ export default function TestPaperDetailPage({ params }: TestPaperDetailPageProps
               </>
             )}
           </button>
+          )}
         </div>
       </div>
     </div>

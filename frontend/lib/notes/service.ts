@@ -1,6 +1,7 @@
 import { getCommerceDb } from '@/lib/commerce/db';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { StudentNoteRecord, NotesSummaryMetrics } from './types';
+import { resolveStudentUuid } from '@/lib/identity/student-uuid';
 
 function extractPlainText(htmlOrMarkdown: string): string {
   if (!htmlOrMarkdown) return '';
@@ -87,7 +88,7 @@ export class StudentNotesService {
         document_id, document_title,
         title, content, plain_text_preview,
         tags, is_pinned, version,
-        created_at, updated_at
+        created_at, updated_at, student_uuid
       ) VALUES (
         $1,
         $2, $3,
@@ -98,7 +99,7 @@ export class StudentNotesService {
         $12, $13,
         $14, $15, $16,
         $17, $18, 1,
-        NOW(), NOW()
+        NOW(), NOW(), $19
       ) RETURNING *;`,
       [
         userId,
@@ -119,6 +120,7 @@ export class StudentNotesService {
         plainText,
         JSON.stringify(tags),
         isPinned,
+        resolveStudentUuid(userId), // Phase 4.3 (D-13): permanent student UUID
       ]
     );
 
@@ -263,7 +265,11 @@ export class StudentNotesService {
 
     const newContent = payload.content !== undefined ? payload.content : current.content;
     const newPreview = extractPlainText(newContent);
-    const newTags = payload.tags !== undefined ? JSON.stringify(payload.tags) : current.tags;
+    // node-postgres returns jsonb as a parsed JS array and would re-send an array as a PostgreSQL
+    // array literal ({"a","b"}), which jsonb rejects (22P02). Always bind JSON text.
+    const newTags = payload.tags !== undefined
+      ? JSON.stringify(Array.isArray(payload.tags) ? payload.tags : [])
+      : (typeof current.tags === 'string' ? current.tags : JSON.stringify(current.tags ?? []));
     const newPinned = payload.isPinned !== undefined ? payload.isPinned : current.is_pinned;
     const nextVersion = Number(current.version) + 1;
 

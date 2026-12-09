@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export interface NotificationRecord {
   id: number;
@@ -41,7 +42,12 @@ export const CANONICAL_DEFAULT_NOTIFICATIONS: NotificationRecord[] = [
   },
 ];
 
+// Phase 3.1E: DATA_STORE_DIR only (no application-folder fallback); legacy paths in development only.
 function getNotifPaths(): string[] {
+  return storeFilePaths('notifications.json', legacyGetNotifPaths);
+}
+
+function legacyGetNotifPaths(): string[] {
   const cwd = process.cwd();
   const persistentDir = process.env.DATA_STORE_DIR;
   const candidates = [
@@ -68,6 +74,9 @@ function getNotifPaths(): string[] {
 }
 
 export function readNotificationsFromDb(): NotificationRecord[] {
+  // Phase 3.1E: a persistent store is authoritative and is NEVER reset to built-in defaults:
+  // missing -> empty, corrupted -> error (file left untouched), an emptied store stays empty.
+  if (mutableStoreRoot('notifications.json')) return readStoreArrayStrict<NotificationRecord>(getNotifPaths());
   const paths = getNotifPaths();
   for (const filePath of paths) {
     try {

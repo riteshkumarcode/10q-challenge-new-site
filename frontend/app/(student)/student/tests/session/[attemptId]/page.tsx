@@ -30,6 +30,7 @@ import {
   RefreshCw,
   CloudCheck,
   CloudOff,
+  AlertTriangle,
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { MathText } from '@/components/student/MathText';
@@ -136,6 +137,24 @@ export default function AttemptSessionPage({ params }: AttemptSessionPageProps) 
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const pendingRetryRef = useRef<{ payload: any; attemptCount: number } | null>(null);
 
+  // Phase 3.14: exam session (one per browser tab), heartbeat sequence and server clock offset.
+  const sessionIdRef = useRef<string>('');
+  const seqRef = useRef(0);
+  const clockOffsetRef = useRef(0); // serverNow - Date.now(); the timer uses server time
+  const [sessionBlock, setSessionBlock] = useState<{ code: string; message: string } | null>(null);
+  if (typeof window !== 'undefined' && !sessionIdRef.current) {
+    const key = `10q_exam_session_${attemptId}`;
+    let sid = window.sessionStorage.getItem(key);
+    if (!sid) {
+      sid = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
+      window.sessionStorage.setItem(key, sid);
+    }
+    sessionIdRef.current = sid;
+  }
+  const examHeaders = () => ({ 'Content-Type': 'application/json', 'x-exam-session': sessionIdRef.current });
+
   // Submission State
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -160,9 +179,7 @@ export default function AttemptSessionPage({ params }: AttemptSessionPageProps) 
           `/api/student/tests/attempts/${encodeURIComponent(attemptId)}/submit`,
           {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
+            headers: examHeaders(),
             body: JSON.stringify({ submissionReason: reason }),
           }
         );
@@ -202,15 +219,20 @@ export default function AttemptSessionPage({ params }: AttemptSessionPageProps) 
           `/api/student/tests/attempts/${encodeURIComponent(attemptId)}/answers`,
           {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
+            headers: examHeaders(),
             body: JSON.stringify(payload),
           }
         );
 
         const data = await res.json();
         if (!res.ok || !data.success) {
+          if (res.status === 409 && /^SESSION_/.test(data.code || '')) {
+            // Another tab/device owns this exam: never retry, show the session notice instead.
+            pendingRetryRef.current = null;
+            setSessionBlock({ code: data.code, message: data.error });
+            setSaveStatus('error');
+            return;
+          }
           throw new Error(data.error || 'Server rejected response save');
         }
 
@@ -326,10 +348,30 @@ export default function AttemptSessionPage({ params }: AttemptSessionPageProps) 
         setMarkedForReview(restoredMarked);
         setVisited(restoredVisited);
 
+        // Phase 3.14: exact resume (saved question/section) and server clock offset.
+        try {
+          const rr = await fetch(`/api/student/tests/attempts/${encodeURIComponent(attemptId)}/resume`, { cache: 'no-store' });
+          const rd = await rr.json();
+          if (rr.ok && rd.success && rd.data) {
+            clockOffsetRef.current = new Date(rd.data.serverNow).getTime() - Date.now();
+            const pos = rd.data.position;
+            if (pos && pos.questionId) {
+              const idx = loadedQuestions.findIndex((q) => Number(q.id) === Number(pos.questionId));
+              if (idx >= 0) {
+                setCurrentIndex(idx);
+                if (pos.sectionId) setSelectedSubjectId('ALL');
+                restoredVisited.add(loadedQuestions[idx].id);
+              }
+            }
+          }
+        } catch {
+          // Resume metadata is best effort; answers above are already restored from the server.
+        }
+
         // Calculate authoritative time left
         if (data.expiresAt) {
           const expiryMs = new Date(data.expiresAt).getTime();
-          const nowMs = Date.now();
+          const nowMs = Date.now() + clockOffsetRef.current;
           const diffSec = Math.max(0, Math.floor((expiryMs - nowMs) / 1000));
           setTimeLeftSeconds(diffSec);
           if (diffSec <= 0) {
@@ -352,7 +394,7 @@ export default function AttemptSessionPage({ params }: AttemptSessionPageProps) 
 
     const tick = () => {
       const expiryMs = new Date(attempt.expiresAt).getTime();
-      const nowMs = Date.now();
+      const nowMs = Date.now() + clockOffsetRef.current; // server-authoritative clock
       const diffSec = Math.max(0, Math.floor((expiryMs - nowMs) / 1000));
       setTimeLeftSeconds(diffSec);
 
@@ -369,8 +411,62 @@ export default function AttemptSessionPage({ params }: AttemptSessionPageProps) 
     return () => clearInterval(timerInterval);
   }, [attempt?.expiresAt, isExpired]);
 
+  // Phase 3.14: heartbeat (every 15 s, on reconnect and when the tab becomes visible). It confirms
+  // the session, records the current question/section and re-syncs the server clock.
+  const currentQuestionIdRef = useRef<number | null>(null);
+  const sendHeartbeat = useCallback(async (takeover = false) => {
+    if (!attemptId || isSubmitted || isExpired || !sessionIdRef.current) return;
+    if (sessionBlock && sessionBlock.code === 'SESSION_SUPERSEDED' && !takeover) return;
+    seqRef.current += 1;
+    const qid = currentQuestionIdRef.current;
+    try {
+      const res = await apiClient(`/api/student/tests/attempts/${encodeURIComponent(attemptId)}/heartbeat`, {
+        method: 'POST',
+        headers: examHeaders(),
+        body: JSON.stringify({
+          sessionId: sessionIdRef.current,
+          seq: seqRef.current,
+          clientSentAt: new Date(Date.now() + clockOffsetRef.current).toISOString(),
+          takeover,
+          position: qid ? { questionId: qid } : null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        clockOffsetRef.current = new Date(data.data.serverNow).getTime() - Date.now();
+        if (takeover || (sessionBlock && sessionBlock.code === 'SESSION_CONFLICT')) setSessionBlock(null);
+        return;
+      }
+      if (res.status === 409 && /^SESSION_/.test(data.code || '')) setSessionBlock({ code: data.code, message: data.error });
+      else if (res.status === 410) setIsExpired(true);
+    } catch {
+      // Offline: the next heartbeat (or the 'online' event) retries; answers are re-sent by the save queue.
+    }
+  }, [attemptId, isSubmitted, isExpired, sessionBlock]);
+
+  useEffect(() => {
+    if (isLoading || !attempt || isSubmitted || isExpired) return;
+    sendHeartbeat();
+    const iv = setInterval(() => sendHeartbeat(), 15000);
+    const onOnline = () => sendHeartbeat();
+    const onVisible = () => { if (document.visibilityState === 'visible') sendHeartbeat(); };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(iv); window.removeEventListener('online', onOnline); document.removeEventListener('visibilitychange', onVisible); };
+  }, [isLoading, attempt, isSubmitted, isExpired, sendHeartbeat]);
+
   // Current Question
   const currentQuestion = questions[currentIndex];
+  currentQuestionIdRef.current = currentQuestion ? Number(currentQuestion.id) : null;
+  // Record a position change promptly (debounced by the server: unchanged positions are not written).
+  const lastSentPosRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!currentQuestion || isLoading || isSubmitted) return;
+    if (lastSentPosRef.current === Number(currentQuestion.id)) return;
+    lastSentPosRef.current = Number(currentQuestion.id);
+    const t = setTimeout(() => sendHeartbeat(), 800);
+    return () => clearTimeout(t);
+  }, [currentQuestion, isLoading, isSubmitted, sendHeartbeat]);
 
   // Mark current question as visited when index changes
   useEffect(() => {
@@ -653,6 +749,24 @@ export default function AttemptSessionPage({ params }: AttemptSessionPageProps) 
             <ChevronLeft size={16} /> Return to Test Series
           </Link>
         </div>
+      </div>
+    );
+  }
+
+  // Phase 3.14: another tab/device owns this exam
+  if (sessionBlock && !isSubmitted) {
+    return (
+      <div className="bg-white rounded-3xl border border-[#E7E3F5] p-10 text-center max-w-lg mx-auto shadow-xs space-y-4 my-16" role="alert">
+        <AlertTriangle size={36} className="mx-auto text-amber-500" />
+        <h2 className="text-lg font-black text-[#17152A]">This exam is open somewhere else</h2>
+        <p className="text-sm text-[#6E6990]">{sessionBlock.message} Your saved answers are safe and the exam timer keeps running on the server.</p>
+        <button
+          type="button"
+          onClick={() => sendHeartbeat(true)}
+          className="px-5 py-2.5 rounded-xl bg-[#5034EB] text-white text-sm font-bold hover:bg-[#3F27C9]"
+        >
+          Continue the exam in this tab
+        </button>
       </div>
     );
   }

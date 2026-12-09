@@ -8,7 +8,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const auth = await requireAdmin(req);
+    const auth = await requireAdmin(req, 'INVOICES', 'DOWNLOAD_INVOICE_PDF');
     if (!auth.authenticated || !auth.user) {
       return NextResponse.json({ success: false, error: 'Unauthorized: Admin access required' }, { status: 403 });
     }

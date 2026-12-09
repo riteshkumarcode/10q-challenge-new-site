@@ -8,12 +8,14 @@
 import * as crypto from 'node:crypto';
 import { getCommerceDb } from './db';
 import { RefundEntity, RefundStatus } from './types';
+import { revokeEnrolmentsForRefundedOrder, deliverNotice } from '../admin/enrolment-corrections';
 
 export interface InitiateRefundInput {
   orderId: string;
   amount?: number; // If omitted, defaults to full remaining refundable amount
   reason: string;
   adminUserId: number; // Authentic Admin ID
+  adminRole?: string | null; // recorded on automatic revocation audit rows
 }
 
 export interface InitiateRefundResult {
@@ -21,6 +23,8 @@ export interface InitiateRefundResult {
   refund?: RefundEntity;
   error?: string;
   remainingRefundableAmount?: number;
+  /** Enrolment ids revoked automatically because this refund completed a full refund (R7). */
+  revokedEnrollmentIds?: string[];
 }
 
 export class RefundService {
@@ -35,7 +39,8 @@ export class RefundService {
 
     const db = await getCommerceDb();
 
-    return await db.transaction(async (tx) => {
+    let pendingNotices: any[] = [];
+    const outcome: InitiateRefundResult = await db.transaction(async (tx) => {
       // 1. Lock and retrieve Order
       const orderRes = await tx.query(
         `SELECT id, order_number, user_id, net_payable_amount, status 
@@ -168,7 +173,21 @@ export class RefundService {
         ]
       );
 
+      // 8b. R7: a confirmed FULL refund revokes the entitlement atomically with the refund itself.
+      let revokedEnrollmentIds: string[] = [];
+      if (isFullRefund) {
+        const rv = await revokeEnrolmentsForRefundedOrder(tx, {
+          orderId: order.id, refundId: String(refundRow.id), refundReference: refundRef,
+          actorAdminId: input.adminUserId, actorAdminRole: input.adminRole ?? null,
+        });
+        revokedEnrollmentIds = rv.revoked;
+        pendingNotices = rv.notices;
+      }
+
       // 9. Sync Invoice Status and Record Refund Reference
+      // SAVEPOINT: in PostgreSQL a failed statement aborts the whole transaction, so the invoice
+      // sync is isolated to keep it genuinely non-fatal for the refund + revocation.
+      await tx.query('SAVEPOINT refund_invoice_sync');
       try {
         const targetInvoiceStatus = isFullRefund ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
         await tx.query(
@@ -188,7 +207,9 @@ export class RefundService {
            WHERE order_id = $5;`,
           [targetInvoiceStatus, refundRef, requestedAmount, isFullRefund, order.id]
         );
+        await tx.query('RELEASE SAVEPOINT refund_invoice_sync');
       } catch (invErr) {
+        await tx.query('ROLLBACK TO SAVEPOINT refund_invoice_sync');
         console.error('[RefundService] Invoice status sync error (non-fatal):', invErr);
       }
 
@@ -198,8 +219,19 @@ export class RefundService {
         success: true,
         refund: refundEntity,
         remainingRefundableAmount: Math.max(0, Math.round((orderCapturedAmount - newTotalRefunded) * 100) / 100),
+        revokedEnrollmentIds,
       };
     });
+    // Student notices are delivered only after COMMIT (never e-mail about a rolled-back revocation).
+    for (const n of pendingNotices) {
+      try { await deliverNotice(n); } catch (e) { console.error('[RefundService] access notice delivery failed (notice kept):', (e as any)?.message); }
+    }
+    // Phase 3.17: refund e-mail, only after COMMIT, deduplicated per refund id.
+    if (outcome.success && outcome.refund) {
+      const { notifyRefundProcessed } = await import('@/lib/email/journeys');
+      await notifyRefundProcessed(outcome.refund as any, (outcome.revokedEnrollmentIds || []).length > 0 || outcome.remainingRefundableAmount === 0);
+    }
+    return outcome;
   }
 
   /**

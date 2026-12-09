@@ -8,6 +8,10 @@ const fs = require('fs');
 process.env.JWT_SECRET = '10QChallenge_SecureKey_SuperSecret_2026_Minimum256BitsLongRequired!';
 process.env.SETUP_ADMIN_SECRET = 'Phase3_Setup_Secret_Test_2026_Key!';
 
+// Phase 3.1C: run on a throw-away login database (never database/10q_auth_dev.db) with generated passwords.
+require('./lib/use-temporary-auth-db');
+const { generateTestPassword } = require('./lib/test-credentials');
+
 // Use frontend compiled / source auth modules
 const { AuthDb } = require('../frontend/lib/auth/database');
 const { hashPassword, verifyPassword, validatePasswordStrength } = require('../frontend/lib/auth/password');
@@ -63,12 +67,14 @@ async function runTestSuite() {
 
   // Test creating an initial admin
   const adminEmail = `lead.admin.${Date.now()}@10qchallenge.in`;
-  const adminHash = await hashPassword('AdminPass2026!');
+  const adminHash = await hashPassword(generateTestPassword('Adm'));
   const adminUser = AuthDb.createUser({
     fullName: 'Lead Platform Administrator',
     email: adminEmail,
     passwordHash: adminHash,
     role: 'ADMIN',
+    // Phase 3.1A: administrators are never defaulted to SUPER_ADMIN; the initial admin gets it explicitly.
+    adminRole: 'SUPER_ADMIN',
     isActive: true,
   });
 
@@ -84,7 +90,7 @@ async function runTestSuite() {
   // --------------------------------------------------------------------------
   console.log('\n--- TEST GROUP 3: Registration & Duplicate Email Handling ---');
   const studentEmail = `student.test.${Date.now()}@example.com`;
-  const studentHash = await hashPassword('StudentPass2026!');
+  const studentHash = await hashPassword(generateTestPassword('Stu'));
 
   const studentUser = AuthDb.createUser({
     fullName: 'Aarav Student',

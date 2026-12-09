@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/serverAuth';
-import { checkRateLimit } from '@/lib/auth/rateLimiter';
+import { consumeRateLimit } from '@/lib/auth/rateLimiter';
 import { LearningProgressService } from '@/lib/learning/progress-service';
+import { resolveContentCourseId } from '@/lib/learning/content-binding';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { readVideosFromDb } from '@/lib/db/videos';
 import { getCommerceDb } from '@/lib/commerce/db';
@@ -51,7 +52,7 @@ export async function GET(
   }
 
   // 5. Rate limit: 60 requests per minute
-  const rateLimit = checkRateLimit(`classroom_video_${authenticatedUserId}_${courseId}`, 60, 60 * 1000);
+  const rateLimit = consumeRateLimit(`classroom_video_${authenticatedUserId}_${courseId}`, 60, 60 * 1000);
   if (!rateLimit.allowed) {
     return NextResponse.json(
       {
@@ -92,14 +93,8 @@ export async function GET(
   }
 
   // 8. Validate that video strictly belongs to the requested course's academic hierarchy
-  const chapters = AcademicHierarchyValidator.getChapters();
-  const matchingChapter = chapters.find(
-    (ch) =>
-      ch.chapterName.trim().toLowerCase() === video.chapter.trim().toLowerCase() ||
-      (video as any).chapterId === ch.id
-  );
-
-  if (!matchingChapter || Number(matchingChapter.courseId) !== courseId) {
+  // R10: Chapter Master id first; unique-name fallback only (lib/learning/content-binding.ts).
+  if (resolveContentCourseId(video) !== courseId) {
     return NextResponse.json(
       {
         success: false,
@@ -129,6 +124,19 @@ export async function GET(
     }
   } catch (err) {
     // Non-fatal fallback
+  }
+
+  // R8: the SERVER records the start of playback (completion later requires enough elapsed time
+  // since this server-observed start). Never downgrades a completed record.
+  if (videoStatus === 'NOT_STARTED') {
+    try {
+      await LearningProgressService.recordContentProgress({
+        userId: authenticatedUserId, courseId, contentType: 'VIDEO' as any, contentIdentifier: String(video.id), status: 'IN_PROGRESS' as any,
+      });
+      videoStatus = 'IN_PROGRESS';
+    } catch (err) {
+      console.error('[video playback] could not record server-observed start:', (err as any)?.message);
+    }
   }
 
   // 10. Deliver sanitized playback configuration (never exposing server secrets or private keys)

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/serverAuth';
-import { checkRateLimit } from '@/lib/auth/rateLimiter';
+import { consumeRateLimit } from '@/lib/auth/rateLimiter';
 import { StudentNotesService } from '@/lib/notes/service';
 
 export const dynamic = 'force-dynamic';
@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
     return auth.errorResponse!;
   }
 
-  const rl = checkRateLimit(`note_create_${auth.user.id}`, 60, 60 * 1000);
+  const rl = consumeRateLimit(`note_create_${auth.user.id}`, 60, 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { success: false, error: 'Too many requests. Please slow down.' },

@@ -1,0 +1,40 @@
+# ==============================================================================
+# 10Q CHALLENGE LMS — FEATURE 13: DEDICATED POSTGRESQL 16 TEST ENVIRONMENT
+# ==============================================================================
+# Isolated, localhost-only container for real multi-process concurrency verification.
+#
+# Commands:
+#   Start: docker compose -p 10q-feature13-pgtest -f docker-compose.feature13-test.yml up -d
+#   Stop:  docker compose -p 10q-feature13-pgtest -f docker-compose.feature13-test.yml stop
+#   Logs:  docker compose -p 10q-feature13-pgtest -f docker-compose.feature13-test.yml logs -f
+# ==============================================================================
+
+version: '3.8'
+
+services:
+  postgres-test:
+    image: postgres:16-alpine
+    container_name: 10q-feature13-postgres
+    restart: "no"
+    labels:
+      project: "10q-feature13-pgtest"
+      purpose: "disposable-concurrency-verification"
+    environment:
+      POSTGRES_DB: feature13_concurrency_test
+      POSTGRES_USER: test_worker
+      POSTGRES_PASSWORD: test_worker_password_local_only
+      PGDATA: /var/lib/postgresql/data/pgdata
+    ports:
+      # Bind exclusively to localhost interface to prevent any network exposure
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - 10q_feature13_pgtest_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test_worker -d feature13_concurrency_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  10q_feature13_pgtest_data:
+    name: 10q_feature13_pgtest_data
