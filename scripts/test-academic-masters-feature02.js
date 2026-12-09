@@ -301,19 +301,31 @@ async function runFeature02Suite() {
   // ----------------------------------------------------------------
   console.log('\n[SECTION 5] Live Local Server HTTP Endpoint Verification');
 
-  // Probe 1: Public Course Detail API
-  const publicCourseRes = await httpProbe(`${BASE_URL}/api/courses/bitsat-2026-master-crash-course`);
+  // Probe 1: Public Course Detail API.
+  // Course #1 (BITSAT) is ARCHIVED for the production release (owner decision 2026-12-04, commit bd9a29b):
+  // its public detail must NOT be served. The public-detail and dynamic-curriculum checks below therefore
+  // run against the active Course #2 (JEE Main), which shares the many-to-many academic hierarchy.
+  const archivedCourseRes = await httpProbe(`${BASE_URL}/api/courses/bitsat-2026-master-crash-course`);
+  assert(
+    archivedCourseRes.status === 404,
+    `GET /api/courses/bitsat-2026-master-crash-course (archived Course #1) returns HTTP 404 (actual: ${archivedCourseRes.status})`
+  );
+  assert(
+    !(archivedCourseRes.json && archivedCourseRes.json.success === true),
+    'Archived Course #1 public response is not a success payload'
+  );
+  const publicCourseRes = await httpProbe(`${BASE_URL}/api/courses/jee-main-2026-rank-booster-batch`);
   assert(
     publicCourseRes.status === 200,
-    `GET /api/courses/bitsat-2026-master-crash-course returns HTTP 200 OK (actual: ${publicCourseRes.status})`
+    `GET /api/courses/jee-main-2026-rank-booster-batch returns HTTP 200 OK (actual: ${publicCourseRes.status})`
   );
   assert(
     publicCourseRes.json && publicCourseRes.json.success === true,
     'Public course response has success: true'
   );
   assert(
-    publicCourseRes.json && publicCourseRes.json.data && publicCourseRes.json.data.id === 1,
-    'Public course payload matches Course #1'
+    publicCourseRes.json && publicCourseRes.json.data && publicCourseRes.json.data.id === 2,
+    'Public course payload matches Course #2 (active)'
   );
 
   // Probe 2: Public Course Dynamic Curriculum Delivery
@@ -328,9 +340,15 @@ async function runFeature02Suite() {
       mod1.title.includes('Physics'),
       `First syllabus module is Physics (title: '${mod1.title}')`
     );
+    // Exact expectation derived from the stores for the course under test (Course #2, Subject #1 Physics):
+    // one entry per active topic, or one entry for an active chapter that has no topics. (The previous
+    // ">= 4" threshold was a property of archived Course #1's data.)
+    const expectedPhysicsEntries = chapters
+      .filter((ch) => ch.courseId === 2 && ch.subjectId === 1 && ch.isActive !== false)
+      .reduce((n, ch) => n + Math.max(1, topics.filter((t) => t.chapterId === ch.id && t.isActive !== false).length), 0);
     assert(
-      Array.isArray(mod1.topics) && mod1.topics.length >= 4,
-      `Physics module contains detailed topic breakdowns (actual: ${mod1.topics?.length || 0} topics)`
+      Array.isArray(mod1.topics) && expectedPhysicsEntries >= 1 && mod1.topics.length === expectedPhysicsEntries,
+      `Physics module contains detailed topic breakdowns (actual: ${mod1.topics?.length || 0}, expected from stores: ${expectedPhysicsEntries})`
     );
   }
 
