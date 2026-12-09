@@ -23,7 +23,7 @@
     "metaDescription": "Crack BITSAT 2026 with toppers guidance.",
     "courseLink": "/course-detail/bitsat-2026-master-crash-course",
     "isShowInIndex": true,
-    "isActive": true,
+    "isActive": false,
     "isShowInMentorship": false,
     "isShowInTestSeries": true,
     "rating": 4.9,
@@ -32,7 +32,7 @@
     "createdBy": "Admin_A@10qchallenge.in",
     "updatedBy": "Master Admin (test.admin@10qchallenge.in)",
     "createdAt": "2026-11-14T21:45:15.997Z",
-    "updatedAt": "2026-11-18T08:24:27.922Z",
+    "updatedAt": "2026-12-04T11:07:41.282Z",
     "examTag": "BITSAT",
     "discountPrice": 4999,
     "thumbnailUrl": "/uploads/courses/bitsat-crash-thumb.png",
@@ -42,7 +42,9 @@
       2,
       3,
       4
-    ]
+    ],
+    "archivedAt": "2026-12-04T11:07:41.282Z",
+    "archiveReason": "Testing-only content (owner decision 2026-12-04); archived in development so it cannot be listed, searched, purchased or newly enrolled."
   },
   {
     "id": 2,
