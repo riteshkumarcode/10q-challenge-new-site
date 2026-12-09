@@ -49,7 +49,7 @@ The production Caddyfile still answers **404** for `/api/internal/*` and `/api/h
 
 **Credentials** (step 3 preparation, on the VPS):
 1. Run `docker run --rm -it caddy:2 caddy hash-password` and type the password at the prompt.
-2. Put the hash into `deploy/env/caddy.env` (0600), **single-quoted**: `TENQ_PRELAUNCH_PASSWORD_HASH='$2a$14$...'`. The hash contains `$`, which Docker Compose interpolates in env files; unquoted, the hash is silently corrupted whenever its salt starts with a letter, and nobody can log in (Phase 4.7, B-47-3). After Caddy starts, verify that an unauthenticated request returns **401** and an authenticated one returns **200**.
+2. Put the hash into `deploy/env/caddy.env` (0600), **single-quoted**: `TENQ_PRELAUNCH_PASSWORD_HASH='$2a$14$...'`. The hash contains `$`, which Docker Compose interpolates in env files; unquoted, the hash is silently corrupted whenever its salt starts with a letter, and nobody can log in (Phase 4.7, B-47-3). An unquoted hash whose salt starts with a digit, `.` or `/` happens to survive (Phase D O-3), so a successful login does **not** prove the quoting is right. Unquoted, Compose also prints the hash text in a `variable is not set` warning on every command (Phase E). Always run this check, which prints `1` and never the hash: `grep -Ec "^TENQ_PRELAUNCH_PASSWORD_HASH='[\$]2[aby][\$][0-9]{2}[\$][./A-Za-z0-9]{53}'\$" deploy/env/caddy.env`. Anything else means: fix the quoting first. After Caddy starts, verify that an unauthenticated request returns **401**, a wrong password returns **401** and the correct one returns **200**. Never paste the password or the hash into a ticket, chat or log.
 3. The owner shares the password with the acceptance testers through a password manager only.
 
 ## 3. Step details

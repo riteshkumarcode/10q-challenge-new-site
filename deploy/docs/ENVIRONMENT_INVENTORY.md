@@ -108,7 +108,7 @@ A change to either URL requires a **rebuild**.
 |---|---|---|---|---|
 | `TENQ_SITE_MODE` (`deploy/.env`) | `prelaunch` (default: Basic-Auth gate) or `public` | O (default `prelaunch`) | Set to `public` **only** by the public-launch authorization | `docker compose config` shows the mounted `gate-*.caddy` |
 | `TENQ_PRELAUNCH_USER` (`caddy.env`) | Gate user name | **R while pre-launch** | OWNER | Caddy refuses to start without the hash |
-| `TENQ_PRELAUNCH_PASSWORD_HASH` (`caddy.env`) | bcrypt hash (`caddy hash-password`, typed at the prompt) | **R while pre-launch** | OWNER | Caddy refuses an unset or invalid hash (fail closed, tested) |
+| `TENQ_PRELAUNCH_PASSWORD_HASH` (`caddy.env`) | bcrypt hash (`caddy hash-password`, typed at the prompt), **single-quoted**: `'$2a$14$...'` | **R while pre-launch** | OWNER | Caddy refuses an unset hash (fail closed, tested). An unquoted hash is corrupted by Compose `$` interpolation when its salt starts with a letter: Caddy then starts but rejects every login. A salt starting with a digit, `.` or `/` survives by chance, so a working login does not prove the quoting. Unquoted, Compose also prints the hash text in a `The "…" variable is not set` warning on every command, leaking it into terminal and CI logs. Check the quoting with the `grep -Ec` command in [DEPLOYMENT_RUNBOOK.md](DEPLOYMENT_RUNBOOK.md) B-8 (must print `1`). |
 
 ## G. Backup tooling ([BACKUP_GUIDE.md](BACKUP_GUIDE.md))
 
