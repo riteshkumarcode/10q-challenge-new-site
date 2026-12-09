@@ -1,5 +1,5 @@
 // LEGACY TOOL (guarded, 2026-12-04): DELETES its target directory, then rebuilds it from migrations
-// 01-04 + learning 01-02 only (no 05+) and seeds one test enrolment. Disposable temp targets only.
+// 01-04 + learning 01-02 only (no 05+) and seeds one test enrolment. Registered disposable sandbox children only (lib/legacy-db-tool-guard.js).
 const { guardLegacyDbTool } = require('./lib/legacy-db-tool-guard');
 const { target: guardedTarget } = guardLegacyDbTool({
   tool: 'reinit-commerce-db',
@@ -12,7 +12,7 @@ const { PGlite } = require('@electric-sql/pglite');
 
 async function main() {
   const root = path.resolve(__dirname, '..');
-  const dbDir = guardedTarget; // explicit, temp-only LEGACY_DB_TOOL_TARGET (no default)
+  const dbDir = guardedTarget; // explicit LEGACY_DB_TOOL_TARGET, a registered sandbox child (no default)
 
   console.log('[reinit-commerce-db] Cleaning directory:', dbDir);
   if (fs.existsSync(dbDir)) {
