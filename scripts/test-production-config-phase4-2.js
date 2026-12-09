@@ -224,7 +224,14 @@ const read = (p) => fs.readFileSync(path.join(repo, p), 'utf8').replace(/\r\n/g,
   });
   await test('legacy .NET/SQL Server compose retired: not at root, archive redacted, no secret from it in active files', () => {
     assert(!fs.existsSync(path.join(repo, 'docker-compose.yml')) && !fs.existsSync(path.join(frontendDir, 'Dockerfile')));
-    const orig = spawnSync('git', ['show', 'HEAD:docker-compose.yml'], { cwd: repo, encoding: 'utf8' }).stdout || '';
+    // The retired file is read from the LAST commit that still contained it (W-49-3): HEAD while the
+    // retirement is uncommitted, otherwise the parent of the commit that deleted it. Never a fixed HEAD.
+    const git = (args) => (spawnSync('git', args, { cwd: repo, encoding: 'utf8' }).stdout || '');
+    let orig = git(['show', 'HEAD:docker-compose.yml']);
+    if (!orig) {
+      const deletedIn = git(['log', '-1', '--format=%H', '--diff-filter=D', 'HEAD', '--', 'docker-compose.yml']).trim();
+      if (/^[0-9a-f]{40}$/.test(deletedIn)) orig = git(['show', `${deletedIn}^:docker-compose.yml`]);
+    }
     const secrets = [...orig.matchAll(/(?:SA_PASSWORD=|Password=|Jwt__Key=|MerchantKey=\$\{[A-Z_]+:-)([^;\s}]+)/g)].map((m) => m[1]).filter((v) => v.length >= 6);
     assert(secrets.length >= 2, 'could not read retired values from git history');
     const active = ['legacy/dotnet-sqlserver/docker-compose.legacy.yml.ARCHIVED', 'Dockerfile', '.dockerignore', 'deploy/docker-compose.production.yml', 'deploy/Caddyfile', 'deploy/env/app.env.example', 'deploy/env/postgres.env.example', '.env.production.example', '.github/workflows/ci-cd.yml'];
