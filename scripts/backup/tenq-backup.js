@@ -51,7 +51,7 @@ const FORMAT_VERSION = 1;
 const KNOWN_MIGRATIONS = [
   '01_init_commerce_schema', '02_settlement_procedure', '03_orders_coupons_settlement_schema', '04_invoices_schema',
   '05_init_learning_schema', '06_doubts_and_notes_schema', '07_enrolment_corrections', '08_entitlement_lifecycle',
-  '09_order_lifecycle', '10_student_uuid',
+  '09_order_lifecycle', '10_student_uuid', '11_owner_test_enrollment',
 ];
 const REQUIRED_SQLITE_TABLES = ['users', 'user_sessions'];
 const ROOT_MARKER = '.tenq-backup-root';

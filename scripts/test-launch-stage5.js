@@ -351,6 +351,11 @@ const bootstrap = require('./owner-bootstrap-existing-account.js');
     assert(b.classify('database/something-else.bin') === 'unsupported', 'other files still unsupported');
     assert(b.classify('database/10q_auth_dev.db') === 'sqlite', 'sqlite');
   });
+  await test('D3 backup tool knows every migration the application registers (verify would otherwise refuse new backups)', async () => {
+    const b = require('./backup/tenq-backup.js');
+    const reg = (await db.query('SELECT version FROM commerce.schema_migrations ORDER BY version')).rows.map((r) => r.version);
+    assert(JSON.stringify(reg) === JSON.stringify(b.KNOWN_MIGRATIONS), `${JSON.stringify(reg)} vs ${JSON.stringify(b.KNOWN_MIGRATIONS)}`);
+  });
 
   console.log(`Stage 5 launch: ${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
