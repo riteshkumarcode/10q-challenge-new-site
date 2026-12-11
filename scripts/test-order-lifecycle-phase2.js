@@ -174,7 +174,7 @@ const sha512 = (s) => crypto.createHash('sha512').update(s).digest('hex');
   console.log('\n0. Migration 09');
   await test('09_order_lifecycle recorded after 01-08; pending-order unique index, reconciliation table and TTL (30 minutes) exist', async () => {
     const v = (await all(`SELECT version FROM commerce.schema_migrations ORDER BY version`)).map((r) => r.version);
-    assert(v.length === 10 && v[8] === '09_order_lifecycle' && v[9] === '10_student_uuid', JSON.stringify(v)); // Phase 4.3: 10_student_uuid follows
+    assert(v.length === 11 && v[8] === '09_order_lifecycle' && v[9] === '10_student_uuid' && v[10] === '11_owner_test_enrollment', JSON.stringify(v)); // Phase 4.3: 10_student_uuid follows; 2026-12-12: 11_owner_test_enrollment
     const idx = await one(`SELECT indexdef FROM pg_indexes WHERE indexname = 'uq_orders_one_pending_per_student_course'`);
     assert(idx && /UNIQUE/i.test(idx.indexdef) && /PENDING_PAYMENT/.test(idx.indexdef), JSON.stringify(idx));
     assert((await one(`SELECT to_regclass('commerce.payment_reconciliation_cases')::text AS t`)).t, 'table');

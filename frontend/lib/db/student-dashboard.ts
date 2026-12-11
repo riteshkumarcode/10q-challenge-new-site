@@ -297,7 +297,7 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
     // / ACCESS_GRANTING_ENROLMENT_SQL): a Super Admin complimentary grant opens the classroom, so the
     // dashboard must count it too (it was previously omitted).
     (c) => (['SETTLED', 'UNVERIFIED_HISTORICAL'].includes(c.settlementStatus)
-        || (c.enrollmentSource === 'COMPLIMENTARY_GRANT' && c.settlementStatus === 'NOT_APPLICABLE'))
+        || ((c.enrollmentSource === 'COMPLIMENTARY_GRANT' || c.enrollmentSource === 'OWNER_TEST') && c.settlementStatus === 'NOT_APPLICABLE'))
       && ['ACTIVE', 'PROVISIONED'].includes(c.accessState)
   );
 

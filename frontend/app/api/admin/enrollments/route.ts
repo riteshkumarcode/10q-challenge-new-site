@@ -8,7 +8,7 @@ import { readCoursesFromDb } from '@/lib/db/courses';
 export const dynamic = 'force-dynamic';
 
 const ACCESS_STATES = ['PROVISIONED', 'ACTIVE', 'SUSPENDED', 'REVOKED', 'EXPIRED'];
-const SOURCES = ['COMMERCE_ORDER', 'INTERNAL_FREE_GRANT', 'COMPLIMENTARY_GRANT', 'LEGACY_MIGRATION', 'MANUAL_REVIEW_QUARANTINE'];
+const SOURCES = ['COMMERCE_ORDER', 'INTERNAL_FREE_GRANT', 'COMPLIMENTARY_GRANT', 'OWNER_TEST', 'LEGACY_MIGRATION', 'MANUAL_REVIEW_QUARANTINE'];
 
 /**
  * Read-only enrolment register: every enrolment with its student, course, access state,
@@ -84,7 +84,7 @@ export async function GET(req: NextRequest) {
       page,
       pageSize,
       totalPages: Math.max(1, Math.ceil(total / pageSize)),
-      filters: { accessStates: ACCESS_STATES, sources: SOURCES, courses: [...courses.values()].map((c) => ({ id: String(c.id), title: c.title })) },
+      filters: { accessStates: ACCESS_STATES, sources: SOURCES, courses: [...courses.values()].map((c: any) => ({ id: String(c.id), title: c.title, isActive: c.isActive !== false, archived: String(c.status || '').toLowerCase() === 'archived' || !!c.archivedAt })) },
     });
   } catch (err) {
     console.error('[Admin Enrollments] list failed:', (err as Error).message);

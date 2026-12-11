@@ -145,6 +145,10 @@ export async function getStudentCoursesData(userId: number): Promise<StudentCour
           settledCount++;
           statusLabel = 'Enrolled (Complimentary)';
           statusCategory = 'ACTIVE';
+        } else if (enrollmentSource === 'OWNER_TEST' && settlementStatus === 'NOT_APPLICABLE' && (accessState === 'ACTIVE' || accessState === 'PROVISIONED')) {
+          settledCount++;
+          statusLabel = 'Test access (no payment)';
+          statusCategory = 'ACTIVE';
         } else if (settlementStatus === 'UNVERIFIED_HISTORICAL') {
           statusLabel = 'Historical Verification Pending';
           statusCategory = 'UNVERIFIED';

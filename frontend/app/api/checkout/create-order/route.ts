@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { OrderService } from '@/lib/commerce/order-service';
 import { CheckoutRefusedError } from '@/lib/commerce/entitlement-policy';
-import { PayUService, PaymentConfigurationError } from '@/lib/commerce/payu';
+import { PayUService, PaymentConfigurationError, PaymentsNotOpenError, sandboxCheckoutAllowed } from '@/lib/commerce/payu';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,6 +63,8 @@ export async function POST(req: NextRequest) {
 
     // 3. Phase 4.2: refuse before any order row exists if the payment configuration is missing/invalid.
     PayUService.assertConfigured();
+    // 2026-12-12: no sandbox purchases by the public on the live site (see sandboxCheckoutAllowed).
+    if (!sandboxCheckoutAllowed(user.email)) throw new PaymentsNotOpenError();
 
     // 4. Create Order Server-Side
     const result = await OrderService.createOrder({
@@ -89,6 +91,9 @@ export async function POST(req: NextRequest) {
     );
   } catch (error: any) {
     // Phase 4.2: payment configuration missing / invalid -> 503, generic message, nothing created.
+    if (error instanceof PaymentsNotOpenError) {
+      return NextResponse.json({ success: false, error: 'PAYMENTS_NOT_OPEN', message: 'Online payments are not open yet, so no order was created and nothing was charged. Please check back soon or contact us for help.' }, { status: 503 });
+    }
     if (error instanceof PaymentConfigurationError) {
       console.error('[API /api/checkout/create-order] payment configuration error:', error.message);
       return NextResponse.json({ success: false, error: 'PAYMENT_NOT_CONFIGURED', message: 'Online payments are temporarily unavailable. Please try again later.' }, { status: 503 });

@@ -35,7 +35,7 @@ import { readPlatformSettings } from '@/lib/db/settings';
 import { sendEmail, publicAppUrl } from '@/lib/email/mailer';
 import { resolveStudentUuid } from '@/lib/identity/student-uuid';
 
-export type CorrectionAction = 'COMPLIMENTARY_GRANT' | 'REVOKE_FULL_REFUND' | 'SUSPEND_CHARGEBACK' | 'REVIEW_NOTE' | 'REINSTATE_CHARGEBACK_WON' | 'REVOKE_CHARGEBACK_LOST';
+export type CorrectionAction = 'COMPLIMENTARY_GRANT' | 'REVOKE_FULL_REFUND' | 'SUSPEND_CHARGEBACK' | 'REVIEW_NOTE' | 'REINSTATE_CHARGEBACK_WON' | 'REVOKE_CHARGEBACK_LOST' | 'TEST_ENROLMENT_GRANT' | 'TEST_ENROLMENT_REVOKE';
 export interface Actor { id: number; email: string | null; adminRole: string | null }
 export type CorrectionResult =
   | { ok: true; status: number; duplicate: boolean; correction: any; notice?: any }
@@ -157,6 +157,73 @@ export async function grantComplimentary(actor: Actor, input: { userId: unknown;
     )).rows[0];
     const correction = await insertCorrection(tx, { key, fp, action: 'COMPLIMENTARY_GRANT', enrollmentId: enrolment.id, orderId: null, userId, courseId, prev: null, next: 'ACTIVE', reason, evidence: { courseTitle: course.title }, actor });
     return { ok: true, status: 201, duplicate: false, correction };
+  });
+}
+
+// ------------------------------------------------------------------------------
+// Owner Test Enrollment (owner-approved 2026-12-12)
+//   * Super Admin only, mandatory reason, idempotency key, append-only correction row + audit row.
+//   * Source OWNER_TEST, settlement NOT_APPLICABLE, no order: no payment, invoice, revenue or
+//     reconciliation record is created or changed.
+//   * Unlike a complimentary grant it may target an INACTIVE (unpublished) course so the owner can
+//     review content before sales open. Archived courses and test series are refused.
+//   * Revocation only ever applies to OWNER_TEST enrolments and sends no student notice.
+// ------------------------------------------------------------------------------
+export const TEST_ENROLMENT_SOURCE = 'OWNER_TEST';
+
+export async function grantTestEnrolment(actor: Actor, input: { userId: unknown; courseId: unknown; reason: unknown; idempotencyKey: unknown }): Promise<CorrectionResult> {
+  const bad = validateCommon(actor, input.reason, input.idempotencyKey);
+  if (bad) return bad;
+  const userId = Number(input.userId);
+  const courseId = String(input.courseId ?? '').trim();
+  const reason = String(input.reason).trim();
+  const key = String(input.idempotencyKey);
+  const fp = fingerprint(['TEST_ENROLMENT_GRANT', userId, courseId, reason]);
+  if (!Number.isInteger(userId) || userId <= 0) return fail(400, 'INVALID_STUDENT', 'A valid test student account is required.');
+  const student = AuthDb.getDb().prepare('SELECT id, role, isActive FROM users WHERE id = ?').get(userId) as any;
+  if (!student || student.role !== 'STUDENT') return fail(404, 'STUDENT_NOT_FOUND', 'Test enrolments can only be given to a student account.');
+  if (!Number(student.isActive)) return fail(409, 'STUDENT_INACTIVE', 'This student account is deactivated.');
+  const parsedKey = parseProductKey(courseId);
+  const course = parsedKey?.type === 'TEST_SERIES'
+    ? testSeriesCatalogueEntry(parsedKey.id)
+    : (readCoursesFromDb() as any[]).find((c) => String(c.id) === courseId);
+  if (!course) return fail(404, 'COURSE_NOT_FOUND', 'Course not found.');
+  const archived = parsedKey?.type === 'TEST_SERIES'
+    ? String(course.status || '').toLowerCase() === 'archived'
+    : (String(course.status || '').toLowerCase() === 'archived' || !!course.archivedAt);
+  if (archived) return fail(409, 'COURSE_ARCHIVED', 'Test access cannot be given to an archived course or test series.');
+
+  return runCorrection(key, fp, async (tx) => {
+    const existing = (await tx.query("SELECT id, access_state, enrollment_source FROM commerce.enrollments WHERE user_id = $1 AND course_id = $2 AND access_state <> 'REVOKED' ORDER BY enrolled_at DESC FOR UPDATE", [userId, courseId])).rows[0];
+    if (existing) {
+      return fail(409, 'ENROLMENT_EXISTS', `This account already has access to this course (${existing.enrollment_source}, ${existing.access_state}). A test enrolment cannot overwrite it.`);
+    }
+    const enrolment = (await tx.query(
+      `INSERT INTO commerce.enrollments (order_id, user_id, course_id, settlement_status, enrollment_source, access_state, provenance_metadata, student_uuid)
+       VALUES (NULL, $1, $2, 'NOT_APPLICABLE', 'OWNER_TEST', 'ACTIVE', $3, $4) RETURNING *`,
+      [userId, courseId, JSON.stringify({ testEnrolment: true, grantedByAdminId: actor.id, idempotencyKey: key }), resolveStudentUuid(userId)]
+    )).rows[0];
+    const correction = await insertCorrection(tx, { key, fp, action: 'TEST_ENROLMENT_GRANT', enrollmentId: enrolment.id, orderId: null, userId, courseId, prev: null, next: 'ACTIVE', reason, evidence: { courseTitle: course.title, testEnrolment: true }, actor });
+    return { ok: true, status: 201, duplicate: false, correction };
+  });
+}
+
+export async function revokeTestEnrolment(actor: Actor, input: { enrollmentId: unknown; reason: unknown; idempotencyKey: unknown }): Promise<CorrectionResult> {
+  const bad = validateCommon(actor, input.reason, input.idempotencyKey);
+  if (bad) return bad;
+  const enrollmentId = String(input.enrollmentId ?? '');
+  if (!UUID_RE.test(enrollmentId)) return fail(400, 'INVALID_ENROLMENT', 'A valid enrolment id is required.');
+  const reason = String(input.reason).trim();
+  const key = String(input.idempotencyKey);
+  const fp = fingerprint(['TEST_ENROLMENT_REVOKE', enrollmentId, reason]);
+  return runCorrection(key, fp, async (tx) => {
+    const e = await loadEnrolmentForUpdate(tx, enrollmentId);
+    if (!e) return fail(404, 'ENROLMENT_NOT_FOUND', 'Enrolment not found.');
+    if (e.enrollment_source !== 'OWNER_TEST') return fail(409, 'NOT_TEST_ENROLMENT', 'Only test enrolments can be revoked here. Real enrolments follow the refund and chargeback rules.');
+    if (e.access_state === 'REVOKED') return fail(409, 'ALREADY_REVOKED', 'This test access is already revoked.');
+    await tx.query(`UPDATE commerce.enrollments SET access_state = 'REVOKED' WHERE id = $1`, [e.id]);
+    const correction = await insertCorrection(tx, { key, fp, action: 'TEST_ENROLMENT_REVOKE', enrollmentId: e.id, orderId: null, userId: Number(e.user_id), courseId: String(e.course_id), prev: e.access_state, next: 'REVOKED', reason, evidence: { testEnrolment: true }, actor });
+    return { ok: true, status: 200, duplicate: false, correction };
   });
 }
 

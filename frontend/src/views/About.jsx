@@ -25,44 +25,31 @@ export default function About() {
       <section className="py-16 bg-white border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-16">
           
-          {/* 2-Column Founder Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-            
-            {/* Card 1: Harshal Jain */}
-            <div className="bg-white rounded-3xl overflow-hidden shadow-xl border border-slate-200 hover:border-amber-400 transition-all group p-6 text-center">
-              <div className="rounded-2xl overflow-hidden mb-6 bg-slate-50">
-                <img
-                  src="/site/assets/about.png"
-                  alt="Harshal Jain"
-                  className="w-full h-auto object-contain group-hover:scale-105 transition-transform duration-500"
-                />
-              </div>
-              <h3 className="text-2xl font-black text-slate-900 mb-1">
-                Harshal Jain
-              </h3>
-              <p className="text-sm font-semibold text-slate-600 leading-relaxed">
-                <span className="text-amber-600 font-bold">Chairperson & Cofounder, 10Q Challenge</span>
-              </p>
-            </div>
-
-            {/* Card 2: Ojal Jain */}
-            <div className="bg-white rounded-3xl overflow-hidden shadow-xl border border-slate-200 hover:border-amber-400 transition-all group p-6 text-center">
-              <div className="rounded-2xl overflow-hidden mb-6 bg-slate-50">
-                <img
-                  src="/site/assets/about2.png"
-                  alt="Ojal Jain"
-                  className="w-full h-auto object-contain group-hover:scale-105 transition-transform duration-500"
-                />
-              </div>
-              <h3 className="text-2xl font-black text-slate-900 mb-1">
-                Ojal Jain
-              </h3>
-              <p className="text-sm font-semibold text-slate-600 leading-relaxed">
-                (Managing Director)<br />
-                <span className="text-amber-600 font-bold">Cofounder, 10Q Challenge</span>
-              </p>
-            </div>
-
+          {/* Founder cards: identical 4:5 photo frames, compact text block */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 lg:gap-8 max-w-3xl mx-auto">
+            {[
+              { name: 'Harshal Jain', photo: '/site/assets/about.png', role: null, title: 'Chairperson & Cofounder, 10Q Challenge' },
+              { name: 'Ojal Jain', photo: '/site/assets/about2.png', role: '(Managing Director)', title: 'Cofounder, 10Q Challenge' },
+            ].map((f) => (
+              <figure key={f.name} className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md hover:border-amber-300 transition-[box-shadow,border-color] duration-200 p-5 sm:p-6 text-center">
+                <div className="relative mx-auto w-full max-w-[15rem] aspect-[4/5] rounded-xl overflow-hidden bg-gradient-to-b from-slate-100 to-amber-50 ring-1 ring-slate-200/70">
+                  <img
+                    src={f.photo}
+                    alt={f.name}
+                    width={540}
+                    height={606}
+                    loading="lazy"
+                    decoding="async"
+                    className="absolute inset-0 w-full h-full object-cover object-[50%_15%]"
+                  />
+                </div>
+                <figcaption className="mt-5">
+                  <h3 className="text-xl font-extrabold text-slate-900 leading-tight">{f.name}</h3>
+                  {f.role && <p className="mt-1 text-sm font-medium text-slate-600">{f.role}</p>}
+                  <p className="mt-1 text-sm font-bold text-amber-600">{f.title}</p>
+                </figcaption>
+              </figure>
+            ))}
           </div>
 
           {/* Mission Banner Block */}

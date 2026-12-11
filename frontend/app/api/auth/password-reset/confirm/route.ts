@@ -35,12 +35,12 @@ export async function POST(req: NextRequest) {
   }
   AuthDb.logAdminActivity({
     userId: result.userId!,
-    action: 'PASSWORD_RESET_COMPLETED',
+    action: result.ownerBootstrap ? 'OWNER_BOOTSTRAP_PASSWORD_SET' : 'PASSWORD_RESET_COMPLETED',
     module: 'STUDENTS',
     entityId: String(result.userId),
     ipAddress: ip,
     userAgent: req.headers.get('user-agent') || null,
-    details: JSON.stringify({ kind: 'CHANGE', entityType: 'user', operation: 'update', result: 'SUCCESS', after: { credentialStatus: null }, revokedSessions: result.revokedSessions }),
+    details: JSON.stringify({ kind: 'CHANGE', entityType: 'user', operation: 'update', result: 'SUCCESS', after: { credentialStatus: null }, revokedSessions: result.revokedSessions, emailVerified: result.ownerBootstrap ? false : undefined }),
   });
   return NextResponse.json({ success: true, message: 'Your password has been reset. Sign in with your new password.' });
 }

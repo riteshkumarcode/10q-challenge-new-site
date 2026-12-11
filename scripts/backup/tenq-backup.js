@@ -63,11 +63,16 @@ const EXCLUDE_RE = [/\.tmp\.[^/]*$/, /(^|\/)\.[^/]*\.lock$/, /\.lock$/, /\.part-
 // 'bootstrap' = the Super Admin bootstrap marker and its records (Phase 4.4); they describe the login
 // database, so they belong to the identity group and are only ever restored together with it.
 const GROUPS = {
-  identity: ['postgres', 'sqlite', 'student-json', 'student-files', 'bootstrap'],
+  identity: ['postgres', 'sqlite', 'student-json', 'student-files', 'bootstrap', 'init-marker'],
   content: ['content-json', 'content-files'],
 };
 // Bootstrap state files kept next to the login database (scripts/lib/bootstrap-marker.js).
 const BOOTSTRAP_MARKER_REL = 'database/BOOTSTRAP_COMPLETED.json';
+// Production initialisation marker (scripts/prod-init/tenq-prod-init.js). No secret: time, tool,
+// commit and a redacted database description. Operator tools check it before acting on a data
+// directory, so it is captured and restored with the identity group (2026-12-12; it was
+// previously reported as an unsupported file and skipped).
+const INIT_MARKER_REL = 'database/INITIALIZATION_COMPLETED.json';
 const BOOTSTRAP_FILE_RE = /^database\/(BOOTSTRAP_COMPLETED|BOOTSTRAP_RECOVERY_[A-Za-z0-9_-]+|BOOTSTRAP_REPLACEMENT_[A-Za-z0-9_-]+|RESTORED_FROM_BACKUP_[A-Za-z0-9_-]+)\.json$/;
 const AUTH_DB_REL = 'database/10q_auth_dev.db';
 // Student / identity-linked JSON stores (records keyed by user id): restored only with the accounts.
@@ -212,6 +217,7 @@ function walkFiles(base) {
 function classify(r) {
   if (EXCLUDE_RE.some((re) => re.test(r))) return null;
   if (BOOTSTRAP_FILE_RE.test(r)) return 'bootstrap';
+  if (r === INIT_MARKER_REL) return 'init-marker';
   if (/^database\/[^/]+\.(db|sqlite|sqlite3)$/i.test(r)) return 'sqlite';
   if (r.startsWith('database/')) return 'unsupported';
   const base = path.posix.basename(r);
@@ -385,6 +391,10 @@ async function cmdBackup(c, a) {
       const info = await stableCopy(path.join(c.dataDir, r), path.join(plain, 'data', r), false);
       add('bootstrap', `data/${r}`, { bytes: info.bytes, sha256: info.sha256 });
       bootFiles.push(r);
+    }
+    for (const r of byComp['init-marker'] || []) {
+      const info = await stableCopy(path.join(c.dataDir, r), path.join(plain, 'data', r), false);
+      add('init-marker', `data/${r}`, { bytes: info.bytes, sha256: info.sha256 });
     }
     const authSnap = path.join(plain, 'data', AUTH_DB_REL);
     const boot = assessBootstrap(bootFiles.includes(BOOTSTRAP_MARKER_REL) ? path.join(plain, 'data', BOOTSTRAP_MARKER_REL) : null, fs.existsSync(authSnap) ? authSnap : null);

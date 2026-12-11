@@ -386,7 +386,7 @@ const key = () => crypto.randomUUID();
   });
 
   console.log('\n7. Integrity after all scenarios');
-  await test('no student has two current enrolments for one course; every FK has zero orphans; all indexes valid; 10 migrations once (Phase 4.3 adds 10_student_uuid)', async () => {
+  await test('no student has two current enrolments for one course; every FK has zero orphans; all indexes valid; 11 migrations once (Phase 4.3 adds 10_student_uuid; 2026-12-12 adds 11_owner_test_enrollment)', async () => {
     const dup = (await db.query(`SELECT user_id, course_id, COUNT(*)::int c FROM commerce.enrollments WHERE access_state <> 'REVOKED' GROUP BY 1,2 HAVING COUNT(*) > 1`)).rows;
     assert(dup.length === 0, JSON.stringify(dup));
     const fks = (await db.query(`SELECT con.conname, n.nspname||'.'||cl.relname AS child, rn.nspname||'.'||rc.relname AS parent,
@@ -404,7 +404,7 @@ const key = () => crypto.randomUUID();
     const bad = (await db.query(`SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('commerce','learning') AND NOT (i.indisvalid AND i.indisready)`)).rows;
     assert(bad.length === 0, JSON.stringify(bad));
     const v = (await db.query(`SELECT version FROM commerce.schema_migrations ORDER BY version`)).rows.map((r) => r.version);
-    assert(v.length === 10 && v[7] === '08_entitlement_lifecycle' && v[8] === '09_order_lifecycle' && v[9] === '10_student_uuid' && new Set(v).size === 10, JSON.stringify(v));
+    assert(v.length === 11 && v[7] === '08_entitlement_lifecycle' && v[8] === '09_order_lifecycle' && v[9] === '10_student_uuid' && v[10] === '11_owner_test_enrollment' && new Set(v).size === 11, JSON.stringify(v));
   });
 
   console.log(`\nENTITLEMENT RULES SUMMARY: ${passed} PASSED, ${failed} FAILED`);

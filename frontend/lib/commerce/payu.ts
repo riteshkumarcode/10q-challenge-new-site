@@ -53,6 +53,30 @@ export function resolvePayuMode(env: Record<string, string | undefined> = proces
   throw new PaymentConfigurationError('[PayUService] Configuration Error: PAYU_ENV has an invalid value. Allowed: "production" or "sandbox".');
 }
 
+/**
+ * 2026-12-12 (owner-approved): while the site is public but PayU is still in SANDBOX mode, a sandbox
+ * "payment" (PayU test cards) must never give a member of the public real access. In a production
+ * build (NODE_ENV=production) sandbox checkout is therefore closed to everyone except the accounts
+ * listed in PAYU_SANDBOX_TEST_EMAILS (comma-separated, owner-controlled test accounts; default:
+ * nobody). Live mode (PAYU_ENV=production) is unaffected. Outside production builds (local
+ * development and the test suites) sandbox checkout stays open.
+ */
+export class PaymentsNotOpenError extends Error {
+  readonly code = 'PAYMENTS_NOT_OPEN';
+  constructor() { super('Online payments are not open yet.'); this.name = 'PaymentsNotOpenError'; }
+}
+
+export function sandboxCheckoutAllowed(accountEmail: string | null | undefined, env: Record<string, string | undefined> = process.env): boolean {
+  if (resolvePayuMode(env) !== 'sandbox') return true;
+  if (env.NODE_ENV !== 'production') return true;
+  const allowed = String(env.PAYU_SANDBOX_TEST_EMAILS || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => e.includes('@'));
+  const email = String(accountEmail || '').trim().toLowerCase();
+  return !!email && allowed.includes(email);
+}
+
 export class PayUService {
   public static getEnvironment(): PayUEnvironment {
     return resolvePayuMode(process.env);

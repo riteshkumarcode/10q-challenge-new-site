@@ -121,7 +121,7 @@ export class InvoicePdfGenerator {
     drawText('Tuition & Academic Training Services', 55, 730, 'F1', 8.5, [0.45, 0.47, 0.55]);
 
     // Invoice Title & Number (Right header)
-    drawTextRight('TAX INVOICE / RECEIPT', 540, 782, 'F2', 12, [0.1, 0.15, 0.25]);
+    drawTextRight('INVOICE / RECEIPT', 540, 782, 'F2', 12, [0.1, 0.15, 0.25]);
     drawTextRight(`Invoice No: ${invoice.invoiceNumber}`, 540, 764, 'F2', 10.5, [0.08, 0.33, 0.75]);
     const issueDateStr = new Date(invoice.issuedAt).toLocaleDateString('en-IN', {
       year: 'numeric',
@@ -263,7 +263,7 @@ export class InvoicePdfGenerator {
     drawLine(40, currentY + 20, 555.28, currentY + 20, [0.85, 0.88, 0.92], 1);
 
     drawText('AUTHORITATIVE DIGITAL RECEIPT', 40, currentY + 5, 'F2', 8.5, [0.3, 0.35, 0.45]);
-    drawText('This is a computer-generated tax invoice and course enrollment receipt. No physical signature is required.', 40, currentY - 8, 'F1', 8, [0.45, 0.48, 0.55]);
+    drawText('This is a computer-generated invoice and course enrollment receipt. No GST is charged. No physical signature is required.', 40, currentY - 8, 'F1', 8, [0.45, 0.48, 0.55]);
     drawText('10Q Challenge Learning Management System — Secure Commerce Engine (Feature 12)', 40, currentY - 20, 'F1', 8, [0.55, 0.58, 0.65]);
 
     // Bottom decorative bar

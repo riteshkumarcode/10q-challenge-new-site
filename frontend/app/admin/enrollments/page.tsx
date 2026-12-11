@@ -31,7 +31,9 @@ interface Correction {
   id: number; action: string; enrollmentId: string | null; userId: number; courseId: string; previousAccessState: string | null; newAccessState: string | null;
   reason: string; effectiveAt: string; actorAdminId: number; noticeEmailStatus: string | null; noticeEmailError: string | null;
 }
-type Action = 'COMPLIMENTARY_GRANT' | 'REVOKE_FULL_REFUND' | 'SUSPEND_CHARGEBACK' | 'REVIEW_NOTE' | 'CHARGEBACK_WON' | 'CHARGEBACK_LOST';
+type Action = 'COMPLIMENTARY_GRANT' | 'REVOKE_FULL_REFUND' | 'SUSPEND_CHARGEBACK' | 'REVIEW_NOTE' | 'CHARGEBACK_WON' | 'CHARGEBACK_LOST' | 'TEST_ENROLMENT_GRANT' | 'TEST_ENROLMENT_REVOKE';
+const needsStudentAndCourse = (a: Action) => a === 'COMPLIMENTARY_GRANT' || a === 'TEST_ENROLMENT_GRANT';
+const TEST_SOURCE = 'OWNER_TEST';
 const isResolution = (a: Action) => a === 'CHARGEBACK_WON' || a === 'CHARGEBACK_LOST';
 interface Dialog { action: Action; enrolment?: { id: string; label: string } }
 
@@ -45,6 +47,8 @@ const ACTION_TEXT: Record<Action, { title: string; button: string; help: string 
   SUSPEND_CHARGEBACK: { title: 'Suspend access for a confirmed chargeback', button: 'Suspend access', help: 'Access is suspended pending investigation. The student is notified with this reason.' },
   REVIEW_NOTE: { title: 'Add a review note', button: 'Save note', help: 'Records an investigation note. Access is not changed.' },
   CHARGEBACK_WON: { title: 'Chargeback resolved in favour of 10Q Challenge', button: 'Reinstate access', help: 'Reinstates this suspended enrolment after verification: the suspension must come from a recorded chargeback and the payment must still be settled and not fully refunded. The student is notified with this reason.' },
+  TEST_ENROLMENT_GRANT: { title: 'Give test access', button: 'Give test access', help: 'Super Admin only, for testing the student experience. The account gets classroom access to the course, including an inactive course that is not on sale. No order, payment or invoice is created, and the enrolment is marked TEST everywhere. Use a test student account you control.' },
+  TEST_ENROLMENT_REVOKE: { title: 'Revoke test access', button: 'Revoke test access', help: 'Ends this test access. The record is kept and marked revoked. No student notice is sent.' },
   CHARGEBACK_LOST: { title: 'Chargeback lost (funds returned to the student)', button: 'Revoke access', help: 'Revokes this suspended enrolment. The revoked enrolment is never reactivated; a later verified purchase creates a new enrolment. The student is notified with this reason.' },
 };
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
@@ -61,7 +65,7 @@ export default function AdminEnrollmentsPage() {
   const [source, setSource] = useState('');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
-  const [filters, setFilters] = useState<{ accessStates: string[]; sources: string[]; courses: Array<{ id: string; title: string }> }>({ accessStates: [], sources: [], courses: [] });
+  const [filters, setFilters] = useState<{ accessStates: string[]; sources: string[]; courses: Array<{ id: string; title: string; isActive?: boolean; archived?: boolean }> }>({ accessStates: [], sources: [], courses: [] });
   const [review, setReview] = useState<ReviewItem[]>([]);
   const [history, setHistory] = useState<Correction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -123,7 +127,7 @@ export default function AdminEnrollmentsPage() {
     setError(null);
     try {
       const body: Record<string, unknown> = { action: dialog.action, reason: form.reason, idempotencyKey: form.key };
-      if (dialog.action === 'COMPLIMENTARY_GRANT') {
+      if (needsStudentAndCourse(dialog.action)) {
         const res = await apiClient(`/api/admin/students?search=${encodeURIComponent(form.studentEmail.trim())}&pageSize=5`);
         const j = await res.json().catch(() => ({}));
         const match = (j.data || []).find((s: any) => String(s.email).toLowerCase() === form.studentEmail.trim().toLowerCase());
@@ -173,9 +177,14 @@ export default function AdminEnrollmentsPage() {
           {tabBtn('history', 'Correction history')}
         </div>
         {isSuper && (
-          <button type="button" onClick={() => open({ action: 'COMPLIMENTARY_GRANT' })} className="ml-auto px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700">
-            Grant complimentary access
-          </button>
+          <div className="ml-auto flex flex-wrap gap-2">
+            <button type="button" onClick={() => open({ action: 'TEST_ENROLMENT_GRANT' })} className="px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 text-xs font-bold hover:bg-amber-100">
+              Test enrolment
+            </button>
+            <button type="button" onClick={() => open({ action: 'COMPLIMENTARY_GRANT' })} className="px-3 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700">
+              Grant complimentary access
+            </button>
+          </div>
         )}
       </div>
 
@@ -244,7 +253,7 @@ export default function AdminEnrollmentsPage() {
                           <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${hasAccess(e.accessState) ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-600 border-slate-200'}`}>{label(e.accessState)}</span>
                         </td>
                         <td className="py-3 px-4 text-slate-600">
-                          {label(e.source)}
+                          {e.source === TEST_SOURCE ? <span className="px-2 py-0.5 rounded-full border border-amber-300 bg-amber-50 text-amber-800 text-[10px] font-bold">TEST · no payment</span> : label(e.source)}
                           {e.settlementStatus !== 'SETTLED' && <div className="text-[10px] text-amber-700">{label(e.settlementStatus)}</div>}
                         </td>
                         <td className="py-3 px-4">
@@ -255,7 +264,7 @@ export default function AdminEnrollmentsPage() {
                               {e.payment && <div className="text-[10px] text-emerald-700">Paid {inr(e.payment.amount)} on {new Date(e.payment.settledAt).toLocaleDateString('en-IN')}</div>}
                             </>
                           ) : (
-                            <span className="text-slate-400">No linked order</span>
+                            <span className="text-slate-400">{e.source === TEST_SOURCE ? 'Test access: no order, payment or invoice' : 'No linked order'}</span>
                           )}
                         </td>
                         <td className="py-3 px-4 text-slate-600 whitespace-nowrap">{new Date(e.enrolledAt).toLocaleString('en-IN')}</td>
@@ -265,6 +274,7 @@ export default function AdminEnrollmentsPage() {
                             {e.order && hasAccess(e.accessState) && <button type="button" onClick={() => open({ action: 'SUSPEND_CHARGEBACK', enrolment: target })} className="px-2 py-1 rounded-lg border border-slate-200 font-bold text-slate-700 hover:bg-slate-100">Chargeback</button>}
                             {e.accessState === 'SUSPENDED' && <button type="button" onClick={() => open({ action: 'CHARGEBACK_WON', enrolment: target })} className="px-2 py-1 rounded-lg border border-slate-200 font-bold text-slate-700 hover:bg-slate-100">Chargeback won</button>}
                             {e.accessState === 'SUSPENDED' && <button type="button" onClick={() => open({ action: 'CHARGEBACK_LOST', enrolment: target })} className="px-2 py-1 rounded-lg border border-slate-200 font-bold text-slate-700 hover:bg-slate-100">Chargeback lost</button>}
+                            {e.source === TEST_SOURCE && e.accessState !== 'REVOKED' && <button type="button" onClick={() => open({ action: 'TEST_ENROLMENT_REVOKE', enrolment: target })} className="px-2 py-1 rounded-lg border border-amber-300 font-bold text-amber-800 hover:bg-amber-50">Revoke test access</button>}
                             <button type="button" onClick={() => open({ action: 'REVIEW_NOTE', enrolment: target })} className="px-2 py-1 rounded-lg border border-slate-200 font-bold text-slate-700 hover:bg-slate-100">Note</button>
                           </td>
                         )}
@@ -353,15 +363,17 @@ export default function AdminEnrollmentsPage() {
             <h2 id="corr-title" className="text-base font-bold text-slate-900">{ACTION_TEXT[dialog.action].title}</h2>
             {dialog.enrolment && <p className="text-sm text-slate-700">{dialog.enrolment.label}</p>}
             <p className="text-xs text-slate-600">{ACTION_TEXT[dialog.action].help}</p>
-            {dialog.action === 'COMPLIMENTARY_GRANT' && (
+            {needsStudentAndCourse(dialog.action) && (
               <>
-                <label className="block text-xs font-bold text-slate-700">Student email
+                <label className="block text-xs font-bold text-slate-700">{dialog.action === 'TEST_ENROLMENT_GRANT' ? 'Test student account email' : 'Student email'}
                   <input type="email" required value={form.studentEmail} onChange={(e) => setForm({ ...form, studentEmail: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
                 </label>
                 <label className="block text-xs font-bold text-slate-700">Course
                   <select required value={form.courseId} onChange={(e) => setForm({ ...form, courseId: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white">
                     <option value="">Select a course</option>
-                    {filters.courses.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+                    {filters.courses
+                      .filter((c) => !c.archived && (dialog.action === 'TEST_ENROLMENT_GRANT' || c.isActive !== false))
+                      .map((c) => <option key={c.id} value={c.id}>{c.title}{c.isActive === false ? ' (inactive, not on sale)' : ''}</option>)}
                   </select>
                 </label>
               </>

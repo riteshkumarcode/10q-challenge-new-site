@@ -51,12 +51,13 @@ export function enrolmentSummary() {
   return safe(async () => {
     const db = await getCommerceDb();
     const courses = new Map(readCoursesFromDb().map((c) => [String(c.id), c.title]));
-    const byState = (await db.query('SELECT access_state, COUNT(*)::int AS c FROM commerce.enrollments GROUP BY access_state')).rows;
+    const byState = (await db.query("SELECT access_state, COUNT(*)::int AS c FROM commerce.enrollments WHERE enrollment_source <> 'OWNER_TEST' GROUP BY access_state")).rows;
     const byCourse = (await db.query(
-      // Same rule the classroom uses for access (lib/learning/progress-service.ts).
-      "SELECT course_id, COUNT(*)::int AS c FROM commerce.enrollments WHERE access_state IN ('ACTIVE', 'PROVISIONED') GROUP BY course_id ORDER BY c DESC LIMIT 10"
+      // Same rule the classroom uses for access (lib/learning/progress-service.ts). Owner test
+      // enrolments (OWNER_TEST) are excluded from these business figures.
+      "SELECT course_id, COUNT(*)::int AS c FROM commerce.enrollments WHERE access_state IN ('ACTIVE', 'PROVISIONED') AND enrollment_source <> 'OWNER_TEST' GROUP BY course_id ORDER BY c DESC LIMIT 10"
     )).rows;
-    const recent = (await db.query('SELECT id, user_id, course_id, access_state, enrolled_at FROM commerce.enrollments ORDER BY enrolled_at DESC LIMIT 5')).rows;
+    const recent = (await db.query("SELECT id, user_id, course_id, access_state, enrolled_at FROM commerce.enrollments WHERE enrollment_source <> 'OWNER_TEST' ORDER BY enrolled_at DESC LIMIT 5")).rows;
     return {
       byAccessState: Object.fromEntries(byState.map((r: any) => [r.access_state, Number(r.c)])),
       activeByCourse: byCourse.map((r: any) => ({ courseId: String(r.course_id), courseTitle: productDisplayTitle(r.course_id, (id) => courses.get(id)), active: Number(r.c) })),

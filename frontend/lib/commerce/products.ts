@@ -14,7 +14,8 @@
 // mistaken for a course.
 //
 // Access rule (identical for both product types, see LearningProgressService):
-//   settlement SETTLED / UNVERIFIED_HISTORICAL, or a COMPLIMENTARY_GRANT, AND
+//   settlement SETTLED / UNVERIFIED_HISTORICAL, or a COMPLIMENTARY_GRANT / OWNER_TEST (Super Admin
+//   test enrolment, no order or payment), AND
 //   access_state ACTIVE / PROVISIONED.
 // ==============================================================================
 import { getCommerceDb } from './db';
@@ -25,7 +26,7 @@ export const TEST_SERIES_KEY_PREFIX = 'TS:';
 
 /** SQL predicate (on alias `e`) for an enrolment that currently grants access. */
 export const ACCESS_GRANTING_ENROLMENT_SQL = `(e.settlement_status IN ('SETTLED', 'UNVERIFIED_HISTORICAL')
-      OR (e.enrollment_source = 'COMPLIMENTARY_GRANT' AND e.settlement_status = 'NOT_APPLICABLE'))
+      OR (e.enrollment_source IN ('COMPLIMENTARY_GRANT', 'OWNER_TEST') AND e.settlement_status = 'NOT_APPLICABLE'))
   AND e.access_state IN ('ACTIVE', 'PROVISIONED')`;
 
 export function testSeriesProductKey(paperId: number | string): string {

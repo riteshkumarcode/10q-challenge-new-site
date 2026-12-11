@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from '@/src/compat/router';
 import {
   ShoppingCart,
@@ -17,6 +17,11 @@ import {
   FileCheck,
   ShieldCheck,
   Award,
+  Home,
+  Info,
+  Newspaper,
+  Mail,
+  LayoutDashboard,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useCart } from '@/contexts/CartContext';
@@ -30,6 +35,8 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeDropdown, setActiveDropdown] = useState(null);
   const location = useLocation();
+  const closeButtonRef = useRef(null);
+  const menuButtonRef = useRef(null);
 
   const auth = useAuth();
   const user = auth?.user || null;
@@ -56,17 +63,17 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
   }, [location.pathname]);
 
   // Lock body scroll when mobile menu is open
+  // (overflow only: a body-level touch-action lock can block scrolling inside the drawer on iOS).
+  // Focus moves to the close button on open and back to the menu button on close.
   useEffect(() => {
-    if (mobileMenuOpen) {
-      document.body.style.overflow = 'hidden';
-      document.body.style.touchAction = 'none';
-    } else {
-      document.body.style.overflow = '';
-      document.body.style.touchAction = '';
-    }
+    if (!mobileMenuOpen) return undefined;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const t = window.setTimeout(() => closeButtonRef.current?.focus(), 0);
     return () => {
-      document.body.style.overflow = '';
-      document.body.style.touchAction = '';
+      window.clearTimeout(t);
+      document.body.style.overflow = previous;
+      menuButtonRef.current?.focus({ preventScroll: true });
     };
   }, [mobileMenuOpen]);
 
@@ -90,6 +97,8 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
 
   const isCourses = location.pathname === '/courses' || location.pathname?.startsWith('/courses/');
   const isTestSeries = location.pathname?.startsWith('/test-series');
+  const isExams = location.pathname === '/exams' || !!location.pathname?.startsWith('/exam/');
+  const isMentorship = !!location.pathname?.startsWith('/mentorship');
   const helplineHref = helplinePhone ? `tel:${helplinePhone.replace(/[^\d+]/g, '')}` : null;
 
   const toggleMobileDropdown = (name) => {
@@ -320,7 +329,13 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
               </Link>
 
               <button
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                ref={menuButtonRef}
+                type="button"
+                onClick={() => {
+                  if (!mobileMenuOpen) setActiveDropdown(isExams ? 'exam' : isMentorship ? 'mentorship' : null);
+                  setMobileMenuOpen(!mobileMenuOpen);
+                }}
+                aria-controls="mobile-nav-panel"
                 className="p-2.5 rounded-xl bg-[#2e2163] hover:bg-[#3c2b80] text-slate-100 hover:text-amber-400 focus:outline-none transition-colors border border-purple-800/40"
                 aria-label={mobileMenuOpen ? 'Close Menu' : 'Open Menu'}
                 aria-expanded={mobileMenuOpen}
@@ -332,300 +347,208 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
         </div>
       </header>
 
-      {/* MOBILE FULL-SCREEN OFF-CANVAS DRAWER (RENDERED OUTSIDE HEADER TO PREVENT BACKDROP-FILTER CLIPPING) */}
+      {/* MOBILE NAVIGATION DRAWER (rendered outside the header so backdrop-filter cannot clip it) */}
       {mobileMenuOpen && (
-        <div
-          className="lg:hidden fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-sm flex justify-end animate-in fade-in duration-200"
-          onClick={closeMenu}
-          aria-modal="true"
-          role="dialog"
-        >
+        <div className="lg:hidden fixed inset-0 z-[9999]" role="dialog" aria-modal="true" aria-label="Site navigation">
+          {/* Backdrop */}
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden="true"
+            onClick={closeMenu}
+            className="absolute inset-0 w-full h-full bg-[#0b0620]/70 backdrop-blur-[2px] cursor-default animate-in fade-in duration-200"
+          />
+
+          {/* Panel */}
           <div
-            className="w-[85%] max-w-sm bg-[#160d33] text-white h-full shadow-2xl flex flex-col justify-between overflow-y-auto border-l border-purple-900/60 animate-in slide-in-from-right duration-200"
-            onClick={(e) => e.stopPropagation()}
+            id="mobile-nav-panel"
+            className="absolute inset-y-0 right-0 flex flex-col w-[88vw] max-w-[22rem] h-[100dvh] bg-[#160d33] text-white border-l border-white/10 shadow-[0_0_40px_rgba(0,0,0,0.45)] animate-in slide-in-from-right duration-200"
           >
-            <div>
-              {/* Drawer Top Header */}
-              <div className="p-4 sm:p-5 flex items-center justify-between border-b border-purple-900/40 bg-[#120a2b] sticky top-0 z-10">
-                <Link to="/" onClick={closeMenu} className="flex items-center space-x-2.5">
-                  <img
-                    src="/site/assets/logo_yellow.png"
-                    alt="10Q Challenge"
-                    className="h-9 w-auto object-contain"
-                  />
-                  <div>
-                    <span className="font-extrabold text-base text-white tracking-tight block leading-tight">
-                      10Q <span className="text-amber-400">CHALLENGE</span>
-                    </span>
-                    <span className="text-[10px] font-bold text-rose-400 uppercase tracking-widest block">
-                      Target 2026 Batch
-                    </span>
-                  </div>
-                </Link>
+            {/* Header: logo and close button share one 64px row */}
+            <div className="shrink-0 h-16 px-4 flex items-center justify-between border-b border-white/10">
+              <Link to="/" onClick={closeMenu} className="flex items-center h-10 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400" aria-label="10Q Challenge home">
+                <img src="/site/assets/logo_yellow.png" alt="10Q Challenge" className="h-9 w-auto object-contain" />
+              </Link>
+              <button
+                ref={closeButtonRef}
+                type="button"
+                onClick={closeMenu}
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400"
+                aria-label="Close navigation menu"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
 
-                <button
-                  onClick={closeMenu}
-                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white flex items-center justify-center transition-colors focus:outline-none"
-                  aria-label="Close navigation menu"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {/* User Session Info (if authenticated) */}
+            {/* Scrollable body */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
               {isAuthenticated && user && (
-                <div className="p-4 mx-4 mt-4 rounded-2xl bg-[#22164d] border border-purple-800/40 flex items-center justify-between">
-                  <div className="flex items-center space-x-3 overflow-hidden">
-                    <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-amber-400 to-rose-500 text-slate-950 font-black flex items-center justify-center text-sm shrink-0">
-                      {user.fullName?.charAt(0) || 'U'}
-                    </div>
-                    <div className="overflow-hidden">
-                      <h4 className="font-bold text-xs text-white truncate">{user.fullName}</h4>
-                      <p className="text-[11px] text-purple-200/70 truncate">{user.email}</p>
-                      <span className="inline-block mt-0.5 px-2 py-0.5 rounded text-[9px] font-bold bg-[#3b2a7e] text-amber-300">
-                        {user.targetExam || 'Aspirant'}
-                      </span>
-                    </div>
+                <div className="mx-4 mt-4 p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-full bg-amber-400 text-[#1b143c] font-extrabold flex items-center justify-center text-base shrink-0" aria-hidden="true">
+                    {(user.fullName || 'U').trim().charAt(0).toUpperCase()}
                   </div>
-
-                  <button
-                    onClick={() => {
-                      logout();
-                      closeMenu();
-                    }}
-                    className="p-2 text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 rounded-xl"
-                    title="Sign Out"
-                  >
-                    <LogOut className="w-4 h-4" />
-                  </button>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white truncate">{user.fullName}</p>
+                    <p className="text-xs text-slate-400 truncate">{user.email}</p>
+                    {!isAdmin && user.targetExam && <p className="text-xs text-slate-400 mt-0.5">Target exam: <span className="text-slate-200">{user.targetExam}</span></p>}
+                    {isAdmin && <p className="text-xs text-slate-400 mt-0.5">Administrator</p>}
+                  </div>
                 </div>
               )}
 
-              {/* Navigation Links */}
-              <div className="px-4 py-5 space-y-1.5 text-sm font-semibold">
-                <Link
-                  to="/"
-                  onClick={closeMenu}
-                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all ${
-                    location.pathname === '/'
-                      ? 'bg-rose-500/20 text-rose-400 font-bold border border-rose-500/30'
-                      : 'text-slate-200 hover:bg-[#281a5e] hover:text-white'
-                  }`}
-                >
-                  <span>Home</span>
-                </Link>
-
-                <Link
-                  to="/courses"
-                  onClick={closeMenu}
-                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all ${
-                    isCourses
-                      ? 'bg-rose-500/20 text-rose-400 font-bold border border-rose-500/30'
-                      : 'text-slate-200 hover:bg-[#281a5e] hover:text-white'
-                  }`}
-                >
-                  <span>All Courses</span>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-400 text-slate-950">
-                    Live
-                  </span>
-                </Link>
-
-                <Link
-                  to="/test-series"
-                  onClick={closeMenu}
-                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all ${
-                    isTestSeries
-                      ? 'bg-rose-500/20 text-rose-400 font-bold border border-rose-500/30'
-                      : 'text-slate-200 hover:bg-[#281a5e] hover:text-white'
-                  }`}
-                >
-                  <span>Test Series &amp; Mocks</span>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500 text-slate-950">
-                    CBT
-                  </span>
-                </Link>
-
-                {/* Mobile Exam Accordion */}
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => toggleMobileDropdown('exam')}
-                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all ${
-                      activeDropdown === 'exam'
-                        ? 'bg-[#281a5e] text-amber-400'
-                        : 'text-slate-200 hover:bg-[#281a5e] hover:text-white'
-                    }`}
-                  >
-                    <span className="flex items-center space-x-2">
-                      <GraduationCap className="w-4 h-4 text-purple-400" />
-                      <span>Exams Supported</span>
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 transition-transform duration-200 ${
-                        activeDropdown === 'exam' ? 'rotate-180 text-amber-400' : 'text-slate-400'
-                      }`}
+              <nav aria-label="Main" className="px-3 py-3">
+                <ul className="space-y-0.5">
+                  <li><DrawerLink to="/" icon={Home} label="Home" active={location.pathname === '/'} onNavigate={closeMenu} /></li>
+                  <li><DrawerLink to="/courses" icon={BookOpen} label="All Courses" active={isCourses} onNavigate={closeMenu} /></li>
+                  <li><DrawerLink to="/test-series" icon={FileCheck} label="Test Series & Mocks" active={isTestSeries} onNavigate={closeMenu} /></li>
+                  <li>
+                    <DrawerSection
+                      id="exam"
+                      icon={GraduationCap}
+                      label="Exams Supported"
+                      open={activeDropdown === 'exam'}
+                      active={isExams}
+                      onToggle={() => toggleMobileDropdown('exam')}
+                      items={[...examOptions.map((o) => ({ label: o.label, path: o.path })), { label: 'All exams', path: '/exams' }]}
+                      pathname={location.pathname}
+                      onNavigate={closeMenu}
                     />
-                  </button>
-
-                  {activeDropdown === 'exam' && (
-                    <div className="mt-1 ml-3 pl-3 border-l-2 border-purple-800 space-y-1 py-1">
-                      {examOptions.map((item) => (
-                        <Link
-                          key={item.label}
-                          to={item.path}
-                          onClick={closeMenu}
-                          className="flex items-center justify-between py-2 px-2.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-amber-400 hover:bg-[#22164d] transition-colors"
-                        >
-                          <span>{item.label}</span>
-                          {item.tag && (
-                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-900/60 text-amber-300">
-                              {item.tag}
-                            </span>
-                          )}
-                        </Link>
-                      ))}
-                      <Link
-                        to="/exams"
-                        onClick={closeMenu}
-                        className="flex items-center justify-between py-2 px-2.5 rounded-lg text-xs font-semibold text-amber-400 hover:bg-[#22164d] transition-colors"
-                      >
-                        <span>All Exams</span>
-                      </Link>
-                    </div>
-                  )}
-                </div>
-
-                {/* Mobile Mentorship Accordion */}
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => toggleMobileDropdown('mentorship')}
-                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all ${
-                      activeDropdown === 'mentorship'
-                        ? 'bg-[#281a5e] text-amber-400'
-                        : 'text-slate-200 hover:bg-[#281a5e] hover:text-white'
-                    }`}
-                  >
-                    <span className="flex items-center space-x-2">
-                      <Sparkles className="w-4 h-4 text-rose-400" />
-                      <span>Mentorship</span>
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 transition-transform duration-200 ${
-                        activeDropdown === 'mentorship'
-                          ? 'rotate-180 text-amber-400'
-                          : 'text-slate-400'
-                      }`}
+                  </li>
+                  <li>
+                    <DrawerSection
+                      id="mentorship"
+                      icon={Award}
+                      label="Mentorship"
+                      open={activeDropdown === 'mentorship'}
+                      active={isMentorship}
+                      onToggle={() => toggleMobileDropdown('mentorship')}
+                      items={mentorshipOptions}
+                      pathname={location.pathname}
+                      onNavigate={closeMenu}
                     />
-                  </button>
-
-                  {activeDropdown === 'mentorship' && (
-                    <div className="mt-1 ml-3 pl-3 border-l-2 border-purple-800 space-y-1 py-1">
-                      {mentorshipOptions.map((item) => (
-                        <Link
-                          key={item.label}
-                          to={item.path}
-                          onClick={closeMenu}
-                          className="block py-2 px-2.5 rounded-lg text-xs font-semibold text-slate-300 hover:text-amber-400 hover:bg-[#22164d] transition-colors"
-                        >
-                          {item.label}
-                        </Link>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <Link
-                  to="/about"
-                  onClick={closeMenu}
-                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all ${
-                    location.pathname === '/about'
-                      ? 'bg-rose-500/20 text-rose-400 font-bold border border-rose-500/30'
-                      : 'text-slate-200 hover:bg-[#281a5e] hover:text-white'
-                  }`}
-                >
-                  <span>About Us</span>
-                </Link>
-
-                <Link
-                  to="/blog"
-                  onClick={closeMenu}
-                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all ${
-                    location.pathname?.startsWith('/blog')
-                      ? 'bg-rose-500/20 text-rose-400 font-bold border border-rose-500/30'
-                      : 'text-slate-200 hover:bg-[#281a5e] hover:text-white'
-                  }`}
-                >
-                  <span>Blog &amp; Study Tips</span>
-                </Link>
-
-                <Link
-                  to="/contact"
-                  onClick={closeMenu}
-                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl transition-all ${
-                    location.pathname === '/contact'
-                      ? 'bg-rose-500/20 text-rose-400 font-bold border border-rose-500/30'
-                      : 'text-slate-200 hover:bg-[#281a5e] hover:text-white'
-                  }`}
-                >
-                  <span>Contact Us</span>
-                </Link>
-              </div>
+                  </li>
+                  <li><DrawerLink to="/about" icon={Info} label="About Us" active={location.pathname === '/about'} onNavigate={closeMenu} /></li>
+                  <li><DrawerLink to="/blog" icon={Newspaper} label="Blog & Study Tips" active={!!location.pathname?.startsWith('/blog')} onNavigate={closeMenu} /></li>
+                  <li><DrawerLink to="/contact" icon={Mail} label="Contact Us" active={location.pathname === '/contact'} onNavigate={closeMenu} /></li>
+                </ul>
+              </nav>
             </div>
 
-            {/* Bottom Actions & Support */}
-            <div className="p-4 border-t border-purple-900/40 bg-[#120a2b] space-y-3">
+            {/* Footer: always visible, respects the iOS home indicator */}
+            <div className="shrink-0 border-t border-white/10 bg-[#120a2b] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] space-y-2">
               {isAuthenticated && user ? (
                 <>
                   <Link
                     to={isAdmin ? '/admin/dashboard' : '/student/dashboard'}
                     onClick={closeMenu}
-                    className="w-full py-3 px-4 text-center text-xs font-black text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-xl block shadow-lg transition-transform active:scale-95"
+                    className="flex items-center justify-center gap-2 w-full h-11 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#1b143c] text-sm font-bold transition-colors"
                   >
-                    Open Student Portal Dashboard &rarr;
+                    <LayoutDashboard className="w-4 h-4" aria-hidden="true" />
+                    {isAdmin ? 'Open Admin Panel' : 'Go to Dashboard'}
                   </Link>
-
-                  <Link
-                    to="/student/courses"
-                    onClick={closeMenu}
-                    className="w-full py-2.5 px-4 text-center text-xs font-bold text-slate-200 bg-[#281a5e] hover:bg-[#342379] rounded-xl block border border-purple-700/50"
-                  >
-                    My Enrolled Courses
-                  </Link>
+                  <div className="grid grid-cols-2 gap-2">
+                    {!isAdmin ? (
+                      <Link to="/student/courses" onClick={closeMenu} className="flex items-center justify-center gap-1.5 h-10 rounded-xl border border-white/15 text-slate-200 hover:bg-white/10 text-[13px] font-semibold transition-colors">
+                        <BookOpen className="w-4 h-4" aria-hidden="true" /> My Courses
+                      </Link>
+                    ) : (
+                      <Link to="/student/dashboard" onClick={closeMenu} className="flex items-center justify-center gap-1.5 h-10 rounded-xl border border-white/15 text-slate-200 hover:bg-white/10 text-[13px] font-semibold transition-colors">
+                        <User className="w-4 h-4" aria-hidden="true" /> Student view
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => { logout(); closeMenu(); }}
+                      className="flex items-center justify-center gap-1.5 h-10 rounded-xl border border-white/15 text-slate-300 hover:text-rose-300 hover:bg-white/10 text-[13px] font-semibold transition-colors"
+                    >
+                      <LogOut className="w-4 h-4" aria-hidden="true" /> Sign out
+                    </button>
+                  </div>
                 </>
               ) : (
                 <div className="grid grid-cols-2 gap-2">
-                  <Link
-                    to="/login"
-                    onClick={closeMenu}
-                    className="py-2.5 px-3 text-center text-xs font-bold text-slate-200 bg-[#2b1c66] hover:bg-[#362480] rounded-xl block border border-purple-700/50"
-                  >
+                  <Link to="/login" onClick={closeMenu} className="flex items-center justify-center h-11 rounded-xl border border-white/15 text-slate-100 hover:bg-white/10 text-sm font-semibold transition-colors">
                     Sign In
                   </Link>
-                  <Link
-                    to="/register"
-                    onClick={closeMenu}
-                    className="py-2.5 px-3 text-center text-xs font-black text-white bg-[#f43f5e] hover:bg-[#e11d48] rounded-xl block shadow-md text-center"
-                  >
+                  <Link to="/register" onClick={closeMenu} className="flex items-center justify-center h-11 rounded-xl bg-[#f43f5e] hover:bg-[#e11d48] text-white text-sm font-bold transition-colors">
                     Register
                   </Link>
                 </div>
               )}
 
-              {/* Direct Support Contact (only a number an admin saved in Platform Settings) */}
               {helplineHref && (
-                <div className="pt-2 flex items-center justify-center space-x-2 text-[11px] text-purple-300/80">
-                  <Phone className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Mentorship Helpline: </span>
-                  <a href={helplineHref} className="font-bold text-amber-400 hover:underline">
-                    {helplinePhone}
-                  </a>
-                </div>
+                <a href={helplineHref} className="flex items-center justify-center gap-2 h-9 text-xs text-slate-400 hover:text-amber-300 transition-colors">
+                  <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Helpline <span className="font-semibold text-slate-200">{helplinePhone}</span></span>
+                </a>
               )}
             </div>
           </div>
         </div>
       )}
     </>
+  );
+}
+
+/** One drawer row. The selected page gets a soft background, white text and an amber marker. */
+function DrawerLink({ to, icon: Icon, label, active, onNavigate }) {
+  return (
+    <Link
+      to={to}
+      onClick={onNavigate}
+      aria-current={active ? 'page' : undefined}
+      className={`relative flex items-center gap-3 h-12 pl-4 pr-3 rounded-xl text-[15px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 ${
+        active ? 'bg-white/[0.07] text-white font-semibold' : 'text-slate-300 font-medium hover:bg-white/[0.05] hover:text-white'
+      }`}
+    >
+      {active && <span className="absolute left-0 top-3 bottom-3 w-[3px] rounded-full bg-amber-400" aria-hidden="true" />}
+      <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-amber-400' : 'text-slate-400'}`} aria-hidden="true" />
+      <span className="truncate">{label}</span>
+    </Link>
+  );
+}
+
+/** Expandable drawer group (Exams Supported, Mentorship) with an animated height. */
+function DrawerSection({ id, icon: Icon, label, open, active, onToggle, items, pathname, onNavigate }) {
+  const panelId = `drawer-section-${id}`;
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        aria-controls={panelId}
+        className={`relative w-full flex items-center gap-3 h-12 pl-4 pr-3 rounded-xl text-[15px] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 ${
+          active ? 'text-white font-semibold' : 'text-slate-300 font-medium hover:bg-white/[0.05] hover:text-white'
+        } ${open ? 'bg-white/[0.05]' : ''}`}
+      >
+        {active && <span className="absolute left-0 top-3 bottom-3 w-[3px] rounded-full bg-amber-400" aria-hidden="true" />}
+        <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-amber-400' : 'text-slate-400'}`} aria-hidden="true" />
+        <span className="flex-1 text-left truncate">{label}</span>
+        <ChevronDown className={`w-4 h-4 shrink-0 text-slate-400 transition-transform duration-200 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+      </button>
+      <div id={panelId} className={`grid transition-[grid-template-rows] duration-200 ease-out ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
+        <ul className="overflow-hidden" aria-label={label}>
+          {items.map((item) => {
+            const current = pathname === item.path;
+            return (
+              <li key={item.path}>
+                <Link
+                  to={item.path}
+                  onClick={onNavigate}
+                  tabIndex={open ? 0 : -1}
+                  aria-current={current ? 'page' : undefined}
+                  className={`flex items-center h-10 pl-[2.875rem] pr-3 rounded-lg text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                    current ? 'text-amber-300 font-semibold' : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
+                  }`}
+                >
+                  <span className="truncate">{item.label}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
   );
 }

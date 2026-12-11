@@ -70,14 +70,18 @@ export async function requestPasswordReset(email: string): Promise<{ message: st
 }
 
 /** Consume a token and set the new password hash. Every failure returns the same message. */
-export function resetPasswordWithToken(token: string, newPasswordHash: string, now = Date.now()): { ok: boolean; status: number; error?: string; userId?: number; revokedSessions?: number } {
+export function resetPasswordWithToken(token: string, newPasswordHash: string, now = Date.now()): { ok: boolean; status: number; error?: string; userId?: number; revokedSessions?: number; ownerBootstrap?: boolean } {
   const invalid = { ok: false, status: 400, error: GENERIC_RESET_INVALID_MESSAGE };
   if (typeof token !== 'string' || token.length < 20 || token.length > 200) return invalid;
   const db = AuthDb.getDb();
   const row = db.prepare('SELECT id, userId, expiresAt, usedAt, revokedAt FROM password_reset_tokens WHERE tokenHash = ?').get(sha256(token)) as any;
   if (!row || row.usedAt || row.revokedAt || new Date(row.expiresAt).getTime() <= now) return invalid;
-  const user = db.prepare('SELECT id, isActive FROM users WHERE id = ?').get(row.userId) as any;
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(row.userId) as any;
   if (!user || !Number(user.isActive)) return invalid;
+  // 2026-12-12 owner bootstrap (scripts/owner-bootstrap-existing-account.js): that setup link was
+  // handed over by the server operator, not delivered to the mailbox, so it proves nothing about
+  // the mailbox and must not count as e-mail verification.
+  const ownerBootstrap = String(user.credentialStatusReason || '').startsWith('OWNER_BOOTSTRAP_OFFLINE');
   let revokedSessions = 0;
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -91,7 +95,7 @@ export function resetPasswordWithToken(token: string, newPasswordHash: string, n
     // control of that mailbox, so it also counts as e-mail verification. Only fills an empty value
     // (an earlier verification date is kept) and only once the lms_01 column exists.
     const userCols = (db.prepare("PRAGMA table_info('users')").all() as any[]).map((c) => String(c.name));
-    if (userCols.includes('emailVerifiedAt')) {
+    if (userCols.includes('emailVerifiedAt') && !ownerBootstrap) {
       db.prepare('UPDATE users SET emailVerifiedAt = COALESCE(emailVerifiedAt, ?) WHERE id = ?').run(iso, row.userId);
     }
     revokedSessions = Number(db.prepare('UPDATE user_sessions SET isRevoked = 1 WHERE userId = ? AND isRevoked = 0').run(row.userId).changes);
@@ -100,5 +104,5 @@ export function resetPasswordWithToken(token: string, newPasswordHash: string, n
     try { db.exec('ROLLBACK'); } catch {}
     throw err;
   }
-  return { ok: true, status: 200, userId: Number(row.userId), revokedSessions };
+  return { ok: true, status: 200, userId: Number(row.userId), revokedSessions, ownerBootstrap };
 }

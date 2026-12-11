@@ -258,6 +258,15 @@ export async function ensureCommerceSchema(baseClient: CommerceDbClient): Promis
             'commerce.inherit_student_uuid_from_order',
           ],
         },
+        {
+          // Owner-approved 2026-12-12: Super Admin Test Enrollment (OWNER_TEST source, no order,
+          // payment or invoice). Constraint supersets plus a read-only marker view.
+          version: '11_owner_test_enrollment',
+          relPath: path.join('commerce', '09_owner_test_enrollment.sql'),
+          requiredObjects: [
+            'commerce.owner_test_enrollments',
+          ],
+        },
       ];
 
       for (const mig of migrations) {

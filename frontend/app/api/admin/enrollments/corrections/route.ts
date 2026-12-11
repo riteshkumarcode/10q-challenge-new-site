@@ -4,6 +4,8 @@ import { recordChangeAudit } from '@/lib/admin/audit';
 import {
   addReviewNote,
   grantComplimentary,
+  grantTestEnrolment,
+  revokeTestEnrolment,
   listCorrections,
   resolveChargeback,
   revokeAfterFullRefund,
@@ -42,6 +44,8 @@ export async function POST(req: NextRequest) {
     else if (action === 'SUSPEND_CHARGEBACK') result = await suspendForChargeback(actor, body);
     else if (action === 'REVIEW_NOTE') result = await addReviewNote(actor, body);
     else if (action === 'RESOLVE_CHARGEBACK') result = await resolveChargeback(actor, body);
+    else if (action === 'TEST_ENROLMENT_GRANT') result = await grantTestEnrolment(actor, body);
+    else if (action === 'TEST_ENROLMENT_REVOKE') result = await revokeTestEnrolment(actor, body);
     else return NextResponse.json({ success: false, error: 'Unknown correction action.' }, { status: 400 });
   } catch (err) {
     console.error('[POST /api/admin/enrollments/corrections]', err);
@@ -56,13 +60,13 @@ export async function POST(req: NextRequest) {
     action: `ENROLMENT_${action}`,
     entityType: 'enrollment',
     entityId: c ? c.enrollment_id : (typeof body?.enrollmentId === 'string' ? body.enrollmentId.slice(0, 64) : null),
-    operation: action === 'COMPLIMENTARY_GRANT' ? 'create' : 'update',
+    operation: action === 'COMPLIMENTARY_GRANT' || action === 'TEST_ENROLMENT_GRANT' ? 'create' : 'update',
     result: result.ok ? 'SUCCESS' : 'REJECTED',
     httpStatus: result.status,
     before: c ? { accessState: c.previous_access_state } : null,
     after: c ? { accessState: c.new_access_state, correctionId: Number(c.id), userId: Number(c.user_id), courseId: c.course_id } : null,
     error: result.ok ? null : `${result.code}: ${result.error}`,
-    extra: result.ok ? { duplicate: result.duplicate, reason: c.reason, noticeEmailStatus: result.notice?.email_status || null } : { attempted: { action, enrollmentId: body?.enrollmentId, userId: body?.userId, courseId: body?.courseId } },
+    extra: result.ok ? { testEnrolment: action.startsWith('TEST_ENROLMENT'), duplicate: result.duplicate, reason: c.reason, noticeEmailStatus: result.notice?.email_status || null } : { attempted: { action, enrollmentId: body?.enrollmentId, userId: body?.userId, courseId: body?.courseId } },
   });
   if (!result.ok) return NextResponse.json({ success: false, code: result.code, error: result.error }, { status: result.status });
   return NextResponse.json({
