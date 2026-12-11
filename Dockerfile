@@ -43,7 +43,7 @@ RUN cd frontend && npm run build \
  && test -f /src/standalone/server.js \
  && test -f /src/standalone/.next/server/app/api/payment/payu-callback/route.js \
  && ! grep -rq 'localhost:3000' /src/standalone/.next/server/app/api/payment /src/standalone/.next/server/app/api/checkout \
- && grep -rq "${NEXT_PUBLIC_APP_URL}" /src/standalone/.next/server/app/api/checkout/create-order/route.js \
+ && test -n "${NEXT_PUBLIC_APP_URL}" && R=/src/standalone/.next/server/app/api/checkout/create-order/route.js && CH=$(grep -o 'X(0,\[[0-9,]*\]' "$R" | head -1 | tr -cd '0-9,' | tr ',' ' ') && grep -Fqs "${NEXT_PUBLIC_APP_URL}" "$R" $(for i in $CH; do echo /src/standalone/.next/server/chunks/$i.js; done) \
  && test -f /src/standalone/migrations/commerce/07_order_lifecycle.sql \
  && test -f /src/standalone/migrations/content/01_blog_cms_schema.sql \
  && test -f /src/standalone/migrations/learning/02_doubts_and_notes_schema.sql \
