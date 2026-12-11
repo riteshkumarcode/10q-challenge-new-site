@@ -5,10 +5,16 @@ import { hashPassword } from '@/lib/auth/password';
 import { checkNewPassword } from '@/lib/auth/password-policy';
 import { createAuthSession, setAuthCookies } from '@/lib/auth/session';
 import { checkRateLimit, recordFailedAttempt, clearRateLimit, consumeRateLimit } from '@/lib/auth/rateLimiter';
+import { validateOrigin } from '@/lib/auth/serverAuth';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
+  // Phase H: refuse browser requests from untrusted origins (registration CSRF). Same rule as password
+  // reset (validateOrigin); requests without Origin/Referer (non-browser clients) are unchanged.
+  if (!validateOrigin(req)) {
+    return NextResponse.json({ success: false, error: 'Forbidden: invalid request origin.' }, { status: 403 });
+  }
   try {
     const ip = getClientIp(req);
     const userAgent = req.headers.get('user-agent') || 'Unknown';

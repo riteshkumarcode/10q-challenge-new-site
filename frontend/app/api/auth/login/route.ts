@@ -6,6 +6,7 @@ import { createAuthSession, setAuthCookies } from '@/lib/auth/session';
 import { checkRateLimit, recordFailedAttempt, clearRateLimit } from '@/lib/auth/rateLimiter';
 import { isCredentialBlocked } from '@/lib/auth/credential-status';
 import { isBlockedPassword } from '@/lib/auth/password-policy';
+import { validateOrigin } from '@/lib/auth/serverAuth';
 
 // Phase 3.1D: a fixed, valid-format hash verified for unknown accounts so that response timing does
 // not reveal whether an account exists (generated once per process; it can never match).
@@ -25,6 +26,11 @@ const WINDOW_MS = 15 * 60 * 1000;
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
+  // Phase H: refuse browser requests from untrusted origins (login CSRF). Same rule as password reset
+  // (validateOrigin); requests without Origin/Referer (non-browser clients) are unchanged.
+  if (!validateOrigin(req)) {
+    return NextResponse.json({ success: false, error: 'Forbidden: invalid request origin.' }, { status: 403 });
+  }
   try {
     const ip = getClientIp(req);
     const userAgent = req.headers.get('user-agent') || 'Unknown';

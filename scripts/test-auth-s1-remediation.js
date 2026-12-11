@@ -402,6 +402,61 @@ async function main() {
     assert(auth.authenticated === true, 'Bearer contract must be unchanged');
   });
 
+  // ---------------------------------------------------------------------------
+  // Phase H: login / registration refuse browser requests from untrusted origins (login CSRF),
+  // with the same rule as password reset. Requests without Origin/Referer (non-browser) are unchanged.
+  console.log('\nI. Login / registration origin validation (production rules)');
+  const registerRoute = await load('app/api/auth/register/route.ts');
+  const savedNodeEnv = process.env.NODE_ENV; process.env.NODE_ENV = 'production';
+  let ipN = 100; const ipH = () => ({ 'x-forwarded-for': `10.0.1.${ipN++}` });
+  const loginWith = (origin, extra = {}) => loginRoute.POST(makeReq('/api/auth/login', { method: 'POST', body: { email: userA.email, password: pwd }, headers: { ...ipH(), ...(origin ? { origin } : {}), ...extra } }));
+  const BAD = [['old site', 'https://10qchallenge.in'], ['old www', 'https://www.10qchallenge.in'], ['.com', 'https://10qchallenge.com'], ['look-alike', 'https://10qchallenge.tech.evil.example'], ['plain http', 'http://10qchallenge.tech'], ['opaque', 'null'], ['foreign', 'https://evil.example']];
+  for (const [label, origin] of BAD) {
+    await test(`I1 login with Origin ${label} -> 403, no session cookie`, async () => {
+      const res = await loginWith(origin);
+      assert(res.status === 403, `expected 403, got ${res.status}`);
+      assert(!res.headers.getSetCookie().some((c) => c.startsWith(`${AUTH_COOKIE}=`)), 'auth cookie set');
+    });
+  }
+  await test('I2 login with a foreign Referer and no Origin -> 403', async () => {
+    const res = await loginWith(null, { referer: 'https://10qchallenge.in/login' });
+    assert(res.status === 403, `expected 403, got ${res.status}`);
+  });
+  for (const origin of ['https://10qchallenge.tech', 'https://www.10qchallenge.tech']) {
+    await test(`I3 login with Origin ${origin} -> 200 with session cookie`, async () => {
+      const res = await loginWith(origin);
+      assert(res.status === 200, `expected 200, got ${res.status}`);
+      assert(res.headers.getSetCookie().some((c) => c.startsWith(`${AUTH_COOKIE}=`)), 'no auth cookie');
+    });
+  }
+  await test('I4 login without Origin/Referer (non-browser client) -> 200 (contract unchanged)', async () => {
+    const res = await loginWith(null);
+    assert(res.status === 200, `expected 200, got ${res.status}`);
+  });
+  await test('I5 an untrusted-origin login does not count towards the account lockout', async () => {
+    for (let i = 0; i < 5; i++) await loginRoute.POST(makeReq('/api/auth/login', { method: 'POST', body: { email: userA.email, password: 'wrong' }, headers: { ...ipH(), origin: 'https://evil.example' } }));
+    const res = await loginWith('https://10qchallenge.tech');
+    assert(res.status === 200, `expected 200, got ${res.status}`);
+  });
+  const regBody = (tag) => ({ fullName: 'S1 Origin Student', email: `s1-reg-${tag}-${stamp}@test.invalid`, password: 'S1-Register-Pass#2026x', targetExam: 'JEE' });
+  for (const [label, origin] of BAD) {
+    await test(`I6 register with Origin ${label} -> 403, no account created`, async () => {
+      const b = regBody(`bad${ipN}`);
+      const res = await registerRoute.POST(makeReq('/api/auth/register', { method: 'POST', body: b, headers: { ...ipH(), origin } }));
+      assert(res.status === 403, `expected 403, got ${res.status}`);
+      assert(!AuthDb.findUserByEmail(b.email), 'account was created');
+    });
+  }
+  for (const [tag, origin] of [['tech', 'https://10qchallenge.tech'], ['www', 'https://www.10qchallenge.tech'], ['none', null]]) {
+    await test(`I7 register with ${origin ? `Origin ${origin}` : 'no Origin (non-browser)'} -> 201, account created`, async () => {
+      const b = regBody(tag);
+      const res = await registerRoute.POST(makeReq('/api/auth/register', { method: 'POST', body: b, headers: { ...ipH(), ...(origin ? { origin } : {}) } }));
+      assert([200, 201].includes(res.status), `expected 201, got ${res.status} ${await res.text()}`);
+      assert(AuthDb.findUserByEmail(b.email), 'account not created');
+    });
+  }
+  if (savedNodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = savedNodeEnv;
+
   console.log(`\nResult: ${passed} passed, ${failed} failed`);
   return failed;
 }
