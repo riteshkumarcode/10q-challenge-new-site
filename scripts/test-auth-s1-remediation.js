@@ -377,7 +377,7 @@ async function main() {
   await test('H3 POST with X-CSRF-Token matching the session token -> allowed', async () => {
     // These checks run with NODE_ENV=production, where only the real site origin is trusted
     // (localhost origins are accepted in development/test only).
-    const auth = await serverAuth.requireAuth(makeReq(csrfUrl, { method: 'POST', cookies: { [AUTH_COOKIE]: loginToken }, headers: { 'X-CSRF-Token': loginCsrf, origin: 'https://10qchallenge.in' }, body: {} }));
+    const auth = await serverAuth.requireAuth(makeReq(csrfUrl, { method: 'POST', cookies: { [AUTH_COOKIE]: loginToken }, headers: { 'X-CSRF-Token': loginCsrf, origin: 'https://10qchallenge.tech' }, body: {} }));
     assert(auth.authenticated === true, 'session-bound CSRF must pass');
   });
 

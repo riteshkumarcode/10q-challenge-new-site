@@ -185,7 +185,7 @@ async function runBlogTests() {
     assert.strictEqual(sitemapRes.status, 200, 'GET /api/blogs/sitemap.xml must return 200');
     assert(sitemapRes.headers['content-type']?.includes('xml'), 'Content-Type must be XML');
     assert(sitemapRes.data.includes('<urlset'), 'Sitemap XML must contain <urlset>');
-    assert(sitemapRes.data.includes('<loc>https://10qchallenge.in/blog</loc>'), 'Sitemap must contain /blog');
+    assert(sitemapRes.data.includes('<loc>https://10qchallenge.tech/blog</loc>'), 'Sitemap must contain /blog');
     assert(sitemapRes.data.includes(canonicalSlug), `Sitemap must contain ${canonicalSlug}`);
     pass('Phase 4: Dynamic XML Blog Sitemap Generation conforms to Sitemaps.org 0.9 protocol');
   } catch (e) {

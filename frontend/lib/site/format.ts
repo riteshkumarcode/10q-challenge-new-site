@@ -1,5 +1,5 @@
 // Pure, dependency-free helpers shared by server and client components.
-export const SITE_URL = 'https://10qchallenge.in';
+export const SITE_URL = 'https://10qchallenge.tech';
 export const SITE_NAME = '10Q Challenge';
 
 export function absoluteUrl(path: string): string {

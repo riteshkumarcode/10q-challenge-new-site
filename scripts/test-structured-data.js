@@ -9,8 +9,8 @@
 // the data rather than hard-coded slugs. It verifies:
 //   1. every page returns HTTP 200 and every JSON-LD block parses, declares a schema.org @context
 //      and has an @type;
-//   2. every 10Q-owned URL inside JSON-LD uses the canonical https://10qchallenge.in (no
-//      10qchallenge.com, no www, no http) — the canonical SEO domain;
+//   2. every 10Q-owned URL inside JSON-LD uses the canonical https://10qchallenge.tech (no
+//      10qchallenge.com or the old .in site, no www, no http) — the canonical SEO domain;
 //   3. pages that must carry structured data do: home, course listing, each course page and each
 //      blog article;
 //   4. structured prices: each course page's Offer price equals the catalogue selling price
@@ -28,10 +28,10 @@ const fs = require('fs');
 const path = require('path');
 
 const BASE = String(process.env.PUBLIC_QA_BASE || 'http://localhost:3005').replace(/\/$/, '');
-if (/10qchallenge\.(in|com)/i.test(BASE)) { console.error('[GUARD] Refusing to run against a production host.'); process.exit(2); }
+if (/10qchallenge\.(in|com|tech)/i.test(BASE)) { console.error('[GUARD] Refusing to run against a production host.'); process.exit(2); }
 const MIN_PAGES = Number(process.env.STRUCTURED_DATA_MIN_PAGES || 25); // 26 before the Course 1 archive (see header)
 const MIN_BLOCKS = Number(process.env.STRUCTURED_DATA_MIN_BLOCKS || 7); // 8 before the Course 1 archive (see header)
-const CANONICAL = 'https://10qchallenge.in';
+const CANONICAL = 'https://10qchallenge.tech';
 const LEGACY_VIEW = path.resolve(__dirname, '..', 'frontend', 'src', 'views', 'MentorshipDetail.jsx');
 
 let passed = 0, failed = 0;
@@ -96,7 +96,7 @@ const nodesOf = (doc) => (Array.isArray(doc) ? doc : [doc]).filter(Boolean).flat
 
   console.log('\n6. Legacy view source');
   const legacy = fs.readFileSync(LEGACY_VIEW, 'utf8');
-  check(/sameAs:\s*'https:\/\/10qchallenge\.in'/.test(legacy) && !/10qchallenge\.com/.test(legacy), 'MentorshipDetail.jsx JSON-LD sameAs = https://10qchallenge.in, no .com reference');
+  check(/sameAs:\s*'https:\/\/10qchallenge\.tech'/.test(legacy) && !/10qchallenge\.(com|in)\b/.test(legacy), 'MentorshipDetail.jsx JSON-LD sameAs = https://10qchallenge.tech, no .com or old .in reference');
 
   console.log(`\nResult: ${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

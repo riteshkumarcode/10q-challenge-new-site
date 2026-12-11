@@ -99,7 +99,7 @@ function setup() {
   fs.writeFileSync(path.join(P43, 'postgres.env'), pgEnv('tenq'), { mode: 0o600 });
   fs.writeFileSync(path.join(P43, 'postgres-restore.env'), pgEnv('tenq_bootstrap'), { mode: 0o600 });
   const appEnv = (host) => [
-    'APP_URL=https://10qchallenge.in', `DATABASE_URL=postgresql://tenq_app:${SECRETS.pg}@${host}:5432/tenq`, `JWT_SECRET=${SECRETS.jwt}`,
+    'APP_URL=https://10qchallenge.tech', `DATABASE_URL=postgresql://tenq_app:${SECRETS.pg}@${host}:5432/tenq`, `JWT_SECRET=${SECRETS.jwt}`,
     `CRON_SECRET=${SECRETS.cron}`, `INTERNAL_REVALIDATION_SECRET=${SECRETS.internal}`, 'PAYU_ENV=sandbox', `PAYU_MERCHANT_KEY=${SECRETS.payuKey}`,
     `PAYU_MERCHANT_SALT=${SECRETS.payuSalt}`, 'PAYU_POST_SERVICE_URL=http://payu-stub:8099/merchant/postservice.php?form=2', ''].join('\n');
   fs.writeFileSync(path.join(P43, 'app.env'), appEnv('postgres'), { mode: 0o600 });

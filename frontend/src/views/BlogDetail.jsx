@@ -87,12 +87,12 @@ export default function BlogDetail() {
       name: '10Q Challenge',
       logo: {
         '@type': 'ImageObject',
-        url: 'https://10qchallenge.in/site/assets/logo_yellow.png',
+        url: 'https://10qchallenge.tech/site/assets/logo_yellow.png',
       },
     },
     mainEntityOfPage: {
       '@type': 'WebPage',
-      '@id': typeof window !== 'undefined' ? window.location.href : 'https://10qchallenge.in/blog',
+      '@id': typeof window !== 'undefined' ? window.location.href : 'https://10qchallenge.tech/blog',
     },
   };
 

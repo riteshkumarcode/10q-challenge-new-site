@@ -85,7 +85,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
   };
 
   const adminName = user?.fullName || 'Master Administrator';
-  const adminEmail = user?.email || 'admin@10qchallenge.in';
+  const adminEmail = user?.email || 'admin@10qchallenge.tech';
   const initials = adminName
     .split(' ')
     .map((n) => n[0])

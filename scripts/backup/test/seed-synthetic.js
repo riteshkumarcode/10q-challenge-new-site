@@ -17,7 +17,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 
 const BASE = process.env.APP_BASE || 'http://app:3000';
-const ORIGIN = 'https://10qchallenge.in';
+const ORIGIN = 'https://10qchallenge.tech';
 const KEY = process.env.SYN_PAYU_KEY || '';
 const SALT = process.env.SYN_PAYU_SALT || '';
 const sha512 = (s) => crypto.createHash('sha512').update(s).digest('hex');

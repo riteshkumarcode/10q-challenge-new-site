@@ -19,9 +19,9 @@ export interface PlatformSettings {
 
 export const CANONICAL_DEFAULT_SETTINGS: PlatformSettings = {
   platformName: '10Q Challenge LMS',
-  supportEmail: 'support@10qchallenge.in',
+  supportEmail: 'support@10qchallenge.tech',
   supportPhone: '+91 98765 43210',
-  siteUrl: 'https://10qchallenge.in',
+  siteUrl: 'https://10qchallenge.tech',
   paymentGatewayMode: 'SANDBOX',
   maintenanceMode: false,
   classroomAccessPolicy: 'STRICT_SETTLEMENT',

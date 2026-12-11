@@ -7,7 +7,7 @@ import { SideCart } from '@/components/layout/SideCart';
 const fontVariable = 'font-sans';
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://10qchallenge.in'),
+  metadataBase: new URL('https://10qchallenge.tech'),
   title: {
     default: '10Q Challenge | BITSAT, JEE Main, COMEDK, MET & VITEEE Preparation',
     template: '%s | 10Q Challenge',
@@ -24,7 +24,7 @@ export const metadata: Metadata = {
     'Engineering Mentorship',
     'BITS Pilani Alumni Coaching',
   ],
-  authors: [{ name: '10Q Challenge Team', url: 'https://10qchallenge.in' }],
+  authors: [{ name: '10Q Challenge Team', url: 'https://10qchallenge.tech' }],
   creator: '10Q Challenge',
   publisher: '10Q Challenge',
   robots: {
@@ -38,7 +38,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     locale: 'en_IN',
-    url: 'https://10qchallenge.in',
+    url: 'https://10qchallenge.tech',
     siteName: '10Q Challenge',
     title: '10Q Challenge | Engineering Entrance Preparation',
     description:

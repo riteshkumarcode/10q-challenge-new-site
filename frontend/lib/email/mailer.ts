@@ -98,5 +98,5 @@ export async function sendEmail(message: EmailMessage): Promise<SendResult> {
 }
 
 export function publicAppUrl(): string {
-  return String(process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || 'https://10qchallenge.in').replace(/\/$/, '');
+  return String(process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || 'https://10qchallenge.tech').replace(/\/$/, '');
 }

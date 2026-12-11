@@ -893,7 +893,7 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
                 {form.metaTitle || `${form.title || 'Course Title'} | 10Q Challenge`}
               </p>
               <p className="text-[11px] text-[#006621] truncate font-mono">
-                https://10qchallenge.in/course-detail/{form.slug || 'course-slug'}
+                https://10qchallenge.tech/course-detail/{form.slug || 'course-slug'}
               </p>
               <p className="text-[11px] text-[#545454] line-clamp-2 mt-0.5">
                 {form.metaDescription || form.shortDescription || 'Course overview and registration portal.'}

@@ -655,7 +655,7 @@ async function runFeature11TestSuite() {
     let failClosedKey = false;
     try {
       // Inline check of the same logic implemented in PayUService
-      const isLiveHost = (process.env.NEXT_PUBLIC_SITE_URL || '').includes('10qchallenge.in');
+      const isLiveHost = /10qchallenge\.(in|tech)\b/.test(process.env.NEXT_PUBLIC_SITE_URL || '');
       const env = (process.env.PAYU_ENV || '').toLowerCase().trim();
       if (env === 'production') {
         const key = process.env.PAYU_MERCHANT_KEY;

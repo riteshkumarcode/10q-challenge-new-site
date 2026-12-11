@@ -71,10 +71,10 @@ export function Footer() {
               <div className="flex items-center gap-2">
                 <Mail className="w-3.5 h-3.5 text-amber-400" />
                 <a
-                  href="mailto:support@10qchallenge.in"
+                  href="mailto:support@10qchallenge.tech"
                   className="hover:text-amber-400 transition-colors"
                 >
-                  support@10qchallenge.in
+                  support@10qchallenge.tech
                 </a>
               </div>
               <div className="flex items-center gap-2">

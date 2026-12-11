@@ -177,7 +177,7 @@ export class SchedulerService {
         authorName: article.author,
         categoryId: null,
         categorySlug: article.category.toLowerCase().replace(/\s+/g, '-'),
-        canonicalUrl: seoObj.canonicalUrl || `https://10qchallenge.in/blog/${article.slug}`,
+        canonicalUrl: seoObj.canonicalUrl || `https://10qchallenge.tech/blog/${article.slug}`,
         tagsCount: Array.isArray(article.tags) ? article.tags.length : 0,
         wordCount: words,
         readTimeMinutes: readMinutes,

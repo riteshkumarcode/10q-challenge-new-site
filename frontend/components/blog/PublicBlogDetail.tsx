@@ -264,7 +264,7 @@ export default function PublicBlogDetail({ slug, previewToken, article, related 
     '@type': 'BlogPosting',
     headline: blog.seo?.seoTitle || blog.title,
     description: blog.seo?.metaDescription || blog.excerpt,
-    image: [blog.coverImage || 'https://10qchallenge.in/site/assets/img/blog/blog-1.jpg'],
+    image: [blog.coverImage || 'https://10qchallenge.tech/site/assets/img/blog/blog-1.jpg'],
     datePublished: blog.publishedAt || blog.createdAt,
     dateModified: blog.updatedAt || blog.createdAt,
     author: {
@@ -276,12 +276,12 @@ export default function PublicBlogDetail({ slug, previewToken, article, related 
       name: '10Q Challenge',
       logo: {
         '@type': 'ImageObject',
-        url: 'https://10qchallenge.in/site/assets/images/logo.png',
+        url: 'https://10qchallenge.tech/site/assets/images/logo.png',
       },
     },
     mainEntityOfPage: {
       '@type': 'WebPage',
-      '@id': `https://10qchallenge.in/blog/${blog.slug}`,
+      '@id': `https://10qchallenge.tech/blog/${blog.slug}`,
     },
   };
 
@@ -293,19 +293,19 @@ export default function PublicBlogDetail({ slug, previewToken, article, related 
         '@type': 'ListItem',
         position: 1,
         name: 'Home',
-        item: 'https://10qchallenge.in',
+        item: 'https://10qchallenge.tech',
       },
       {
         '@type': 'ListItem',
         position: 2,
         name: 'Blog',
-        item: 'https://10qchallenge.in/blog',
+        item: 'https://10qchallenge.tech/blog',
       },
       {
         '@type': 'ListItem',
         position: 3,
         name: blog.title,
-        item: `https://10qchallenge.in/blog/${blog.slug}`,
+        item: `https://10qchallenge.tech/blog/${blog.slug}`,
       },
     ],
   };

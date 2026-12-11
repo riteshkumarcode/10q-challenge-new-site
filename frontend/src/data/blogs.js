@@ -22,7 +22,7 @@ export const blogsData = [
     "seo": {
       "seoTitle": "How to Score 340+ in BITSAT 2026: Strategy from Pilani Rankers",
       "metaDescription": "Key time management tactics, question selection sequence, and bonus questions roadmap.",
-      "canonicalUrl": "https://10qchallenge.in/blog/how-to-score-340-plus-in-bitsat-2026",
+      "canonicalUrl": "https://10qchallenge.tech/blog/how-to-score-340-plus-in-bitsat-2026",
       "robotsIndex": true,
       "robotsFollow": true
     },
@@ -50,7 +50,7 @@ export const blogsData = [
     "seo": {
       "seoTitle": "COMEDK vs BITSAT vs JEE Main: A Complete Analysis for Aspirants",
       "metaDescription": "Detailed comparison of negative marking schemes, college cutoffs, and seat matrices.",
-      "canonicalUrl": "https://10qchallenge.in/blog/comedk-vs-bitsat-vs-jee-main-analysis",
+      "canonicalUrl": "https://10qchallenge.tech/blog/comedk-vs-bitsat-vs-jee-main-analysis",
       "robotsIndex": true,
       "robotsFollow": true
     },

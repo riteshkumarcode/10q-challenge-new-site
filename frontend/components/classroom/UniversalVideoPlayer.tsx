@@ -18,10 +18,10 @@ export const APPROVED_CUSTOM_EMBED_DOMAINS = [
   'youtube-nocookie.com',
   'www.youtube-nocookie.com',
   'youtu.be',
-  '10qchallenge.in',
-  'cdn.10qchallenge.in',
-  'media.10qchallenge.in',
-  'stream.10qchallenge.in',
+  '10qchallenge.tech',
+  'cdn.10qchallenge.tech',
+  'media.10qchallenge.tech',
+  'stream.10qchallenge.tech',
 ];
 
 export interface UniversalVideoPlayerProps {

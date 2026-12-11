@@ -117,7 +117,7 @@ export class InvoicePdfGenerator {
     // Brand Name & Tagline
     drawText('10Q CHALLENGE LMS', 55, 780, 'F2', 20, [0.08, 0.33, 0.75]);
     drawText('Official Course Enrollment Receipt & Payment Invoice', 55, 762, 'F1', 10, [0.4, 0.42, 0.5]);
-    drawText('Web: www.10qchallenge.in | Support: contact@10qchallenge.in', 55, 746, 'F1', 8.5, [0.45, 0.47, 0.55]);
+    drawText('Web: www.10qchallenge.tech | Support: contact@10qchallenge.tech', 55, 746, 'F1', 8.5, [0.45, 0.47, 0.55]);
     drawText('Tuition & Academic Training Services', 55, 730, 'F1', 8.5, [0.45, 0.47, 0.55]);
 
     // Invoice Title & Number (Right header)
@@ -252,7 +252,7 @@ export class InvoicePdfGenerator {
       drawText('• Payment processed securely via PayU India.', 52, currentY - 14, 'F1', 8.5, [0.2, 0.3, 0.25]);
       drawText('• Full LMS classroom access provisioned immediately.', 52, currentY - 28, 'F1', 8.5, [0.2, 0.3, 0.25]);
       drawText('• Batch validity as specified in Course Master.', 52, currentY - 42, 'F1', 8.5, [0.2, 0.3, 0.25]);
-      drawText('• For queries, reach us at support@10qchallenge.in', 52, currentY - 56, 'F1', 8.5, [0.35, 0.45, 0.4]);
+      drawText('• For queries, reach us at support@10qchallenge.tech', 52, currentY - 56, 'F1', 8.5, [0.35, 0.45, 0.4]);
     }
 
     currentY -= (summaryBoxH + 40);

@@ -322,7 +322,7 @@ export default function AdminSeoPage() {
 
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1 font-sans">
               <div className="text-[11px] text-slate-500 truncate font-mono">
-                {formData.canonicalUrl || `https://10qchallenge.in${formData.route}`}
+                {formData.canonicalUrl || `https://10qchallenge.tech${formData.route}`}
               </div>
               <div className="text-base font-semibold text-blue-700 hover:underline cursor-pointer truncate">
                 {formData.metaTitle || '10Q Challenge | CBT Exam Preparation LMS'}

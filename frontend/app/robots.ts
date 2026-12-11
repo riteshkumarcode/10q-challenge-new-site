@@ -10,6 +10,6 @@ export default function robots(): MetadataRoute.Robots {
         disallow: ['/admin/', '/student/', '/api/', '/checkout', '/cart', '/payment-success', '/payment-failure', '/blog/preview'],
       },
     ],
-    sitemap: 'https://10qchallenge.in/sitemap.xml',
+    sitemap: 'https://10qchallenge.tech/sitemap.xml',
   };
 }

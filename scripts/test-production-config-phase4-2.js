@@ -43,7 +43,7 @@ const read = (p) => fs.readFileSync(path.join(repo, p), 'utf8').replace(/\r\n/g,
     assert(e instanceof payu.PaymentConfigurationError && /PAYU_ENV must be set explicitly/.test(e.message));
   });
   await test('production URL NEVER implies live mode (no PAYU_ENV, production app/site URL)', () => {
-    const e = mode({ NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://10qchallenge.in', NEXT_PUBLIC_SITE_URL: 'https://10qchallenge.in', APP_URL: 'https://10qchallenge.in' });
+    const e = mode({ NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://10qchallenge.tech', NEXT_PUBLIC_SITE_URL: 'https://10qchallenge.tech', APP_URL: 'https://10qchallenge.tech' });
     assert(e instanceof payu.PaymentConfigurationError, 'must refuse, not infer production');
   });
   await test('NEXT_PUBLIC_PAYU_ENV is ignored (build-time value cannot select the mode)', () => {
@@ -77,9 +77,9 @@ const read = (p) => fs.readFileSync(path.join(repo, p), 'utf8').replace(/\r\n/g,
   const good = () => ({
     NODE_ENV: 'production', DATA_STORE_DIR: '/data', DATABASE_URL: 'postgresql://tenq_app:' + crypto.randomBytes(12).toString('hex') + '@postgres:5432/tenq',
     PGSSLROOTCERT: '/run/tenq-tls/ca.crt', JWT_SECRET: rnd(), CRON_SECRET: rnd(), INTERNAL_REVALIDATION_SECRET: rnd(),
-    APP_URL: 'https://10qchallenge.in', PAYU_ENV: 'sandbox', PASSWORD_BLOCKLIST_FILE: '/run/tenq-config/password-blocklist.json',
+    APP_URL: 'https://10qchallenge.tech', PAYU_ENV: 'sandbox', PASSWORD_BLOCKLIST_FILE: '/run/tenq-config/password-blocklist.json',
   });
-  const probs = (env, built = 'https://10qchallenge.in') => cfg.productionEnvironmentProblems(env, built);
+  const probs = (env, built = 'https://10qchallenge.tech') => cfg.productionEnvironmentProblems(env, built);
   await test('complete production configuration -> no problems', () => { const p = probs(good()); assert(p.length === 0, p.join(' | ')); });
   await test('Phase 4.4: a relative PASSWORD_BLOCKLIST_FILE -> refused', () => { const e = good(); e.PASSWORD_BLOCKLIST_FILE = 'config/blocklist.json'; assert(probs(e).some((p) => /PASSWORD_BLOCKLIST_FILE must be an absolute path/.test(p)), probs(e).join(' | ')); });
   for (const k of ['DATA_STORE_DIR', 'DATABASE_URL', 'JWT_SECRET', 'CRON_SECRET', 'INTERNAL_REVALIDATION_SECRET', 'APP_URL', 'PAYU_ENV', 'PASSWORD_BLOCKLIST_FILE']) {
@@ -109,7 +109,7 @@ const read = (p) => fs.readFileSync(path.join(repo, p), 'utf8').replace(/\r\n/g,
     } finally { for (const k of Object.keys(process.env)) if (!(k in keep)) delete process.env[k]; Object.assign(process.env, keep); }
   });
   await test('http / localhost application URL refused in production', () => {
-    assert(probs({ ...good(), APP_URL: 'http://10qchallenge.in' }).some((p) => /https/.test(p)));
+    assert(probs({ ...good(), APP_URL: 'http://10qchallenge.tech' }).some((p) => /https/.test(p)));
     assert(probs(good(), 'http://localhost:3000').some((p) => /compiled/.test(p)));
   });
   await test('runtime APP_URL different from the compiled URL -> refused (rebuild required)', () => {
@@ -119,7 +119,7 @@ const read = (p) => fs.readFileSync(path.join(repo, p), 'utf8').replace(/\r\n/g,
     const e = { ...good(), LOCAL_PRODUCTION_REHEARSAL: 'true', APP_URL: 'http://127.0.0.1:3105', DATABASE_URL: 'postgresql://u:p@127.0.0.1:54329/db' };
     delete e.CRON_SECRET; delete e.INTERNAL_REVALIDATION_SECRET; delete e.PGSSLROOTCERT;
     assert(probs(e, 'http://localhost:3000').length === 0, probs(e, 'http://localhost:3000').join(' | '));
-    assert(probs({ ...e, APP_URL: 'https://10qchallenge.in' }, 'https://10qchallenge.in').some((p) => /LOCAL_PRODUCTION_REHEARSAL/.test(p)));
+    assert(probs({ ...e, APP_URL: 'https://10qchallenge.tech' }, 'https://10qchallenge.tech').some((p) => /LOCAL_PRODUCTION_REHEARSAL/.test(p)));
     assert(probs({ ...e, CRON_SECRET: 'weak' }, 'http://localhost:3000').some((p) => /CRON_SECRET/.test(p)), 'weak secret still refused in rehearsal');
   });
   await test('PAYU_ENV=production requires non-sandbox, non-placeholder merchant credentials', () => {
@@ -217,9 +217,11 @@ const read = (p) => fs.readFileSync(path.join(repo, p), 'utf8').replace(/\r\n/g,
     assert(/-c ssl=on/.test(pg) && /networks: \[db\]/.test(pg) && /internal: true/.test(c));
     const hba = read('deploy/postgres/pg_hba.conf'); assert(/hostnossl\s+all\s+all\s+0\.0\.0\.0\/0\s+reject/.test(hba) && !/^host\s/m.test(hba));
   });
-  await test('Caddy: canonical .in, 301 for www/.com, HSTS, internal + readiness blocked', () => {
+  await test('Caddy: canonical .tech, 301 for www.tech, no site block or redirect for the old .in domain, HSTS, internal + readiness blocked', () => {
     const c = read('deploy/Caddyfile');
-    assert(/^10qchallenge\.in \{/m.test(c) && /www\.10qchallenge\.in, 10qchallenge\.com, www\.10qchallenge\.com \{[\s\S]*?redir https:\/\/10qchallenge\.in\{uri\} permanent/.test(c));
+    assert(/^10qchallenge\.tech \{\n\timport app_proxy/m.test(c) && /^www\.10qchallenge\.tech \{[\s\S]*?redir https:\/\/10qchallenge\.tech\{uri\} permanent/m.test(c));
+    const active = c.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+    assert(!/10qchallenge\.in\b/.test(active), 'the old .in domain appears in an active Caddy directive');
     assert(/Strict-Transport-Security/.test(c) && /@internal path \/api\/internal\/\* \/api\/health\/ready/.test(c) && /respond @internal 404/.test(c));
   });
   await test('legacy .NET/SQL Server compose retired: not at root, archive redacted, no secret from it in active files', () => {

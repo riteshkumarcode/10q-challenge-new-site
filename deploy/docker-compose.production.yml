@@ -68,8 +68,8 @@ services:
       dockerfile: Dockerfile
       args:
         # Deliberate build configuration: the canonical production URL is compiled into the bundle.
-        NEXT_PUBLIC_APP_URL: https://10qchallenge.in
-        NEXT_PUBLIC_SITE_URL: https://10qchallenge.in
+        NEXT_PUBLIC_APP_URL: https://10qchallenge.tech
+        NEXT_PUBLIC_SITE_URL: https://10qchallenge.tech
     image: tenq-app:production
     restart: unless-stopped
     init: true

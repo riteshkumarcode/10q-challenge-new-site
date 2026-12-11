@@ -66,7 +66,7 @@ export function productionEnvironmentProblems(
   const problems: string[] = [];
   // Local production-mode rehearsal (acceptance harness on 127.0.0.1 over http). Honoured ONLY when both the
   // compiled and runtime application URLs are loopback addresses, so it can never relax a real deployment
-  // (the production image is compiled with https://10qchallenge.in and the gate then refuses the flag).
+  // (the production image is compiled with https://10qchallenge.tech and the gate then refuses the flag).
   const rehearsal = (env.LOCAL_PRODUCTION_REHEARSAL ?? '').trim().toLowerCase() === 'true';
 
   if (!(env.DATA_STORE_DIR ?? '').trim()) problems.push('DATA_STORE_DIR is not set.');

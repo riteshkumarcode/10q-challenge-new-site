@@ -29,8 +29,8 @@ RUN npm ci --ignore-scripts --no-audit --no-fund \
 # ---------- 2. build ----------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS builder
 WORKDIR /src
-ARG NEXT_PUBLIC_APP_URL=https://10qchallenge.in
-ARG NEXT_PUBLIC_SITE_URL=https://10qchallenge.in
+ARG NEXT_PUBLIC_APP_URL=https://10qchallenge.tech
+ARG NEXT_PUBLIC_SITE_URL=https://10qchallenge.tech
 ENV NEXT_TELEMETRY_DISABLED=1 \
     NODE_ENV=production \
     NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL} \

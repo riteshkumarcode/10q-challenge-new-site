@@ -82,7 +82,7 @@ Attempting all 130 questions unlocks 12 bonus questions (3 Physics, 3 Chemistry,
     seo: {
       seoTitle: 'How to Score 340+ in BITSAT 2026 | Strategy by BITS Pilani Mentors',
       metaDescription: 'Discover the exact 130-question speed formula, section time limits, and bonus questions roadmap to score 340+ in BITSAT 2026.',
-      canonicalUrl: 'https://10qchallenge.in/blog/how-to-score-340-plus-in-bitsat-2026',
+      canonicalUrl: 'https://10qchallenge.tech/blog/how-to-score-340-plus-in-bitsat-2026',
       focusKeyword: 'BITSAT 2026 strategy',
       secondaryKeywords: ['score 340 BITSAT', 'BITSAT bonus questions', 'BIT Pilani cutoffs'],
       robotsIndex: true,
@@ -138,7 +138,7 @@ Always calibrate your mock test pacing to the specific penalty structure of the 
     seo: {
       seoTitle: 'COMEDK vs BITSAT vs JEE Main: Complete Comparison & Cutoffs',
       metaDescription: 'Compare COMEDK, BITSAT and JEE Main: negative marking differences, difficulty levels, top college cutoffs and preparation tactics.',
-      canonicalUrl: 'https://10qchallenge.in/blog/comedk-vs-bitsat-vs-jee-main-analysis',
+      canonicalUrl: 'https://10qchallenge.tech/blog/comedk-vs-bitsat-vs-jee-main-analysis',
       focusKeyword: 'COMEDK vs BITSAT vs JEE Main',
       secondaryKeywords: ['COMEDK negative marking', 'BITSAT vs JEE comparison', 'engineering exam difficulty'],
       robotsIndex: true,
@@ -224,7 +224,7 @@ function normalizeBlogRecord(item: any): BlogRecord {
     seo: item.seo || {
       seoTitle: item.title,
       metaDescription: item.excerpt,
-      canonicalUrl: `https://10qchallenge.in/blog/${item.slug}`,
+      canonicalUrl: `https://10qchallenge.tech/blog/${item.slug}`,
       robotsIndex: true,
       robotsFollow: true,
     },
@@ -253,7 +253,7 @@ export function readBlogsFromDb(): BlogRecord[] {
               seo: item.seo || {
                 seoTitle: item.title,
                 metaDescription: item.excerpt,
-                canonicalUrl: `https://10qchallenge.in/blog/${item.slug}`,
+                canonicalUrl: `https://10qchallenge.tech/blog/${item.slug}`,
                 robotsIndex: true,
                 robotsFollow: true,
               },
@@ -434,7 +434,7 @@ export async function createBlog(
     seo: {
       seoTitle: data.seo?.seoTitle?.trim() || data.title.trim(),
       metaDescription: data.seo?.metaDescription?.trim() || data.excerpt?.trim() || data.title.trim(),
-      canonicalUrl: data.seo?.canonicalUrl?.trim() || `https://10qchallenge.in/blog/${cleanSlug}`,
+      canonicalUrl: data.seo?.canonicalUrl?.trim() || `https://10qchallenge.tech/blog/${cleanSlug}`,
       focusKeyword: data.seo?.focusKeyword?.trim() || undefined,
       secondaryKeywords: data.seo?.secondaryKeywords || [],
       robotsIndex: data.seo?.robotsIndex !== false,
@@ -784,7 +784,7 @@ export function addRedirect(fromSlug: string, toSlug: string, statusCode: 301 | 
 
 export function generateBlogSitemapXml(): string {
   const blogs = readBlogsFromDb().filter((b) => b.status === 'Published');
-  const baseUrl = 'https://10qchallenge.in';
+  const baseUrl = 'https://10qchallenge.tech';
 
   let xml = `<?xml version="1.0" encoding="UTF-8"?>\n`;
   xml += `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n`;
@@ -813,7 +813,7 @@ export function generateBlogSitemapXml(): string {
 
 export function generateBlogRssXml(): string {
   const blogs = readBlogsFromDb().filter((b) => b.status === 'Published');
-  const baseUrl = 'https://10qchallenge.in';
+  const baseUrl = 'https://10qchallenge.tech';
 
   let rss = `<?xml version="1.0" encoding="UTF-8" ?>\n`;
   rss += `<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n`;

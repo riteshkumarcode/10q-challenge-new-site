@@ -149,7 +149,7 @@ async function run() {
     'POST',
     testExamPayload,
     adminCookieStr,
-    { 'Origin': 'https://10qchallenge.in' }
+    { 'Origin': 'https://10qchallenge.tech' }
     // Omit x-csrf-token
   );
 
@@ -168,7 +168,7 @@ async function run() {
     testExamPayload,
     adminCookieStr,
     {
-      'Origin': 'https://10qchallenge.in',
+      'Origin': 'https://10qchallenge.tech',
       'x-csrf-token': 'attacker_fake_csrf_token_99999999',
     }
   );
@@ -203,7 +203,7 @@ async function run() {
     testExamPayload,
     adminCookieStr,
     {
-      'Origin': 'https://10qchallenge.in',
+      'Origin': 'https://10qchallenge.tech',
       'x-csrf-token': adminCsrfToken,
     }
   );
@@ -226,7 +226,7 @@ async function run() {
       null,
       adminCookieStr,
       {
-        'Origin': 'https://10qchallenge.in',
+        'Origin': 'https://10qchallenge.tech',
         'x-csrf-token': adminCsrfToken,
       }
     );
@@ -261,7 +261,7 @@ async function run() {
     'PATCH',
     studentProfilePayload,
     studentCookieStr,
-    { 'Origin': 'https://10qchallenge.in' }
+    { 'Origin': 'https://10qchallenge.tech' }
   );
 
   assert(
@@ -281,7 +281,7 @@ async function run() {
     studentProfilePayload,
     studentCookieStr,
     {
-      'Origin': 'https://10qchallenge.in',
+      'Origin': 'https://10qchallenge.tech',
       'x-csrf-token': studentCsrfToken,
     }
   );

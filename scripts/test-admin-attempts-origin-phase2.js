@@ -5,7 +5,7 @@
 //      a real attempt created through the Student LMS routes is visible, consistent and private;
 //      unavailable / malformed / missing stores are reported, never shown as empty and never
 //      replaced by an app-folder decoy file.
-//   B. Request-origin validation (10qchallenge.in, APP_URL / NEXT_PUBLIC_APP_URL, untrusted origins,
+//   B. Request-origin validation (10qchallenge.tech; the old .in/.com rejected, APP_URL / NEXT_PUBLIC_APP_URL, untrusted origins,
 //      local + isolated environments, production-like configuration — no network calls).
 // Real route handlers via jiti; isolated SQLite / PGlite / JSON store under the gitignored
 // isolated_acceptance_env/suites/. Repository data folders must be byte-identical afterwards.
@@ -276,33 +276,39 @@ const PAPER = 2;
     const saved = {}; for (const k of Object.keys(env)) { saved[k] = process.env[k]; if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k]; }
     try { return fn(); } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
   };
-  await test('production: the four exact HTTPS project origins (.in and .com, apex and www) accepted without URL configuration', async () => {
+  await test('production: the two exact HTTPS project origins (10qchallenge.tech apex and www) accepted without URL configuration', async () => {
     withEnv({ NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: undefined, APP_URL: undefined }, () => {
-      for (const o of ['https://10qchallenge.in', 'https://www.10qchallenge.in', 'https://10qchallenge.com', 'https://www.10qchallenge.com']) assert(origin(o), `rejected ${o}`);
-      for (const o of ['http://10qchallenge.com', 'http://www.10qchallenge.com', 'https://10qchallenge.com:8443', 'https://staging.10qchallenge.com', 'https://api.10qchallenge.in', 'https://evil10qchallenge.com', 'https://10qchallenge.com.evil.example', 'https://www.10qchallenge.com.evil.example']) {
+      for (const o of ['https://10qchallenge.tech', 'https://www.10qchallenge.tech']) assert(origin(o), `rejected ${o}`);
+      for (const o of ['http://10qchallenge.tech', 'http://www.10qchallenge.tech', 'https://10qchallenge.tech:8443', 'https://staging.10qchallenge.tech', 'https://api.10qchallenge.tech', 'https://evil10qchallenge.tech', 'https://10qchallenge.tech.evil.example', 'https://www.10qchallenge.tech.evil.example']) {
         assert(!origin(o), `accepted ${o} (no http, other port, subdomain wildcard or look-alike)`);
       }
     });
   });
+  await test('production: the OLD domains (10qchallenge.in / .com, apex and www) are no longer trusted (fresh platform on .tech)', async () => {
+    withEnv({ NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://10qchallenge.tech', APP_URL: 'https://10qchallenge.tech' }, () => {
+      for (const o of ['https://10qchallenge.in', 'https://www.10qchallenge.in', 'https://10qchallenge.com', 'https://www.10qchallenge.com']) assert(!origin(o), `accepted old domain ${o}`);
+      assert(!origin(undefined, { referer: 'https://10qchallenge.in/checkout' }), 'old-domain referer');
+    });
+  });
   await test('production: untrusted, look-alike, http, other-port, localhost and opaque origins rejected', async () => {
-    withEnv({ NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://10qchallenge.in', APP_URL: undefined }, () => {
-      for (const o of ['https://evil.example', 'https://10qchallenge.in.evil.example', 'https://evil10qchallenge.in', 'http://10qchallenge.in', 'https://10qchallenge.in:8443', 'http://localhost:3000', 'http://127.0.0.1:3005', 'null', 'https://10qchallenge.com.evil.example', 'not a url']) {
+    withEnv({ NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://10qchallenge.tech', APP_URL: undefined }, () => {
+      for (const o of ['https://evil.example', 'https://10qchallenge.tech.evil.example', 'https://evil10qchallenge.tech', 'http://10qchallenge.tech', 'https://10qchallenge.tech:8443', 'http://localhost:3000', 'http://127.0.0.1:3005', 'null', 'https://10qchallenge.in.evil.example', 'not a url']) {
         assert(!origin(o), `accepted ${o}`);
       }
       assert(!origin(undefined, { referer: 'https://evil.example/page' }), 'untrusted referer');
-      assert(origin(undefined, { referer: 'https://10qchallenge.in/checkout' }), 'trusted referer');
+      assert(origin(undefined, { referer: 'https://10qchallenge.tech/checkout' }), 'trusted referer');
     });
   });
-  await test('configuring https://10qchallenge.com as the app URL adds nothing broader (no http, no subdomains)', async () => {
-    withEnv({ NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://10qchallenge.com', APP_URL: undefined }, () => {
-      assert(origin('https://10qchallenge.com') && origin('https://www.10qchallenge.com'), 'built-in exact hosts');
-      assert(!origin('http://10qchallenge.com') && !origin('https://staging.10qchallenge.com'), 'nothing broader');
+  await test('configuring https://10qchallenge.tech as the app URL adds nothing broader (no http, no subdomains)', async () => {
+    withEnv({ NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://10qchallenge.tech', APP_URL: undefined }, () => {
+      assert(origin('https://10qchallenge.tech') && origin('https://www.10qchallenge.tech'), 'built-in exact hosts');
+      assert(!origin('http://10qchallenge.tech') && !origin('https://staging.10qchallenge.tech'), 'nothing broader');
     });
   });
   await test('APP_URL / NEXT_PUBLIC_APP_URL add exactly their host (staging), nothing broader', async () => {
-    withEnv({ NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://staging.10qchallenge.in', APP_URL: 'https://admin.10qchallenge.in' }, () => {
-      assert(origin('https://staging.10qchallenge.in') && origin('https://admin.10qchallenge.in'), 'configured hosts');
-      assert(!origin('https://other.10qchallenge.in') && !origin('http://staging.10qchallenge.in'), 'no wildcard, no downgrade');
+    withEnv({ NODE_ENV: 'production', NEXT_PUBLIC_APP_URL: 'https://staging.10qchallenge.tech', APP_URL: 'https://admin.10qchallenge.tech' }, () => {
+      assert(origin('https://staging.10qchallenge.tech') && origin('https://admin.10qchallenge.tech'), 'configured hosts');
+      assert(!origin('https://other.10qchallenge.tech') && !origin('http://staging.10qchallenge.tech'), 'no wildcard, no downgrade');
     });
   });
   await test('development and isolated tests: localhost / 127.0.0.1 on any port and the configured isolated URL', async () => {

@@ -340,7 +340,7 @@ async function runFeature04Tests() {
       title: 'Test HLS Stream: Work Energy Masterclass',
       provider: 'HLS',
       providerVideoId: 'hls-stream-we-01',
-      videoUrl: 'https://cdn.10qchallenge.in/hls/work-energy/index.m3u8',
+      videoUrl: 'https://cdn.10qchallenge.tech/hls/work-energy/index.m3u8',
       courseId: 1,
       subjectId: 1,
       chapterId: 1,

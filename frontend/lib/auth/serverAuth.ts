@@ -39,11 +39,13 @@ function safeCompare(a: string, b: string): boolean {
 /**
  * Trusted production web origins (exact host match). Additional origins come only from configuration
  * (NEXT_PUBLIC_APP_URL / APP_URL), e.g. a staging deployment sets its own URL there.
- * 10qchallenge.in is the primary production and canonical SEO domain. 10qchallenge.com is an
- * authorized project domain (owner confirmation, 2026-12-04). Exact hosts only — no wildcards, so
- * subdomains and look-alikes are never trusted implicitly.
+ * 10qchallenge.tech is the production and canonical domain of the fresh platform (owner decision,
+ * 2026-12-11). The old 10qchallenge.in site is a separate system and is deliberately NOT trusted.
+ * www.10qchallenge.tech only redirects to the apex (Caddy), but is listed so a request that reaches
+ * the app from it is judged by the same rule. Exact hosts only — no wildcards, so subdomains and
+ * look-alikes are never trusted implicitly.
  */
-export const TRUSTED_PRODUCTION_HOSTS = ['10qchallenge.in', 'www.10qchallenge.in', '10qchallenge.com', 'www.10qchallenge.com'];
+export const TRUSTED_PRODUCTION_HOSTS = ['10qchallenge.tech', 'www.10qchallenge.tech'];
 
 /**
  * Origin / Referer check for state-changing requests (CSRF defence in depth).

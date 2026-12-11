@@ -103,7 +103,7 @@ export default function MentorshipDetail({ onAddToCart = () => {} }) {
     provider: {
       '@type': 'Organization',
       name: '10Q Challenge Mentorship',
-      sameAs: 'https://10qchallenge.in',
+      sameAs: 'https://10qchallenge.tech',
     },
     offers: {
       '@type': 'Offer',

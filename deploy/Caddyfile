@@ -1,7 +1,9 @@
 # ==============================================================================
 # 10Q CHALLENGE — Caddy reverse proxy (Phase 4.2)
-#   Canonical: https://10qchallenge.in
-#   301 -> canonical: www.10qchallenge.in, 10qchallenge.com, www.10qchallenge.com (path + query kept)
+#   Canonical: https://10qchallenge.tech (fresh platform, owner decision 2026-12-11)
+#   301 -> canonical: www.10qchallenge.tech (path + query kept)
+#   10qchallenge.in is the OLD, separate site: never served or redirected here.
+#   10qchallenge.com: owner decision D-COM pending; to redirect it, add it to the www block below.
 #   HTTP -> HTTPS is automatic. Certificates: automatic (Let's Encrypt / ZeroSSL) once DNS points here.
 # ==============================================================================
 {
@@ -57,7 +59,7 @@
 	}
 }
 
-10qchallenge.in {
+10qchallenge.tech {
 	import app_proxy
 	log {
 		output stdout
@@ -65,7 +67,7 @@
 	}
 }
 
-www.10qchallenge.in, 10qchallenge.com, www.10qchallenge.com {
+www.10qchallenge.tech {
 	import security_headers
-	redir https://10qchallenge.in{uri} permanent
+	redir https://10qchallenge.tech{uri} permanent
 }

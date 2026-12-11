@@ -72,7 +72,7 @@ const SECRET_VALUES = Object.values(S);
 function copy(rel) { const src = path.join(REPO, 'deploy', rel); const dst = `${D}/${rel}`; fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.cpSync(src, dst, { recursive: true }); }
 ['docker-compose.production.yml', 'Caddyfile', 'caddy', 'postgres', 'operator/tenq-operator-host.sh', 'scheduler', 'scripts/generate-pg-tls.sh', 'env/app.env.example', 'env/postgres.env.example', 'env/backup.env.example', 'env/caddy.env.example'].forEach(copy);
 fs.writeFileSync(`${D}/env/app.env`, [
-  'APP_URL=https://10qchallenge.in', `DATABASE_URL=postgresql://tenq_app:${S.app}@postgres:5432/tenq`,
+  'APP_URL=https://10qchallenge.tech', `DATABASE_URL=postgresql://tenq_app:${S.app}@postgres:5432/tenq`,
   `JWT_SECRET=${S.jwt}`, `CRON_SECRET=${S.cron}`, `INTERNAL_REVALIDATION_SECRET=${S.reval}`, 'PAYU_ENV=sandbox', ''].join('\n'));
 fs.writeFileSync(`${D}/env/postgres.env`, ['POSTGRES_DB=tenq', 'POSTGRES_USER=tenq_dba', `POSTGRES_PASSWORD=${S.dba}`,
   'POSTGRES_INITDB_ARGS=--auth-local=scram-sha-256 --auth-host=scram-sha-256', `TENQ_APP_DB_PASSWORD=${S.app}`, ''].join('\n'));

@@ -263,7 +263,7 @@ export default function AdminBlogsPage() {
       seoTitle: blog.seo?.seoTitle || blog.title,
       metaDescription: blog.seo?.metaDescription || blog.excerpt,
       focusKeyword: blog.seo?.focusKeyword || '',
-      canonicalUrl: blog.seo?.canonicalUrl || `https://10qchallenge.in/blog/${blog.slug}`,
+      canonicalUrl: blog.seo?.canonicalUrl || `https://10qchallenge.tech/blog/${blog.slug}`,
       robotsIndex: blog.seo?.robotsIndex !== false,
       robotsFollow: blog.seo?.robotsFollow !== false,
       ogTitle: blog.seo?.ogTitle || blog.title,
@@ -315,7 +315,7 @@ export default function AdminBlogsPage() {
           seoTitle: formData.seoTitle.trim() || formData.title.trim(),
           metaDescription: formData.metaDescription.trim() || formData.excerpt.trim(),
           focusKeyword: formData.focusKeyword.trim() || undefined,
-          canonicalUrl: formData.canonicalUrl.trim() || `https://10qchallenge.in/blog/${formData.slug}`,
+          canonicalUrl: formData.canonicalUrl.trim() || `https://10qchallenge.tech/blog/${formData.slug}`,
           robotsIndex: formData.robotsIndex,
           robotsFollow: formData.robotsFollow,
           ogTitle: formData.ogTitle.trim() || formData.title.trim(),
@@ -1275,7 +1275,7 @@ export default function AdminBlogsPage() {
                         <span className="w-4 h-4 rounded-full bg-amber-400 text-slate-950 font-bold flex items-center justify-center text-[9px]">
                           10
                         </span>
-                        <span>10qchallenge.in &gt; blog &gt; {formData.slug || 'article-slug'}</span>
+                        <span>10qchallenge.tech &gt; blog &gt; {formData.slug || 'article-slug'}</span>
                       </div>
                       <h4 className="text-base text-[#8ab4f8] hover:underline cursor-pointer font-medium leading-snug">
                         {formData.seoTitle || formData.title || 'Article Title'}
@@ -1346,7 +1346,7 @@ export default function AdminBlogsPage() {
                           type="text"
                           value={formData.canonicalUrl}
                           onChange={(e) => setFormData({ ...formData, canonicalUrl: e.target.value })}
-                          placeholder="https://10qchallenge.in/blog/..."
+                          placeholder="https://10qchallenge.tech/blog/..."
                           className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-amber-400"
                         />
                       </div>
@@ -1390,7 +1390,7 @@ export default function AdminBlogsPage() {
                           }}
                         />
                         <div className="p-3 space-y-1">
-                          <span className="text-[10px] text-slate-500 uppercase font-mono">10qchallenge.in</span>
+                          <span className="text-[10px] text-slate-500 uppercase font-mono">10qchallenge.tech</span>
                           <h5 className="text-xs font-bold text-slate-200 truncate">
                             {formData.ogTitle || formData.title || 'Article Title'}
                           </h5>
