@@ -19,7 +19,8 @@ export default function StudentLayout({
   useEffect(() => {
     // If not authenticated and done loading, redirect to login
     if (!isLoading && !isAuthenticated) {
-      router.push('/login?redirect=/student/dashboard');
+      const here = typeof window !== 'undefined' ? window.location.pathname : '/student/dashboard';
+      router.replace(`/login?redirect=${encodeURIComponent(here.startsWith('/student') ? here : '/student/dashboard')}`);
     }
   }, [isLoading, isAuthenticated, router]);
 
@@ -35,10 +36,21 @@ export default function StudentLayout({
     };
   }, [mobileMenuOpen]);
 
-  if (isLoading || !isAuthenticated) {
+  if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#FAFAFD]">
         <p className="text-xs text-[#6E6990] animate-pulse">Loading classroom session...</p>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-[#FAFAFD]">
+        <p className="text-xs text-[#6E6990]">Your session has ended. Redirecting to sign in…</p>
+        <Link href="/login?redirect=/student/dashboard" className="text-xs font-bold text-[#3F328A] hover:underline">
+          Sign in
+        </Link>
       </div>
     );
   }

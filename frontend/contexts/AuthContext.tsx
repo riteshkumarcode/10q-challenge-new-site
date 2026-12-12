@@ -32,10 +32,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
 
   const refreshUser = useCallback(async () => {
+    // A stalled session check must never leave a page on its loading screen: give up after 10 s and
+    // treat the visitor as signed out (protected APIs still validate every request server-side).
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
     try {
       const res = await apiClient('/api/auth/me', {
         method: 'GET',
         cache: 'no-store',
+        signal: controller.signal,
       });
 
       if (res.ok) {
@@ -54,6 +59,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setCsrfToken(null);
     } finally {
+      clearTimeout(timer);
       setIsLoading(false);
     }
   }, []);

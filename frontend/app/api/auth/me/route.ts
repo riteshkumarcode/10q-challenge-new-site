@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { extractAuthToken } from '@/lib/auth/serverAuth';
-import { validateSessionAndUser, CSRF_COOKIE_NAME, SESSION_DURATION_SECONDS } from '@/lib/auth/session';
+import { validateSessionAndUser, clearAuthCookies, CSRF_COOKIE_NAME, SESSION_DURATION_SECONDS } from '@/lib/auth/session';
 import { permissionsForRole } from '@/lib/auth/permissions';
 
 export const dynamic = 'force-dynamic';
@@ -17,10 +17,14 @@ export async function GET(req: NextRequest) {
 
     const result = await validateSessionAndUser(token);
     if (!result.valid || !result.user || !result.session) {
-      return NextResponse.json(
+      const rejected = NextResponse.json(
         { success: false, authenticated: false, error: result.reason || 'Invalid session.', user: null },
         { status: 401 }
       );
+      // The token was presented and rejected (revoked, expired or for a changed account): expire it so
+      // the edge route guards stop treating this browser as signed in.
+      clearAuthCookies(rejected);
+      return rejected;
     }
 
     const csrfToken = result.session.csrfToken;

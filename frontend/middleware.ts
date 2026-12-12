@@ -5,10 +5,14 @@ export const config = {
   matcher: [
     '/admin/:path*',
     '/student/:path*',
-    '/login',
-    '/register',
   ],
 };
+
+// /login and /register are deliberately NOT redirected here. This edge check can only verify the JWT
+// signature and expiry; it cannot see a session revoked in the auth database (logout elsewhere,
+// credential reset, role change). Redirecting on such a cookie looped /login -> /student/dashboard ->
+// /api/auth/me 401 -> /login forever. The login page now redirects only after /api/auth/me confirms
+// the session server-side, and /api/auth/me clears a cookie it rejects.
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
@@ -39,17 +43,6 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(loginUrl);
     }
     return NextResponse.next();
-  }
-
-  // 3. Guest redirect for Login and Register pages if already authenticated
-  if (pathname === '/login' || pathname === '/register') {
-    if (isAuthenticated) {
-      if (isAdmin) {
-        return NextResponse.redirect(new URL('/admin', req.url));
-      } else {
-        return NextResponse.redirect(new URL('/student/dashboard', req.url));
-      }
-    }
   }
 
   return NextResponse.next();

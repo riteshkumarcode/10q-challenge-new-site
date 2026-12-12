@@ -1,5 +1,5 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useLocation } from '@/src/compat/router';
 import { Mail, Lock, Eye, EyeOff, ArrowRight, Sparkles, GraduationCap, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -11,15 +11,30 @@ export default function Login() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   
-  const { login } = useAuth();
+  const { login, user, isLoading: authLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const fromEnroll = location.state?.fromEnroll;
   const courseTitle = location.state?.courseTitle;
+  const submittingRef = useRef(false);
+  const redirectedRef = useRef(false);
+
+  // Already signed in? Leave the login page only once /api/auth/me has confirmed the session
+  // server-side (a stale or revoked cookie just shows the form). The submit handler routes itself.
+  useEffect(() => {
+    if (authLoading || !user || submittingRef.current || redirectedRef.current) return;
+    redirectedRef.current = true;
+    const redirectParam = new URLSearchParams(window.location.search).get('redirect');
+    let target = user.role === 'ADMIN' ? '/admin' : '/student/dashboard';
+    if (redirectParam && redirectParam.startsWith('/admin') && user.role === 'ADMIN') target = redirectParam;
+    else if (redirectParam && redirectParam.startsWith('/student') && user.role !== 'ADMIN') target = redirectParam;
+    navigate(target, { replace: true });
+  }, [authLoading, user, navigate]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
+    submittingRef.current = true;
 
     if (!email || !password) {
       setErrorMessage('Please enter both Email and Password.');
