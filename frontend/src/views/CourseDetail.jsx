@@ -2,9 +2,8 @@
 import React, { useState } from 'react';
 import { Link } from '@/src/compat/router';
 import {
-  Star, Clock, BookOpen, ShieldCheck, CheckCircle2,
-  ChevronDown, ChevronUp, ArrowRight, MessageCircle,
-  Sparkles, FileText, HelpCircle, Check, Share2, Flame, Layers, UserCheck,
+  Star, Clock, BookOpen, ShieldCheck,
+  ArrowRight, MessageCircle, Sparkles, Check, Share2, Flame, Layers, UserCheck, Newspaper,
 } from 'lucide-react';
 import LegacyCourseCard, { CourseImage, priceView, useEnrollCourse } from '../components/LegacyCourseCard';
 
@@ -14,16 +13,33 @@ const longDate = (iso) => {
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' });
 };
 
+/** Shared typography for admin rich text (already sanitised on the server). */
+const RICH_TEXT =
+  'space-y-4 text-slate-600 leading-relaxed text-sm sm:text-base font-normal [&_a]:font-bold [&_a]:text-amber-700 [&_a]:underline [&_h1]:text-2xl [&_h1]:font-black [&_h1]:text-slate-900 [&_h2]:text-xl [&_h2]:font-black [&_h2]:text-slate-900 [&_h3]:text-lg [&_h3]:font-bold [&_h3]:text-slate-900 [&_h4]:font-bold [&_h4]:text-slate-900 [&_li]:mt-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_strong]:text-slate-800 [&_b]:text-slate-800 [&_ul]:list-disc [&_ul]:pl-5 [&_img]:max-w-full [&_img]:h-auto [&_table]:w-full [&_table]:text-sm [&_td]:border [&_td]:border-slate-200 [&_td]:p-2 [&_th]:border [&_th]:border-slate-200 [&_th]:p-2 break-words';
+
+function SectionHeading({ id, eyebrow, title, tone = 'amber' }) {
+  const eyebrowClass = tone === 'emerald'
+    ? 'text-emerald-800 bg-emerald-100 border-emerald-200'
+    : 'text-amber-800 bg-amber-100 border-amber-200';
+  return (
+    <div className="space-y-2">
+      <span className={`font-black text-xs uppercase tracking-widest px-3.5 py-1 rounded-full border inline-block ${eyebrowClass}`}>
+        {eyebrow}
+      </span>
+      <h2 id={id} className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">{title}</h2>
+    </div>
+  );
+}
+
 /**
- * Original 10Q Challenge course detail layout (hero, sticky enrolment card, section tabs,
- * accordion syllabus), rendered only from the real course record, its curriculum and
- * PricingEngine. Sections without real data are omitted rather than filled with defaults.
+ * Original 10Q Challenge course detail layout (hero, sticky enrolment card, section tabs),
+ * rendered only from the real course record, its curriculum counts and PricingEngine.
+ * Section order: About → Additional Batch Details → What's Included → Instructors & Mentors →
+ * Related Courses → Related Blogs. Sections without real data are omitted, never filled with defaults.
  */
 /** @param {Record<string, any>} props */
-export default function CourseDetail({ course, curriculum = null, related = [], examHref = null, askHref }) {
+export default function CourseDetail({ course, curriculum = null, related = [], relatedBlogs = [], examHref = null, askHref }) {
   const [activeTab, setActiveTab] = useState('overview');
-  const [openAccordion, setOpenAccordion] = useState(0);
-  const [openFaq, setOpenFaq] = useState(0);
   const [isCopied, setIsCopied] = useState(false);
   const { enroll, busyId } = useEnrollCourse();
 
@@ -44,25 +60,17 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
     course.duration && { icon: Clock, label: 'Duration', value: course.duration },
     curriculum && { icon: BookOpen, label: 'Syllabus', value: `${plural(curriculum.subjectsCount, 'subject')} · ${plural(curriculum.chaptersCount, 'chapter')}` },
     curriculum && curriculum.topicsCount > 0 && { icon: Layers, label: 'Topics', value: plural(curriculum.topicsCount, 'topic') },
-    !curriculum && course.additionalDetails && { icon: FileText, label: 'Includes', value: course.additionalDetails },
   ].filter(Boolean);
 
-  const included = [
-    curriculum && `${plural(curriculum.subjectsCount, 'subject')}, ${plural(curriculum.chaptersCount, 'chapter')}${curriculum.topicsCount ? ` and ${plural(curriculum.topicsCount, 'topic')}` : ''}`,
-    course.additionalDetails,
-    course.mentor && `Mentor: ${course.mentor}`,
-    course.duration && `Duration: ${course.duration}`,
-    'Secure PayU checkout',
-    'Downloadable invoice in your student dashboard',
-  ].filter(Boolean);
+  const inclusions = Array.isArray(course.batchInclusions) ? course.batchInclusions : [];
 
   const tabs = [
-    course.descriptionHtml && { id: 'overview', label: 'Overview' },
-    { id: 'curriculum', label: 'Syllabus & Modules' },
-    course.learningOutcomes.length > 0 && { id: 'learn', label: "What You'll Learn" },
-    course.mentor && { id: 'mentor', label: 'Instructor & Mentors' },
-    course.faqs.length > 0 && { id: 'faqs', label: 'FAQs' },
+    course.descriptionHtml && { id: 'overview', label: 'About' },
+    course.additionalDetailsHtml && { id: 'batch-details', label: 'Batch Details' },
+    inclusions.length > 0 && { id: 'included', label: "What's Included" },
+    course.mentor && { id: 'mentor', label: 'Instructors & Mentors' },
     related.length > 0 && { id: 'related', label: 'Related Courses' },
+    relatedBlogs.length > 0 && { id: 'related-blogs', label: 'Related Blogs' },
   ].filter(Boolean);
 
   return (
@@ -245,17 +253,6 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
                   </a>
                 </div>
 
-                {/* Feature Checklist */}
-                <div className="pt-2 space-y-3 text-xs text-slate-700">
-                  <div className="font-extrabold text-slate-900 text-sm">What&apos;s Included in this Batch:</div>
-                  {included.map((item, idx) => (
-                    <div key={idx} className="flex items-start space-x-2.5 leading-snug">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                      <span className="font-medium text-slate-700">{item}</span>
-                    </div>
-                  ))}
-                </div>
-
                 {/* Trust Badges */}
                 <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                   <span className="flex items-center gap-1">
@@ -275,7 +272,8 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
         </div>
       </header>
 
-      {/* 2. Interactive Navigation Sticky Tabs */}
+      {/* 2. Interactive Navigation Sticky Tabs (only sections that exist) */}
+      {tabs.length > 0 && (
       <nav aria-label="Course Sections" className="bg-white border-b border-slate-200 sticky top-16 z-30 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center space-x-6 sm:space-x-8 overflow-x-auto py-3.5 scrollbar-none">
@@ -303,154 +301,48 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
           </div>
         </div>
       </nav>
+      )}
 
       {/* 3. Main Content Container */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-16">
 
-        {/* SECTION 1: OVERVIEW */}
+        {/* SECTION 1: ABOUT COURSE (long description) */}
         {course.descriptionHtml && (
           <section id="overview" aria-labelledby="overview-title" className="bg-white rounded-3xl p-7 sm:p-10 border border-slate-200 shadow-sm space-y-8">
-            <div className="space-y-3">
-              <span className="text-amber-800 font-black text-xs uppercase tracking-widest px-3.5 py-1 bg-amber-100 rounded-full border border-amber-200 inline-block">
-                Course Overview
-              </span>
-              <h2 id="overview-title" className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-                About {course.title}
-              </h2>
-            </div>
-            <div
-              className="space-y-4 text-slate-600 leading-relaxed text-sm sm:text-base font-normal [&_a]:font-bold [&_a]:text-amber-700 [&_a]:underline [&_h2]:text-xl [&_h2]:font-black [&_h2]:text-slate-900 [&_h3]:text-lg [&_h3]:font-bold [&_h3]:text-slate-900 [&_li]:mt-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_strong]:text-slate-800 [&_ul]:list-disc [&_ul]:pl-5"
-              dangerouslySetInnerHTML={{ __html: course.descriptionHtml }}
-            />
+            <SectionHeading id="overview-title" eyebrow="Course Overview" title={`About ${course.title}`} />
+            <div className={RICH_TEXT} dangerouslySetInnerHTML={{ __html: course.descriptionHtml }} />
           </section>
         )}
 
-        {/* SECTION 2: CURRICULUM & SYLLABUS */}
-        <section id="curriculum" aria-labelledby="curriculum-title" className="bg-white rounded-3xl p-7 sm:p-10 border border-slate-200 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-2">
-              <span className="text-amber-800 font-black text-xs uppercase tracking-widest px-3.5 py-1 bg-amber-100 rounded-full border border-amber-200 inline-block">
-                Structured Syllabus
-              </span>
-              <h2 id="curriculum-title" className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-                Curriculum Breakdown &amp; Chapter Modules
-              </h2>
-            </div>
-            {curriculum && (
-              <div className="text-xs text-slate-500 font-bold bg-slate-100 px-4 py-2 rounded-xl border border-slate-200 self-start sm:self-auto">
-                {plural(curriculum.subjectsCount, 'Module')} • {plural(curriculum.chaptersCount, 'Chapter')}
-              </div>
-            )}
-          </div>
+        {/* SECTION 2: ADDITIONAL BATCH DETAILS (admin rich text) */}
+        {course.additionalDetailsHtml && (
+          <section id="batch-details" aria-labelledby="batch-details-title" className="bg-white rounded-3xl p-7 sm:p-10 border border-slate-200 shadow-sm space-y-8">
+            <SectionHeading id="batch-details-title" eyebrow="Batch Information" title="Additional Batch Details" />
+            <div className={RICH_TEXT} dangerouslySetInnerHTML={{ __html: course.additionalDetailsHtml }} />
+          </section>
+        )}
 
-          {curriculum ? (
-            <div className="space-y-3.5 pt-2">
-              {curriculum.subjects.map((subject, idx) => (
-                <div key={subject.id} className="border border-slate-200 rounded-2xl overflow-hidden transition-all shadow-xs">
-                  <button
-                    type="button"
-                    aria-expanded={openAccordion === idx}
-                    onClick={() => setOpenAccordion(openAccordion === idx ? null : idx)}
-                    className="w-full p-5 text-left flex items-center justify-between font-bold text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center space-x-3.5">
-                      <span className="w-8 h-8 rounded-xl bg-amber-100 text-amber-900 flex items-center justify-center font-black text-xs shrink-0">
-                        {String(idx + 1).padStart(2, '0')}
-                      </span>
-                      <div>
-                        <h3 className="text-sm sm:text-base font-extrabold text-slate-900">{subject.subjectName}</h3>
-                        <div className="text-[11px] text-slate-500 font-semibold flex items-center gap-2 mt-0.5">
-                          <span>{plural(subject.chaptersCount, 'Chapter')}</span>
-                          {subject.topicsCount > 0 && (
-                            <>
-                              <span aria-hidden="true">•</span>
-                              <span>{plural(subject.topicsCount, 'Topic')}</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    {openAccordion === idx ? (
-                      <ChevronUp className="w-5 h-5 text-amber-600 shrink-0" />
-                    ) : (
-                      <ChevronDown className="w-5 h-5 text-slate-400 shrink-0" />
-                    )}
-                  </button>
-
-                  {openAccordion === idx && (
-                    <div className="p-5 pt-3 border-t border-slate-100 bg-slate-50/80 space-y-3">
-                      {subject.chapters.length > 0 ? (
-                        <ol className="space-y-3">
-                          {subject.chapters.map((ch) => (
-                            <li key={ch.id} className="space-y-1.5">
-                              <div className="flex items-center space-x-3 text-xs sm:text-sm text-slate-800 py-0.5">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span className="font-bold">{ch.chapterName}</span>
-                              </div>
-                              {ch.topics.length > 0 && (
-                                <ul className="flex flex-wrap gap-1.5 pl-7">
-                                  {ch.topics.map((t) => (
-                                    <li key={t.id} className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-purple-100 text-purple-800 font-bold text-[11px]">
-                                      {t.topicName}
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                            </li>
-                          ))}
-                        </ol>
-                      ) : (
-                        <p className="text-xs text-slate-500">Chapters for this subject are being added.</p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-slate-600">
-              The detailed syllabus for this course is being published.{' '}
-              <Link to={`/contact?topic=${encodeURIComponent(course.title)}`} className="font-bold text-amber-700 hover:text-amber-800 underline">Contact us</Link>{' '}
-              if you need it before enrolling.
-            </p>
-          )}
-        </section>
-
-        {/* SECTION 3: WHAT YOU WILL LEARN */}
-        {course.learningOutcomes.length > 0 && (
-          <section id="learn" aria-labelledby="learn-title" className="bg-white rounded-3xl p-7 sm:p-10 border border-slate-200 shadow-sm space-y-6">
-            <div className="space-y-2">
-              <span className="text-emerald-800 font-black text-xs uppercase tracking-widest px-3.5 py-1 bg-emerald-100 rounded-full border border-emerald-200 inline-block">
-                Key Learning Outcomes
-              </span>
-              <h2 id="learn-title" className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-                What You Will Master in This Course
-              </h2>
-            </div>
+        {/* SECTION 3: WHAT'S INCLUDED IN THIS BATCH (admin-managed list) */}
+        {inclusions.length > 0 && (
+          <section id="included" aria-labelledby="included-title" className="bg-white rounded-3xl p-7 sm:p-10 border border-slate-200 shadow-sm space-y-6">
+            <SectionHeading id="included-title" eyebrow="Batch Inclusions" title="What's Included in this Batch" tone="emerald" />
             <ul className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-              {course.learningOutcomes.map((outcome, idx) => (
-                <li key={idx} className="flex items-start space-x-3 p-4 bg-slate-50 rounded-2xl border border-slate-200/80 shadow-xs">
-                  <div className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+              {inclusions.map((item, idx) => (
+                <li key={idx} className="flex items-start gap-3 p-4 bg-slate-50 rounded-2xl border border-slate-200/80 shadow-xs">
+                  <span className="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5" aria-hidden="true">
                     <Check className="w-3.5 h-3.5" />
-                  </div>
-                  <span className="text-xs sm:text-sm font-semibold text-slate-800 leading-relaxed">{outcome}</span>
+                  </span>
+                  <span className="text-sm font-semibold text-slate-800 leading-relaxed break-words min-w-0">{item}</span>
                 </li>
               ))}
             </ul>
           </section>
         )}
 
-        {/* SECTION 4: INSTRUCTOR & MENTORS */}
+        {/* SECTION 4: INSTRUCTORS & MENTORS */}
         {course.mentor && (
           <section id="mentor" aria-labelledby="mentor-title" className="bg-white rounded-3xl p-7 sm:p-10 border border-slate-200 shadow-sm space-y-6">
-            <div className="space-y-2">
-              <span className="text-amber-800 font-black text-xs uppercase tracking-widest px-3.5 py-1 bg-amber-100 rounded-full border border-amber-200 inline-block">
-                Course Mentor
-              </span>
-              <h2 id="mentor-title" className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-                Instructors &amp; Mentor Panel
-              </h2>
-            </div>
+            <SectionHeading id="mentor-title" eyebrow="Course Mentor" title="Instructors & Mentors" />
             <div className="bg-gradient-to-r from-slate-50 to-amber-50/40 p-6 sm:p-8 rounded-3xl border border-slate-200/90 flex flex-col md:flex-row items-center gap-6 shadow-xs">
               <div className="relative shrink-0">
                 <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl border-4 border-white shadow-md bg-gradient-to-tr from-amber-400 to-amber-200 text-slate-950 flex items-center justify-center font-black text-3xl" aria-hidden="true">
@@ -468,55 +360,11 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
           </section>
         )}
 
-        {/* SECTION 5: FREQUENTLY ASKED QUESTIONS */}
-        {course.faqs.length > 0 && (
-          <section id="faqs" aria-labelledby="faqs-title" className="bg-white rounded-3xl p-7 sm:p-10 border border-slate-200 shadow-sm space-y-6">
-            <div className="space-y-2">
-              <span className="text-amber-800 font-black text-xs uppercase tracking-widest px-3.5 py-1 bg-amber-100 rounded-full border border-amber-200 inline-block">
-                Got Questions?
-              </span>
-              <h2 id="faqs-title" className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-                Frequently Asked Questions
-              </h2>
-            </div>
-            <div className="space-y-3 pt-2">
-              {course.faqs.map((faq, idx) => (
-                <div key={idx} className="border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-                  <button
-                    type="button"
-                    aria-expanded={openFaq === idx}
-                    onClick={() => setOpenFaq(openFaq === idx ? null : idx)}
-                    className="w-full p-5 text-left flex items-center justify-between font-bold text-slate-900 text-sm sm:text-base hover:bg-slate-50 transition-colors cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <HelpCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                      <span>{faq.question}</span>
-                    </span>
-                    {openFaq === idx ? <ChevronUp className="w-5 h-5 text-amber-600 shrink-0" /> : <ChevronDown className="w-5 h-5 text-slate-400 shrink-0" />}
-                  </button>
-                  {openFaq === idx && (
-                    <div className="p-5 pt-0 text-xs sm:text-sm text-slate-600 leading-relaxed bg-slate-50/70 border-t border-slate-100 font-normal">
-                      <p className="pt-4">{faq.answer}</p>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* SECTION 6: RELATED COURSES */}
+        {/* SECTION 5: RELATED COURSES */}
         {related.length > 0 && (
           <section id="related" aria-labelledby="related-title" className="space-y-6 pt-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="space-y-1.5">
-                <span className="text-amber-800 font-black text-xs uppercase tracking-widest px-3.5 py-1 bg-amber-100 rounded-full border border-amber-200 inline-block">
-                  Recommended For You
-                </span>
-                <h2 id="related-title" className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-                  Related Prep Batches
-                </h2>
-              </div>
+              <SectionHeading id="related-title" eyebrow="Recommended For You" title="Related Prep Batches" />
               <Link to="/courses" className="inline-flex items-center space-x-2 text-xs font-bold text-amber-700 hover:text-amber-800 self-start sm:self-auto">
                 <span>Explore All Batches</span>
                 <ArrowRight className="w-4 h-4" />
@@ -527,6 +375,53 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
                 <LegacyCourseCard key={rel.id} course={rel} />
               ))}
             </div>
+          </section>
+        )}
+
+        {/* SECTION 6: RELATED BLOGS (admin-selected, Published only) */}
+        {relatedBlogs.length > 0 && (
+          <section id="related-blogs" aria-labelledby="related-blogs-title" className="space-y-6 pt-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <SectionHeading id="related-blogs-title" eyebrow="From the Blog" title="Related Blogs" />
+              <Link to="/blog" className="inline-flex items-center space-x-2 text-xs font-bold text-amber-700 hover:text-amber-800 self-start sm:self-auto">
+                <span>All Articles</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
+            <ul className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+              {relatedBlogs.map((b) => {
+                const date = b.publishedAt ? longDate(b.publishedAt) : null;
+                return (
+                  <li key={b.id}>
+                    <article className="h-full flex flex-col bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden hover:shadow-md transition-shadow">
+                      <Link to={`/blog/${b.slug}`} className="block aspect-[16/9] bg-gradient-to-br from-[#2b1f63] to-[#1c1340] overflow-hidden" tabIndex={-1} aria-hidden="true">
+                        {b.coverImage ? (
+                          // Plain <img> like the rest of the public site: cover images may be external URLs
+                          // (no next/image remote config). Fixed 16:9 box + width/height prevent layout shift.
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={b.coverImage} alt="" width={640} height={360} loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                        ) : (
+                          <span className="w-full h-full flex items-center justify-center">
+                            <Newspaper className="w-10 h-10 text-amber-400/80" />
+                          </span>
+                        )}
+                      </Link>
+                      <div className="flex-1 flex flex-col p-6 gap-3">
+                        {date && <time dateTime={b.publishedAt} className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{date}</time>}
+                        <h3 className="text-lg font-black text-slate-900 leading-snug">
+                          <Link to={`/blog/${b.slug}`} className="hover:text-amber-700 transition-colors">{b.title}</Link>
+                        </h3>
+                        {b.excerpt && <p className="text-sm text-slate-600 leading-relaxed line-clamp-3">{b.excerpt}</p>}
+                        <Link to={`/blog/${b.slug}`} className="mt-auto inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 hover:text-amber-800" aria-label={`Read more: ${b.title}`}>
+                          <span>Read More</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </Link>
+                      </div>
+                    </article>
+                  </li>
+                );
+              })}
+            </ul>
           </section>
         )}
 

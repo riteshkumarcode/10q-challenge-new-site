@@ -23,6 +23,7 @@ import {
 import { FormSection, FormField } from './ui/FormComponents';
 import { PrimaryButton, SecondaryButton } from './ui/Buttons';
 import { RichTextEditor } from './ui/RichTextEditor';
+import { BatchInclusionsEditor, RelatedBlogsPicker } from './CourseContentEditors';
 import { apiClient } from '@/lib/apiClient';
 
 export interface CourseFormData {
@@ -55,8 +56,25 @@ export interface CourseFormData {
   isShowInTestSeries: boolean;
   mentor?: string;
   selectedSubjectIds?: number[];
+  batchInclusions?: string[];
+  relatedBlogIds?: number[];
   rating?: string | number;
   reviewsCount?: number;
+}
+
+/**
+ * Subject ids as numbers. Accepts bare ids or subject records ({ id, ... }) because the
+ * course-subjects endpoint returns records; comparing records against ids left every checkbox
+ * unticked while the count still said "4 selected".
+ */
+export function toSubjectIdList(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  const out: number[] = [];
+  for (const v of value) {
+    const n = Number(v && typeof v === 'object' ? (v as { id?: unknown }).id : v);
+    if (Number.isInteger(n) && n > 0 && !out.includes(n)) out.push(n);
+  }
+  return out;
 }
 
 export interface ExamOption {
@@ -126,6 +144,8 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
     isShowInTestSeries: false,
     mentor: 'Harshal Jain',
     selectedSubjectIds: [],
+    batchInclusions: [],
+    relatedBlogIds: [],
   };
 
   const [form, setForm] = useState<CourseFormData>(() => {
@@ -134,7 +154,9 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
         ...defaultFormData,
         ...initialData,
         discountedPrice: initialData.discountedPrice || initialData.price || '',
-        selectedSubjectIds: Array.isArray(initialData.selectedSubjectIds) ? initialData.selectedSubjectIds : [],
+        selectedSubjectIds: toSubjectIdList(initialData.selectedSubjectIds),
+        batchInclusions: Array.isArray(initialData.batchInclusions) ? initialData.batchInclusions : [],
+        relatedBlogIds: Array.isArray(initialData.relatedBlogIds) ? initialData.relatedBlogIds : [],
       };
     }
     return defaultFormData;
@@ -183,8 +205,10 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
         ...initialData,
         discountedPrice: initialData.discountedPrice || initialData.price || '',
         selectedSubjectIds: Array.isArray(initialData.selectedSubjectIds)
-          ? initialData.selectedSubjectIds
+          ? toSubjectIdList(initialData.selectedSubjectIds)
           : prev.selectedSubjectIds || [],
+        batchInclusions: Array.isArray(initialData.batchInclusions) ? initialData.batchInclusions : prev.batchInclusions || [],
+        relatedBlogIds: Array.isArray(initialData.relatedBlogIds) ? initialData.relatedBlogIds : prev.relatedBlogIds || [],
       }));
     }
   }, [initialData]);
@@ -237,16 +261,25 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
   };
 
   // Subject multi-select toggle
+  // Multi-select: toggling one subject never changes the others.
   const toggleSubject = (subjectId: number) => {
+    const id = Number(subjectId);
     setForm((prev) => {
-      const current = prev.selectedSubjectIds || [];
-      const exists = current.includes(subjectId);
+      const current = toSubjectIdList(prev.selectedSubjectIds);
+      const exists = current.includes(id);
       return {
         ...prev,
-        selectedSubjectIds: exists ? current.filter((id) => id !== subjectId) : [...current, subjectId],
+        selectedSubjectIds: exists ? current.filter((x) => x !== id) : [...current, id],
       };
     });
   };
+  const selectedSubjectIds = toSubjectIdList(form.selectedSubjectIds);
+  // Count only subjects that exist in Subject Master (once it has loaded), so the count always
+  // matches the ticked boxes.
+  const selectedSubjectCount =
+    subjects.length > 0
+      ? selectedSubjectIds.filter((id) => subjects.some((s) => Number(s.id) === id)).length
+      : selectedSubjectIds.length;
 
   // Form submit handler with validation
   const handleSubmit = async (e: React.FormEvent) => {
@@ -608,24 +641,14 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
               </FormField>
             </div>
 
-            <FormField label="Additional Batch Details">
-              <textarea
-                rows={2}
-                value={form.additionalDetails}
-                onChange={(e) => setForm({ ...form, additionalDetails: e.target.value })}
-                placeholder="Includes 1-on-1 mentorship sessions, formula cheatsheets & 25 full CBT mock tests."
-                className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1455C0]"
-              />
-            </FormField>
-
             {/* Curriculum Subjects Assignment (CourseSubject Junction) */}
             <div className="pt-2">
               <label className="block text-xs font-bold text-[#172B4D] mb-2">
-                Assigned Curriculum Subjects ({form.selectedSubjectIds?.length || 0} selected)
+                Assigned Curriculum Subjects ({selectedSubjectCount} selected)
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50">
                 {subjects.map((sub) => {
-                  const isChecked = (form.selectedSubjectIds || []).includes(sub.id);
+                  const isChecked = selectedSubjectIds.includes(Number(sub.id));
                   return (
                     <label
                       key={sub.id}
@@ -647,6 +670,48 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
                 })}
               </div>
             </div>
+          </div>
+        </FormSection>
+
+        {/* =========================================================================
+         * COURSE PAGE CONTENT (public Course Detail page sections)
+         * ========================================================================= */}
+        <FormSection
+          title="Course Page Content"
+          description="Sections shown on the public course page below About. Empty sections are hidden."
+        >
+          <div className="space-y-6">
+            <FormField
+              label="Additional Batch Details"
+              description="Rank guidance, preparation strategy, batch advantages, important instructions. Headings, lists, bold text and links are supported."
+            >
+              <RichTextEditor
+                value={form.additionalDetails || ''}
+                onChange={(val) => setForm((prev) => ({ ...prev, additionalDetails: val }))}
+                placeholder="Write the additional details for this batch..."
+                minHeight="180px"
+              />
+            </FormField>
+
+            <FormField
+              label="What's Included in this Batch"
+              description="One item per line, in display order. List only what this batch genuinely provides."
+            >
+              <BatchInclusionsEditor
+                value={form.batchInclusions || []}
+                onChange={(next) => setForm((prev) => ({ ...prev, batchInclusions: next }))}
+              />
+            </FormField>
+
+            <FormField
+              label="Related Blogs"
+              description="Published blogs shown after Related Courses, in this order. Drafts and scheduled posts never appear on the site."
+            >
+              <RelatedBlogsPicker
+                value={form.relatedBlogIds || []}
+                onChange={(next) => setForm((prev) => ({ ...prev, relatedBlogIds: next }))}
+              />
+            </FormField>
           </div>
         </FormSection>
 

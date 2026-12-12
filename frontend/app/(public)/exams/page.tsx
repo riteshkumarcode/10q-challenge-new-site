@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Sparkles } from 'lucide-react';
 import CategorySection from '@/src/components/CategoryCard';
-import { listPublicExams, absoluteUrl } from '@/lib/site/public-data';
+import { listNavigationExams, absoluteUrl } from '@/lib/site/public-data';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +15,8 @@ export const metadata: Metadata = {
 // Built from the original site components: the catalogue hero banner and the
 // "Top Courses & Categories" exam grid.
 export default function ExamsPage() {
-  const exams = listPublicExams().map((e) => ({ slug: e.slug, name: e.name }));
+  // Exam lists shown to visitors follow Exam Master's "Display in Website Exam Dropdown" setting.
+  const exams = listNavigationExams().map((e) => ({ slug: e.slug, name: e.name }));
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900 pt-24 selection:bg-amber-400 selection:text-slate-950">

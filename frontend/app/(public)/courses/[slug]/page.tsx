@@ -3,7 +3,7 @@ import { notFound, permanentRedirect } from 'next/navigation';
 import CourseDetail from '@/src/views/CourseDetail';
 import { whatsappHref } from '@/src/components/WhatsAppButton';
 import {
-  getPublicCourse, getPublicCurriculum, listPublicCourses, listPublicExams, getSiteContact, absoluteUrl, SITE_NAME,
+  getPublicCourse, getPublicCurriculum, getCourseRelatedBlogs, relatedCoursesFor, listPublicExams, getSiteContact, absoluteUrl, SITE_NAME,
 } from '@/lib/site/public-data';
 import { JsonLd } from '@/components/site/JsonLd';
 
@@ -38,12 +38,14 @@ export default async function CourseDetailPage({ params }: Props) {
   if (!course) notFound();
   if (course.slug !== slug) permanentRedirect(`/courses/${course.slug}`);
 
-  const curriculum = getPublicCurriculum(course.id);
-  // Original behaviour: other courses, same exam first.
-  const related = listPublicCourses()
-    .filter((c) => c.id !== course.id)
-    .sort((a, b) => Number(b.exam === course.exam) - Number(a.exam === course.exam))
-    .slice(0, 3);
+  // Only the counts are sent to the page (hero metrics); the chapter/topic breakdown is not shown publicly.
+  const tree = getPublicCurriculum(course.id);
+  const curriculum = tree
+    ? { subjectsCount: tree.subjectsCount, chaptersCount: tree.chaptersCount, topicsCount: tree.topicsCount }
+    : null;
+  // Other active courses open for enrolment, same exam first (archived/inactive/closed excluded).
+  const related = relatedCoursesFor(course, 3);
+  const relatedBlogs = getCourseRelatedBlogs(course.id);
   const exam = course.exam
     ? listPublicExams().find((e) => e.name.toLowerCase() === course.exam!.toLowerCase() || e.slug === course.exam!.toLowerCase())
     : undefined;
@@ -72,6 +74,7 @@ export default async function CourseDetailPage({ params }: Props) {
         course={course}
         curriculum={curriculum}
         related={related}
+        relatedBlogs={relatedBlogs}
         examHref={exam ? `/exam/${exam.slug}` : null}
         askHref={askHref}
       />

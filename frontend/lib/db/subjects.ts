@@ -803,6 +803,22 @@ export async function deleteSubject(
   });
 }
 
+/**
+ * Validates a subject-id list sent by a client. Returns positive integer ids (deduplicated,
+ * order kept), or null when any entry is not an id. A malformed list must be rejected, never
+ * coerced: Number({...}) is NaN, and silently dropping those entries would unassign subjects.
+ */
+export function parseSubjectIdList(value: unknown): number[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: number[] = [];
+  for (const v of value) {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v.trim()) : NaN;
+    if (!Number.isInteger(n) || n <= 0) return null;
+    if (!out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
 // Assign subjects to a course (Many-to-Many Relationship Manager)
 export async function assignSubjectsToCourse(
   courseId: number,

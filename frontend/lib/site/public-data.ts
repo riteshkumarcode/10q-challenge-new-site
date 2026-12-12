@@ -20,7 +20,7 @@ import fs from 'fs';
 import path from 'path';
 import { getPublicCourses, getCourseBySlugOrId, type CourseRecord } from '@/lib/db/courses';
 import { getCourseCurriculum, type CourseCurriculumStructure } from '@/lib/db/curriculum';
-import { getPublicExams, getExamBySlugOrId, type ExamRecord } from '@/lib/db/exams';
+import { getPublicExams, getNavigationExams, getExamBySlugOrId, type ExamRecord } from '@/lib/db/exams';
 import { readTestSeriesFromDb, type TestSeriesRecord } from '@/lib/db/test-series';
 import { readBlogsFromDb, getCategories, getAuthors } from '@/lib/db/blogs';
 import { readPlatformSettings } from '@/lib/db/settings';
@@ -149,7 +149,12 @@ export interface PublicCourse {
    */
   referencePriceVerified: boolean;
   tag: string | null;
+  /** Plain-text one-liner of Additional Batch Details (course cards, hero slider). */
   additionalDetails: string | null;
+  /** Sanitised rich text for the "Additional Batch Details" section of the course page. */
+  additionalDetailsHtml: string | null;
+  /** Admin-managed "What's Included in this Batch" items, in order. */
+  batchInclusions: string[];
 }
 
 function positiveNumber(v: unknown): number | null {
@@ -167,14 +172,54 @@ export function getCoursePrice(courseId: number | string): PublicPrice | null {
   }
 }
 
+const HTML_ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+function htmlText(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Admin rich text -> sanitised HTML, or null when there is no visible text (e.g. "<p><br></p>").
+ * Plain text saved before the rich-text editor existed is escaped and keeps its line breaks.
+ */
+function richTextHtml(v: unknown): string | null {
+  const raw = nonEmpty(v);
+  if (!raw) return null;
+  const html = /<[a-z][^>]*>/i.test(raw)
+    ? sanitizeHtml(raw)
+    : raw
+        .split(/\r?\n\s*\r?\n/)
+        .map((para) => `<p>${para.replace(/[&<>"']/g, (ch) => HTML_ENTITIES[ch]).replace(/\r?\n/g, '<br>')}</p>`)
+        .join('');
+  return htmlText(html) ? html : null;
+}
+
 function toPublicCourse(c: CourseRecord & Record<string, any>): PublicCourse {
   const image = servableImage(c.thumbnailUrl) || servableImage(c.image);
+  const shortDescription = nonEmpty(c.shortDescription);
+  let descriptionHtml = nonEmpty(c.description) ? sanitizeHtml(String(c.description)) : null;
+  // Hide an empty long description, and one that only repeats the short description
+  // (course creation copies the short description when no long one is given).
+  if (descriptionHtml) {
+    const text = htmlText(descriptionHtml);
+    if (!text || (shortDescription && text.toLowerCase() === htmlText(shortDescription).toLowerCase())) descriptionHtml = null;
+  }
+  const additionalDetailsHtml = richTextHtml(c.additionalDetails);
   return {
     id: Number(c.id),
     slug: String(c.slug),
     title: String(c.title),
-    shortDescription: nonEmpty(c.shortDescription),
-    descriptionHtml: nonEmpty(c.description) ? sanitizeHtml(String(c.description)) : null,
+    shortDescription,
+    descriptionHtml,
     exam: nonEmpty(c.examTag) || nonEmpty(c.exam),
     image,
     imageAlt: nonEmpty(c.altCourseImage) || String(c.title),
@@ -194,7 +239,9 @@ function toPublicCourse(c: CourseRecord & Record<string, any>): PublicCourse {
     enrolledCount: c.enrolmentVerified === true ? positiveNumber(c.enrolledStudent ?? c.studentsCount) : null,
     referencePriceVerified: c.referencePriceVerified === true,
     tag: nonEmpty(c.tag),
-    additionalDetails: nonEmpty(c.additionalDetails),
+    additionalDetails: additionalDetailsHtml ? htmlText(additionalDetailsHtml) : null,
+    additionalDetailsHtml,
+    batchInclusions: stringList(c.batchInclusions),
   };
 }
 
@@ -214,6 +261,28 @@ export function getPublicCourse(slug: string): PublicCourse | null {
   } catch {
     return null;
   }
+}
+
+/** Published blogs the admin linked to this course ("Related Blogs"), in order. */
+export function getCourseRelatedBlogs(courseId: number): PublicBlogSummary[] {
+  try {
+    const c = getCourseBySlugOrId(String(courseId), false);
+    return c ? blogsByIds(c.relatedBlogIds) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Related Courses: other active, purchasable courses (enrolment open), same exam first.
+ * Archived, inactive and closed courses are never recommended.
+ */
+export function relatedCoursesFor(course: PublicCourse, limit = 3): PublicCourse[] {
+  const exam = (course.exam || '').toLowerCase();
+  return listPublicCourses()
+    .filter((c) => c.id !== course.id && c.price !== null)
+    .sort((a, b) => Number((b.exam || '').toLowerCase() === exam) - Number((a.exam || '').toLowerCase() === exam))
+    .slice(0, limit);
 }
 
 export function getPublicCurriculum(courseId: number): CourseCurriculumStructure | null {
@@ -266,6 +335,15 @@ function toPublicExam(e: ExamRecord & Record<string, any>): PublicExam {
 export function listPublicExams(): PublicExam[] {
   try {
     return getPublicExams().map((e) => toPublicExam(e as any));
+  } catch {
+    return [];
+  }
+}
+
+/** Exam dropdown / menus: active exams marked "Display in Website Exam Dropdown: Visible". */
+export function listNavigationExams(): PublicExam[] {
+  try {
+    return getNavigationExams().map((e) => toPublicExam(e as ExamRecord & Record<string, unknown>));
   } catch {
     return [];
   }
@@ -488,6 +566,29 @@ export function listBlogAuthors(): PublicBlogAuthor[] {
     });
   }
   return [...bySlug.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Blogs the admin linked to a course, in the chosen order. Only Published posts whose publish
+ * time has passed are returned (drafts, scheduled and deleted posts are skipped).
+ */
+export function blogsByIds(ids: unknown): PublicBlogSummary[] {
+  if (!Array.isArray(ids) || ids.length === 0) return [];
+  const now = Date.now();
+  const published = new Map(
+    listPublishedBlogs()
+      .filter((b) => {
+        const t = Date.parse(b.publishedAt);
+        return Number.isNaN(t) || t <= now;
+      })
+      .map((b) => [b.id, b])
+  );
+  const out: PublicBlogSummary[] = [];
+  for (const raw of ids) {
+    const b = published.get(Number(raw));
+    if (b && !out.some((o) => o.id === b.id)) out.push(blogSummary(b));
+  }
+  return out;
 }
 
 export function relatedBlogs(blog: PublicBlog, limit = 3): PublicBlog[] {

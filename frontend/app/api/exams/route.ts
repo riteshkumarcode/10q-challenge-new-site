@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { toPublicContent } from '@/lib/site/public-content';
-import { getPublicExams } from '@/lib/db/exams';
+import { getPublicExams, getNavigationExams } from '@/lib/db/exams';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
-    const exams = getPublicExams();
+    // ?menu=dropdown -> only active exams marked "Display in Website Exam Dropdown: Visible".
+    const menuOnly = new URL(req.url).searchParams.get('menu') === 'dropdown';
+    const exams = menuOnly ? getNavigationExams() : getPublicExams();
 
     return NextResponse.json({
       success: true,

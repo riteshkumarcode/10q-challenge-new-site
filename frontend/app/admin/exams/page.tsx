@@ -17,6 +17,8 @@ import {
   ShieldCheck,
   FileQuestion,
   HelpCircle,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
@@ -29,6 +31,8 @@ interface ExamCategory {
   metaTitle?: string;
   metaDescription?: string;
   isActive: boolean;
+  /** Missing on older records = Visible. */
+  showInDropdown?: boolean;
   displayIndex?: number;
   associatedCoursesCount?: number;
   createdAt: string;
@@ -52,6 +56,7 @@ export default function AdminExamsPage() {
     metaDescription: '',
     displayIndex: 1,
     isActive: true,
+    showInDropdown: true,
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -95,6 +100,7 @@ export default function AdminExamsPage() {
       metaDescription: '',
       displayIndex: exams.length + 1,
       isActive: true,
+      showInDropdown: true,
     });
     setFormError(null);
     setIsModalOpen(true);
@@ -110,6 +116,7 @@ export default function AdminExamsPage() {
       metaDescription: exam.metaDescription || '',
       displayIndex: exam.displayIndex || 1,
       isActive: exam.isActive,
+      showInDropdown: exam.showInDropdown !== false,
     });
     setFormError(null);
     setIsModalOpen(true);
@@ -378,6 +385,7 @@ export default function AdminExamsPage() {
                   <th className="py-3 px-4">Slug / Code</th>
                   <th className="py-3 px-4">Associated Courses</th>
                   <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Website Dropdown</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -448,6 +456,31 @@ export default function AdminExamsPage() {
                         )}
                         {togglingId === exam.id && <RefreshCw size={10} className="animate-spin ml-1" />}
                       </button>
+                    </td>
+
+                    {/* Public Exam dropdown visibility (separate from Active status) */}
+                    <td className="py-3.5 px-4">
+                      {exam.showInDropdown !== false ? (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                            exam.isActive
+                              ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              : 'bg-slate-50 text-slate-500 border-slate-200'
+                          }`}
+                          title={exam.isActive ? 'Shown in the public Exam dropdown' : 'Visible, but not shown publicly while the exam is inactive'}
+                        >
+                          <Eye size={12} />
+                          <span>Visible</span>
+                        </span>
+                      ) : (
+                        <span
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border bg-slate-100 text-slate-500 border-slate-200"
+                          title="Not shown in the public Exam dropdown"
+                        >
+                          <EyeOff size={12} />
+                          <span>Hidden</span>
+                        </span>
+                      )}
                     </td>
 
                     {/* Actions */}
@@ -571,6 +604,25 @@ export default function AdminExamsPage() {
                     <span className="text-xs font-bold text-slate-700">Published / Active</span>
                   </label>
                 </div>
+              </div>
+
+              {/* Public Exam dropdown visibility — independent of Published / Active */}
+              <div>
+                <label htmlFor="exam-dropdown-visibility" className="block text-xs font-bold text-slate-700 mb-1">
+                  Display in Website Exam Dropdown
+                </label>
+                <select
+                  id="exam-dropdown-visibility"
+                  value={formData.showInDropdown ? 'visible' : 'hidden'}
+                  onChange={(e) => setFormData({ ...formData, showInDropdown: e.target.value === 'visible' })}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-medium bg-white focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 transition-all"
+                >
+                  <option value="visible">Visible</option>
+                  <option value="hidden">Hidden</option>
+                </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Only exams that are both Active and Visible appear in the public Exam menu. Hidden exams stay here in Exam Master.
+                </p>
               </div>
 
               {/* SEO Meta Title & Description (Optional) */}

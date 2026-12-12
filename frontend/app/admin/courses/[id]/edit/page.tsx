@@ -46,8 +46,11 @@ export default function EditCoursePage({ params }: EditCoursePageProps) {
         if (subjectsRes.ok) {
           try {
             const subJson = await subjectsRes.json();
+            // The endpoint returns subject records ({ id, subjectName, ... }), not bare ids.
             if (subJson.success && Array.isArray(subJson.data)) {
-              assignedSubjectIds = subJson.data;
+              assignedSubjectIds = subJson.data
+                .map((s: unknown) => Number(s && typeof s === 'object' ? (s as { id?: unknown }).id : s))
+                .filter((n: number) => Number.isInteger(n) && n > 0);
             }
           } catch {}
         }

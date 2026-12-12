@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSubjectsForCourse, assignSubjectsToCourse } from '@/lib/db/subjects';
+import { getSubjectsForCourse, assignSubjectsToCourse, parseSubjectIdList } from '@/lib/db/subjects';
 import { requireAdmin } from '@/lib/auth/serverAuth';
 import { withAudit } from '@/lib/admin/with-audit';
 import { auditLoaders } from '@/lib/admin/audit-loaders';
@@ -54,11 +54,10 @@ async function PUT_handler(
     }
 
     const body = await req.json();
-    const subjectIds = Array.isArray(body.subjectIds)
-      ? body.subjectIds
-      : Array.isArray(body)
-      ? body
-      : [];
+    const subjectIds = parseSubjectIdList(Array.isArray(body) ? body : body?.subjectIds);
+    if (!subjectIds) {
+      return NextResponse.json({ success: false, error: 'Invalid subject selection: subjectIds must be a list of subject IDs.' }, { status: 400 });
+    }
 
     const result = await assignSubjectsToCourse(courseId, subjectIds);
 

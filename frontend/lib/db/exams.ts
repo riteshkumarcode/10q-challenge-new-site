@@ -12,6 +12,11 @@ export interface ExamRecord {
   metaTitle?: string;
   metaDescription?: string;
   isActive: boolean;
+  /**
+   * Public "Exam" dropdown visibility — separate from isActive. Missing on records created
+   * before this setting existed; those keep their previous behaviour (shown when active).
+   */
+  showInDropdown?: boolean;
   displayIndex?: number;
   createdAt: string;
   updatedAt: string;
@@ -300,6 +305,30 @@ export function countCoursesForExam(examId: number, examName: string): number {
   }).length;
 }
 
+/** Missing values mean "Visible": exams created before the setting existed keep appearing. */
+export function isExamShownInDropdown(e: Pick<ExamRecord, 'showInDropdown'>): boolean {
+  return e.showInDropdown !== false;
+}
+
+/** Strict boolean parsing for the visibility flag (accepts true/false and 'visible'/'hidden'). */
+function parseDropdownFlag(v: unknown): boolean | undefined {
+  if (v === true || v === 'true' || v === 'visible' || v === 'Visible') return true;
+  if (v === false || v === 'false' || v === 'hidden' || v === 'Hidden') return false;
+  return undefined;
+}
+
+// Public navigation: active exams that the admin marked Visible, without duplicates.
+export function getNavigationExams(): ExamRecord[] {
+  const seen = new Set<string>();
+  return getPublicExams().filter((e) => {
+    if (!isExamShownInDropdown(e)) return false;
+    const keys = [String(e.id), String(e.slug || '').toLowerCase(), String(e.examName || '').trim().toLowerCase()];
+    if (keys.some((k) => seen.has(k))) return false;
+    keys.forEach((k) => seen.add(k));
+    return true;
+  });
+}
+
 // Public API Query: active published exams
 export function getPublicExams(): ExamRecord[] {
   const all = readExamsFromDb();
@@ -439,6 +468,7 @@ export async function createExam(
         metaTitle: data.metaTitle?.trim() || `${data.examName.trim()} 2026 Preparation | 10Q Challenge`,
         metaDescription: data.metaDescription?.trim() || `Comprehensive ${data.examName.trim()} preparation, test series & crash courses.`,
         isActive: data.isActive !== undefined ? Boolean(data.isActive) : true,
+        showInDropdown: parseDropdownFlag(data.showInDropdown) ?? true,
         displayIndex: Number(data.displayIndex) || newId,
         createdAt: now,
         updatedAt: now,
@@ -507,6 +537,7 @@ export async function updateExam(
         metaTitle: data.metaTitle !== undefined ? data.metaTitle.trim() : existing.metaTitle,
         metaDescription: data.metaDescription !== undefined ? data.metaDescription.trim() : existing.metaDescription,
         isActive: data.isActive !== undefined ? Boolean(data.isActive) : existing.isActive,
+        showInDropdown: parseDropdownFlag(data.showInDropdown) ?? isExamShownInDropdown(existing),
         displayIndex: data.displayIndex !== undefined ? Number(data.displayIndex) : existing.displayIndex,
         updatedBy: user,
         updatedAt: new Date().toISOString(),

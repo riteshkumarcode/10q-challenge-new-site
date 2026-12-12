@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCourseBySlugOrId, updateCourse, deleteCourse } from '@/lib/db/courses';
-import { assignSubjectsToCourse } from '@/lib/db/subjects';
+import { assignSubjectsToCourse, parseSubjectIdList } from '@/lib/db/subjects';
 import { requireAdmin } from '@/lib/auth/serverAuth';
 import { withAudit } from '@/lib/admin/with-audit';
 import { auditLoaders } from '@/lib/admin/audit-loaders';
@@ -47,6 +47,16 @@ async function PUT_handler(req: NextRequest, { params }: { params: Promise<{ id:
     const adminUser = `${auth.user.fullName} (${auth.user.email})`;
     const before = getCourseBySlugOrId(String(courseId), true) as any;
 
+    // Reject a malformed subject selection before anything is written (see parseSubjectIdList).
+    let subjectIds: number[] | null = null;
+    if (body.subjectIds !== undefined) {
+      subjectIds = parseSubjectIdList(body.subjectIds);
+      if (!subjectIds) {
+        return NextResponse.json({ success: false, error: 'Invalid subject selection: subjectIds must be a list of subject IDs.' }, { status: 400 });
+      }
+      body.subjectIds = subjectIds;
+    }
+
     const result = await updateCourse(courseId, body, adminUser);
 
     if (!result.success) {
@@ -69,8 +79,11 @@ async function PUT_handler(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     // Persist Course-Subject many-to-many relationships if subjectIds passed
-    if (Array.isArray(body.subjectIds)) {
-      await assignSubjectsToCourse(courseId, body.subjectIds);
+    if (subjectIds) {
+      const assigned = await assignSubjectsToCourse(courseId, subjectIds);
+      if (!assigned.success) {
+        return NextResponse.json({ success: false, error: `Course saved, but its subjects could not be updated: ${assigned.error || 'unknown error'}.` }, { status: 500 });
+      }
     }
 
     return NextResponse.json({

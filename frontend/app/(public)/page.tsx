@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Home from '@/src/views/Home';
 import {
-  listPublicCourses, listPublicExams, listPublishedBlogs, blogSummary, absoluteUrl, SITE_NAME, SOCIAL_LINKS,
+  listPublicCourses, listNavigationExams, listPublishedBlogs, blogSummary, absoluteUrl, SITE_NAME, SOCIAL_LINKS,
 } from '@/lib/site/public-data';
 import { JsonLd } from '@/components/site/JsonLd';
 
@@ -26,7 +26,8 @@ export const metadata: Metadata = {
 export default function HomePage() {
   const home = listPublicCourses({ showInIndex: true });
   const courses = home.length ? home : listPublicCourses();
-  const exams = listPublicExams().map((e) => ({ slug: e.slug, name: e.name }));
+  // Exam lists shown to visitors follow Exam Master's "Display in Website Exam Dropdown" setting.
+  const exams = listNavigationExams().map((e) => ({ slug: e.slug, name: e.name }));
   const blogs = listPublishedBlogs().slice(0, 3).map(blogSummary);
 
   return (

@@ -2,16 +2,17 @@ import React from 'react';
 import Navbar from '@/src/components/Navbar';
 import Footer from '@/src/components/Footer';
 import WhatsAppButton from '@/src/components/WhatsAppButton';
-import { listPublicExams, getSiteContact } from '@/lib/site/public-data';
+import { listNavigationExams, getSiteContact } from '@/lib/site/public-data';
 
 // Original 10Q Challenge public shell (Navbar, Footer, floating WhatsApp button).
-// Exam menus come from Exam Master; contact details only from Platform Settings.
+// Exam menus come from Exam Master (active exams marked Visible in the dropdown); contact
+// details only from Platform Settings.
 // Rendered per request: the build has no runtime data, so a prerendered page (About, Terms, Privacy…)
 // would otherwise ship an empty Exam menu and no helpline number until the next build.
 export const dynamic = 'force-dynamic';
 
 export default function PublicLayout({ children }: { children: React.ReactNode }) {
-  const exams = listPublicExams().map((e) => ({ slug: e.slug, name: e.name }));
+  const exams = listNavigationExams().map((e) => ({ slug: e.slug, name: e.name }));
   const contact = getSiteContact();
 
   return (

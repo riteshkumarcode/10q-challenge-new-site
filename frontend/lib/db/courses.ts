@@ -17,7 +17,12 @@ export interface CourseRecord {
   expiryDate?: string;
   enrolledStudent?: number | string;
   displayIndex?: number | string;
+  /** Rich text (sanitised when rendered) shown as "Additional Batch Details" on the course page. */
   additionalDetails?: string;
+  /** Admin-managed "What's Included in this Batch" items, in display order. */
+  batchInclusions?: string[];
+  /** Blog ids linked as "Related Blogs", in display order (only Published posts are shown). */
+  relatedBlogIds?: number[];
   image?: string;
   bannerImage?: string;
   altCourseImage?: string;
@@ -300,6 +305,35 @@ export function computeDiscountString(originalPrice: number | string, discounted
 }
 
 // Public Query: Get active published courses with filtering & ordering
+const MAX_BATCH_INCLUSIONS = 30;
+const MAX_INCLUSION_LENGTH = 200;
+const MAX_RELATED_BLOGS = 12;
+
+/** Trimmed, non-empty, de-duplicated text items (bounded); null if the value is not a list. */
+export function normalizeBatchInclusions(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: string[] = [];
+  for (const v of value) {
+    if (typeof v !== 'string') continue;
+    const t = v.replace(/\s+/g, ' ').trim().slice(0, MAX_INCLUSION_LENGTH);
+    if (t && !out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
+    if (out.length >= MAX_BATCH_INCLUSIONS) break;
+  }
+  return out;
+}
+
+/** Positive integer blog ids, de-duplicated, order kept (bounded); null if the value is not a list. */
+export function normalizeRelatedBlogIds(value: unknown): number[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: number[] = [];
+  for (const v of value) {
+    const n = Number(v);
+    if (Number.isInteger(n) && n > 0 && !out.includes(n)) out.push(n);
+    if (out.length >= MAX_RELATED_BLOGS) break;
+  }
+  return out;
+}
+
 export function getPublicCourses(options?: {
   exam?: string;
   showInIndex?: boolean;
@@ -513,6 +547,8 @@ export async function createCourse(
         enrolledStudent: data.enrolledStudent || '1250',
         displayIndex: data.displayIndex || '1',
         additionalDetails: data.additionalDetails?.trim() || '',
+        batchInclusions: normalizeBatchInclusions(data.batchInclusions) ?? [],
+        relatedBlogIds: normalizeRelatedBlogIds(data.relatedBlogIds) ?? [],
         image: imageVal,
         thumbnailUrl: imageVal,
         bannerImage: bannerVal,
@@ -636,9 +672,13 @@ export async function updateCourse(
         thumbnailUrl: imageVal,
         bannerImage: bannerVal,
         bannerUrl: bannerVal,
+        batchInclusions: data.batchInclusions !== undefined ? normalizeBatchInclusions(data.batchInclusions) ?? existing.batchInclusions ?? [] : existing.batchInclusions,
+        relatedBlogIds: data.relatedBlogIds !== undefined ? normalizeRelatedBlogIds(data.relatedBlogIds) ?? existing.relatedBlogIds ?? [] : existing.relatedBlogIds,
         updatedBy: user,
         updatedAt: new Date().toISOString(),
       };
+      // UI-only form state; the course-subject junction is the source of truth.
+      delete updated.selectedSubjectIds;
 
       all[index] = updated;
       writeCoursesToDb(all);

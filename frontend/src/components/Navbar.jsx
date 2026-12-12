@@ -95,7 +95,6 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
     { label: 'All Mentorship Programs', path: '/mentorship' },
   ];
 
-  const isCourses = location.pathname === '/courses' || location.pathname?.startsWith('/courses/');
   const isTestSeries = location.pathname?.startsWith('/test-series');
   const isExams = location.pathname === '/exams' || !!location.pathname?.startsWith('/exam/');
   const isMentorship = !!location.pathname?.startsWith('/mentorship');
@@ -142,30 +141,6 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
                 }`}
               >
                 Home
-              </Link>
-
-              {/* Courses Link */}
-              <Link
-                to="/courses"
-                className={`font-semibold text-sm px-3.5 py-1.5 rounded-xl transition-all ${
-                  isCourses
-                    ? 'text-[#f43f5e] bg-[#3d2c8d]/60 font-bold'
-                    : 'text-slate-200 hover:text-white hover:bg-[#3d2c8d]/40'
-                }`}
-              >
-                Courses
-              </Link>
-
-              {/* Test Series Link */}
-              <Link
-                to="/test-series"
-                className={`font-semibold text-sm px-3.5 py-1.5 rounded-xl transition-all ${
-                  isTestSeries
-                    ? 'text-[#f43f5e] bg-[#3d2c8d]/60 font-bold'
-                    : 'text-slate-200 hover:text-white hover:bg-[#3d2c8d]/40'
-                }`}
-              >
-                Test Series
               </Link>
 
               {/* Exam Dropdown */}
@@ -223,6 +198,18 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
                 </div>
               </div>
 
+              {/* Test Series Link */}
+              <Link
+                to="/test-series"
+                className={`font-semibold text-sm px-3.5 py-1.5 rounded-xl transition-all ${
+                  isTestSeries
+                    ? 'text-[#f43f5e] bg-[#3d2c8d]/60 font-bold'
+                    : 'text-slate-200 hover:text-white hover:bg-[#3d2c8d]/40'
+                }`}
+              >
+                Test Series
+              </Link>
+
               <Link
                 to="/about"
                 className={`font-semibold text-sm px-3.5 py-1.5 rounded-xl transition-all ${
@@ -231,7 +218,7 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
                     : 'text-slate-200 hover:text-white hover:bg-[#3d2c8d]/40'
                 }`}
               >
-                About us
+                About Us
               </Link>
 
               <Link
@@ -253,7 +240,7 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
                     : 'text-slate-200 hover:text-white hover:bg-[#3d2c8d]/40'
                 }`}
               >
-                Contact us
+                Contact Us
               </Link>
             </nav>
 
@@ -399,13 +386,11 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
               <nav aria-label="Main" className="px-3 py-3">
                 <ul className="space-y-0.5">
                   <li><DrawerLink to="/" icon={Home} label="Home" active={location.pathname === '/'} onNavigate={closeMenu} /></li>
-                  <li><DrawerLink to="/courses" icon={BookOpen} label="All Courses" active={isCourses} onNavigate={closeMenu} /></li>
-                  <li><DrawerLink to="/test-series" icon={FileCheck} label="Test Series & Mocks" active={isTestSeries} onNavigate={closeMenu} /></li>
                   <li>
                     <DrawerSection
                       id="exam"
                       icon={GraduationCap}
-                      label="Exams Supported"
+                      label="Exam"
                       open={activeDropdown === 'exam'}
                       active={isExams}
                       onToggle={() => toggleMobileDropdown('exam')}
@@ -427,8 +412,9 @@ export default function Navbar({ cartCount: externalCartCount = 0, exams = [], h
                       onNavigate={closeMenu}
                     />
                   </li>
+                  <li><DrawerLink to="/test-series" icon={FileCheck} label="Test Series" active={isTestSeries} onNavigate={closeMenu} /></li>
                   <li><DrawerLink to="/about" icon={Info} label="About Us" active={location.pathname === '/about'} onNavigate={closeMenu} /></li>
-                  <li><DrawerLink to="/blog" icon={Newspaper} label="Blog & Study Tips" active={!!location.pathname?.startsWith('/blog')} onNavigate={closeMenu} /></li>
+                  <li><DrawerLink to="/blog" icon={Newspaper} label="Blogs" active={!!location.pathname?.startsWith('/blog')} onNavigate={closeMenu} /></li>
                   <li><DrawerLink to="/contact" icon={Mail} label="Contact Us" active={location.pathname === '/contact'} onNavigate={closeMenu} /></li>
                 </ul>
               </nav>
