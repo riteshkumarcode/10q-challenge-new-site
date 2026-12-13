@@ -65,7 +65,7 @@ export default function AdminEnrollmentsPage() {
   const [source, setSource] = useState('');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
-  const [filters, setFilters] = useState<{ accessStates: string[]; sources: string[]; courses: Array<{ id: string; title: string; isActive?: boolean; archived?: boolean }> }>({ accessStates: [], sources: [], courses: [] });
+  const [filters, setFilters] = useState<{ accessStates: string[]; sources: string[]; courses: Array<{ id: string; title: string; isActive?: boolean; archived?: boolean }>; testSeries?: Array<{ id: string; title: string; status: string; independent: boolean; courseTitle: string | null; archived: boolean }> }>({ accessStates: [], sources: [], courses: [], testSeries: [] });
   const [review, setReview] = useState<ReviewItem[]>([]);
   const [history, setHistory] = useState<Correction[]>([]);
   const [loading, setLoading] = useState(true);
@@ -368,12 +368,19 @@ export default function AdminEnrollmentsPage() {
                 <label className="block text-xs font-bold text-slate-700">{dialog.action === 'TEST_ENROLMENT_GRANT' ? 'Test student account email' : 'Student email'}
                   <input type="email" required value={form.studentEmail} onChange={(e) => setForm({ ...form, studentEmail: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
                 </label>
-                <label className="block text-xs font-bold text-slate-700">Course
+                <label className="block text-xs font-bold text-slate-700">Course or test series
                   <select required value={form.courseId} onChange={(e) => setForm({ ...form, courseId: e.target.value })} className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white">
-                    <option value="">Select a course</option>
-                    {filters.courses
-                      .filter((c) => !c.archived && (dialog.action === 'TEST_ENROLMENT_GRANT' || c.isActive !== false))
-                      .map((c) => <option key={c.id} value={c.id}>{c.title}{c.isActive === false ? ' (inactive, not on sale)' : ''}</option>)}
+                    <option value="">Select a course or test series</option>
+                    <optgroup label="Courses (also open every published test series linked to the course)">
+                      {filters.courses
+                        .filter((c) => !c.archived && (dialog.action === 'TEST_ENROLMENT_GRANT' || c.isActive !== false))
+                        .map((c) => <option key={c.id} value={c.id}>{c.title}{c.isActive === false ? ' (inactive, not on sale)' : ''}</option>)}
+                    </optgroup>
+                    <optgroup label="Test series (individual access)">
+                      {(filters.testSeries || [])
+                        .filter((t) => !t.archived)
+                        .map((t) => <option key={t.id} value={t.id}>{t.title}{t.independent ? ' (independent)' : ` (in ${t.courseTitle || 'a course'})`}{t.status !== 'Published' ? ` — ${t.status}` : ''}</option>)}
+                    </optgroup>
                   </select>
                 </label>
               </>

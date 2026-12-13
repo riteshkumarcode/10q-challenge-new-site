@@ -52,7 +52,7 @@ function parseSeriesId(raw: unknown): number | null {
 
 /**
  * Resolves the series a question is being LINKED to (create, move, import). Strict: the series must
- * exist, must not be archived, and must have an existing course.
+ * exist and must not be archived; a course-linked series must point at an existing course.
  */
 export function resolveSeriesForLinking(raw: unknown): { ok: true; ctx: QuestionSeriesContext; series: TestSeriesRecord } | { ok: false; error: string } {
   const id = parseSeriesId(raw);
@@ -61,7 +61,8 @@ export function resolveSeriesForLinking(raw: unknown): { ok: true; ctx: Question
   const series = getTestSeriesById(id);
   if (!series) return { ok: false, error: `Test Series #${id} does not exist.` };
   if (series.status === 'Archived') return { ok: false, error: `Test series '${series.title}' is archived; questions cannot be added to it.` };
-  if (!series.courseId) return { ok: false, error: `Test series '${series.title}' has no course yet. Assign its course in Test Series management first.` };
+  // Independent test series (no course, sold on their own) accept questions too.
+  if (!series.courseId) return { ok: true, series, ctx: { testSeriesId: series.id, testSeriesTitle: series.title, courseId: undefined, courseTitle: undefined } };
   const course = readCoursesFromDb().find((c) => Number(c.id) === Number(series.courseId));
   if (!course) return { ok: false, error: `Test series '${series.title}' points at course #${series.courseId}, which no longer exists.` };
   return { ok: true, series, ctx: { testSeriesId: series.id, testSeriesTitle: series.title, courseId: Number(course.id), courseTitle: course.title } };

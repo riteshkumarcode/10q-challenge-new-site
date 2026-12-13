@@ -20,32 +20,11 @@
 // ==============================================================================
 import { getCommerceDb } from './db';
 import { getTestSeriesById } from '../db/test-series';
+import { decideForUser, isStandalonePurchasable, linkedCourseId, standalonePrice } from './test-series-access';
 
-export type ProductType = 'COURSE' | 'TEST_SERIES';
-export const TEST_SERIES_KEY_PREFIX = 'TS:';
-
-/** SQL predicate (on alias `e`) for an enrolment that currently grants access. */
-export const ACCESS_GRANTING_ENROLMENT_SQL = `(e.settlement_status IN ('SETTLED', 'UNVERIFIED_HISTORICAL')
-      OR (e.enrollment_source IN ('COMPLIMENTARY_GRANT', 'OWNER_TEST') AND e.settlement_status = 'NOT_APPLICABLE'))
-  AND e.access_state IN ('ACTIVE', 'PROVISIONED')`;
-
-export function testSeriesProductKey(paperId: number | string): string {
-  const n = Number(paperId);
-  if (!Number.isInteger(n) || n <= 0) throw new Error(`INVALID_TEST_SERIES_ID: ${paperId}`);
-  return `${TEST_SERIES_KEY_PREFIX}${n}`;
-}
-
-export function parseProductKey(key: unknown): { type: ProductType; id: number } | null {
-  const s = String(key ?? '').trim();
-  const ts = /^TS:(\d{1,9})$/.exec(s);
-  if (ts) return { type: 'TEST_SERIES', id: Number(ts[1]) };
-  if (/^\d{1,9}$/.test(s) && Number(s) > 0) return { type: 'COURSE', id: Number(s) };
-  return null;
-}
-
-export function isTestSeriesKey(key: unknown): boolean {
-  return parseProductKey(key)?.type === 'TEST_SERIES';
-}
+export { ACCESS_GRANTING_ENROLMENT_SQL, TEST_SERIES_KEY_PREFIX, testSeriesProductKey, parseProductKey, isTestSeriesKey } from './product-keys';
+export type { ProductType } from './product-keys';
+import { ACCESS_GRANTING_ENROLMENT_SQL, testSeriesProductKey, parseProductKey, isTestSeriesKey, type ProductType } from './product-keys';
 
 /** Price of a test paper in INR (0 or missing = free). */
 export function testPaperPrice(paper: any): number {
@@ -54,17 +33,20 @@ export function testPaperPrice(paper: any): number {
 }
 
 /**
- * The test paper as a purchasable catalogue entry, shaped like a Course Master record so the
- * existing pricing / purchasability rules apply unchanged:
- *   * only PUBLISHED papers are purchasable (Draft / Archived -> not purchasable);
- *   * a paper whose availability window has closed (endDate) is not purchasable;
- *   * free papers (price 0) are never sold.
+ * The test paper as a catalogue entry, shaped like a Course Master record so the existing
+ * pricing / purchasability rules apply unchanged. Purchasable (isActive) ONLY when the series is
+ * sold on its own (lib/commerce/test-series-access.ts isStandalonePurchasable):
+ *   * independent (no course: a course-linked series is bought through its course, never twice);
+ *   * Published and shown on the public website (hidden / Draft / Archived -> not purchasable);
+ *   * paid (free papers are never sold) and its availability window still open.
+ * `grantable` is the Super Admin manual-grant rule: any series that is not Archived (a hidden or
+ * course-linked series can still be granted individually).
  */
 export function testSeriesCatalogueEntry(paperId: number): any | null {
   const paper = getTestSeriesById(paperId);
   if (!paper) return null;
-  const price = testPaperPrice(paper);
-  const published = String(paper.status) === 'Published';
+  const price = standalonePrice(paper);
+  const purchasable = isStandalonePurchasable(paper);
   return {
     id: testSeriesProductKey(paper.id),
     productType: 'TEST_SERIES' as ProductType,
@@ -74,8 +56,10 @@ export function testSeriesCatalogueEntry(paperId: number): any | null {
     price,
     discountedPrice: price,
     originalPrice: Number((paper as any).originalPrice ?? price) || price,
-    isActive: published && price > 0,
-    status: published && price > 0 ? 'active' : 'archived',
+    isActive: purchasable,
+    status: purchasable ? 'active' : 'archived',
+    grantable: String(paper.status) !== 'Archived',
+    linkedCourseId: linkedCourseId(paper),
     expiryDate: paper.endDate || null,
   };
 }
@@ -105,29 +89,22 @@ export async function entitledTestSeriesIds(userId: number): Promise<number[]> {
 }
 
 export type TestAccessDecision =
-  | { allowed: true; basis: 'FREE' | 'ENTITLEMENT' | 'STAFF_PREVIEW' }
-  | { allowed: false; code: 'PURCHASE_REQUIRED'; price: number; productKey: string };
+  | { allowed: true; basis: 'FREE' | 'ENTITLEMENT' | 'COURSE_ENROLMENT' | 'STAFF_PREVIEW' }
+  | { allowed: false; code: 'PURCHASE_REQUIRED' | 'COURSE_ENROLMENT_REQUIRED' | 'NOT_PUBLISHED' | 'NOT_AVAILABLE'; price: number; productKey: string | null; courseId: number | null };
 
 /**
- * Server-side decision: may this user START a new attempt on this paper?
- * Never uses browser-supplied prices, ids or flags: price comes from the test-series store,
- * entitlement from commerce.enrollments, staff status from the authenticated session's role.
- *   * free papers: any authenticated user;
- *   * paid papers: an access-granting TEST_SERIES entitlement;
- *   * staff preview: ADMIN accounts whose admin role may manage test series (SUPER_ADMIN,
- *     ACADEMIC_MANAGER). Their attempts are already excluded from student statistics.
+ * Server-side decision: may this user START a new attempt on this paper (or open its material)?
+ * Delegates to lib/commerce/test-series-access.ts (course-linked series open with the course
+ * enrolment; independent series need their own TS entitlement or an explicit free flag).
  */
 export async function decideTestStartAccess(
   user: { id: number; role?: string; adminRole?: string | null },
   paper: any,
   canManageTestSeries: boolean
 ): Promise<TestAccessDecision> {
-  const price = testPaperPrice(paper);
-  if (price <= 0) return { allowed: true, basis: 'FREE' };
-  const productKey = testSeriesProductKey(paper.id);
-  if (user.role === 'ADMIN' && canManageTestSeries) return { allowed: true, basis: 'STAFF_PREVIEW' };
-  if (await hasProductEntitlement(user.id, productKey)) return { allowed: true, basis: 'ENTITLEMENT' };
-  return { allowed: false, code: 'PURCHASE_REQUIRED', price, productKey };
+  const d = await decideForUser(user as any, paper, canManageTestSeries);
+  if (d.allowed) return { allowed: true, basis: d.basis === 'PURCHASE' ? 'ENTITLEMENT' : (d.basis as any) };
+  return { allowed: false, code: d.code as any, price: d.price, productKey: d.productKey, courseId: d.courseId };
 }
 
 /**

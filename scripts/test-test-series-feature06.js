@@ -216,9 +216,13 @@ async function runTestSuite() {
     assert.strictEqual(badDurationRes.status, 400);
     pass('Validation: Reject creation with non-positive duration (400)');
 
-    const noCourseRes = await request('POST', '/api/admin/test-series', { ...base, courseId: undefined, status: 'Draft' }, adminHeaders);
-    assert.strictEqual(noCourseRes.status, 400, `A test series without a course must be refused (got ${noCourseRes.status})`);
-    pass('Validation: Reject creation without a Course (400)');
+    // Final LMS rule: a series without a course is an Independent series (sold on its own), so it
+    // needs its own price before it can be published; an unknown course is still refused.
+    const unknownCourseRes = await request('POST', '/api/admin/test-series', { ...base, courseId: 999999, status: 'Draft' }, adminHeaders);
+    assert.strictEqual(unknownCourseRes.status, 400, `An unknown course must be refused (got ${unknownCourseRes.status})`);
+    const noPriceIndependentRes = await request('POST', '/api/admin/test-series', { ...base, courseId: undefined, status: 'Published', price: 0 }, adminHeaders);
+    assert.strictEqual(noPriceIndependentRes.status, 400, `An independent series cannot be published without a price (got ${noPriceIndependentRes.status})`);
+    pass('Validation: Reject an unknown Course, and an Independent series published without a price (400)');
 
     const withQuestionsRes = await request('POST', '/api/admin/test-series', { ...base, status: 'Draft', questionIds: [1, 2, 3] }, adminHeaders);
     assert.strictEqual(withQuestionsRes.status, 400, 'Questions must not be attached at creation');

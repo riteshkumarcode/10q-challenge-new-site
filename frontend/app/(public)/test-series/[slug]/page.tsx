@@ -89,13 +89,40 @@ export default async function TestSeriesDetailPage({ params }: Props) {
                       <ArrowRight className="w-5 h-5" />
                     </Link>
                   </>
+                ) : t.includedInCourse ? (
+                  <>
+                    <div className="text-xl font-black text-slate-900">Included with a course</div>
+                    <p className="text-sm text-slate-600">
+                      This test series is part of <strong>{t.includedInCourse.title}</strong>. Students enrolled in that course get it
+                      automatically in their student dashboard; it is not sold separately.
+                    </p>
+                    {t.includedInCourse.slug && (
+                      <Link
+                        href={`/courses/${t.includedInCourse.slug}`}
+                        className="w-full py-4 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-base rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2"
+                      >
+                        <span>View the course</span>
+                        <ArrowRight className="w-5 h-5" />
+                      </Link>
+                    )}
+                    <Link
+                      href={`/login?redirect=${encodeURIComponent('/student/tests')}`}
+                      className="w-full py-3.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 font-bold text-sm rounded-2xl transition-all flex items-center justify-center gap-2"
+                    >
+                      Already enrolled? Open your tests
+                    </Link>
+                  </>
                 ) : (
                   <>
                     <div className="flex flex-wrap items-baseline gap-3">
                       {t.price != null && <span className="text-3xl sm:text-4xl font-black text-slate-900">{formatINR(t.price)}</span>}
                     </div>
                     <p className="text-sm text-slate-600">One-time purchase. After payment is verified, the test unlocks in your student dashboard.</p>
-                    <BuyTestSeriesButton paperId={t.id} title={t.title} price={Number(t.price) || 0} examTag={t.examTag || null} />
+                    {t.purchasable ? (
+                      <BuyTestSeriesButton paperId={t.id} title={t.title} price={Number(t.price) || 0} examTag={t.examTag || null} />
+                    ) : (
+                      <p className="text-sm font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">Not available for purchase at the moment.</p>
+                    )}
                     <Link
                       href={`/contact?topic=${encodeURIComponent(t.title)}`}
                       className="w-full py-3.5 border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-bold text-sm rounded-2xl transition-all flex items-center justify-center gap-2"

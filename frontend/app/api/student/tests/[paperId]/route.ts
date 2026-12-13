@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getTestSeriesById } from '@/lib/db/test-series';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { hasPermission } from '@/lib/auth/permissions';
-import { decideTestStartAccess, hasProductEntitlement, testPaperPrice, testSeriesProductKey } from '@/lib/commerce/products';
+import { decideForUser, isStandalonePurchasable, isVisibleToStudent } from '@/lib/commerce/test-series-access';
+import { readCoursesFromDb } from '@/lib/db/courses';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,13 +35,25 @@ export async function GET(
       );
     }
 
-    const price = testPaperPrice(test);
-    const decision = await decideTestStartAccess(auth.user as any, test, hasPermission((auth.user as any).adminRole, 'TEST_SERIES', 'update'));
+    // Server-side decision for this user only. A hidden series the student cannot use is reported as
+    // not found (never revealed by guessing its id); Draft / Archived were refused above.
+    const d = await decideForUser(auth.user as any, test, hasPermission((auth.user as any).adminRole, 'TEST_SERIES', 'update'));
+    if (!isVisibleToStudent(test, d)) {
+      return NextResponse.json({ success: false, error: 'Test paper not found or currently unavailable.' }, { status: 404 });
+    }
+    const course = d.courseId ? (readCoursesFromDb() as any[]).find((c) => Number(c.id) === d.courseId) : undefined;
+    const purchasable = !d.allowed && isStandalonePurchasable(test);
     const access = {
-      isFree: price <= 0,
-      purchased: price > 0 ? await hasProductEntitlement(auth.user.id, testSeriesProductKey(test.id)) : false,
-      canStart: decision.allowed,
-      productKey: price > 0 ? testSeriesProductKey(test.id) : null,
+      isFree: d.basis === 'FREE',
+      purchased: d.basis === 'PURCHASE',
+      canStart: d.allowed,
+      basis: d.basis,
+      code: d.code,
+      purchasable,
+      productKey: purchasable ? d.productKey : null,
+      courseId: d.courseId,
+      courseTitle: course ? String(course.title) : null,
+      courseSlug: course && course.isActive !== false && !course.archivedAt ? String(course.slug || '') || null : null,
     };
 
     // Return student-safe test paper metadata without answer keys
@@ -53,7 +66,7 @@ export async function GET(
       durationMinutes: test.durationMinutes,
       totalQuestions: test.totalQuestions,
       totalMarks: test.totalMarks,
-      price: test.price,
+      price: d.courseId ? 0 : d.price,
       status: test.status,
       markingScheme: test.markingScheme
         ? {

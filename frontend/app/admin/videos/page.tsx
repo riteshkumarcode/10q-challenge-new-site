@@ -434,10 +434,19 @@ export default function AdminVideosPage() {
           <button
             onClick={() => setPdfModalOpen(true)}
             className="inline-flex items-center space-x-2 px-4 py-2.5 text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-xl transition"
+            title="Upload study-material PDFs for lectures"
           >
             <UploadCloud className="w-4 h-4" />
             <span>Upload PDFs</span>
           </button>
+          <Link
+            href="/admin/videos/import"
+            className="inline-flex items-center space-x-2 px-4 py-2.5 text-sm font-semibold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded-xl transition"
+            title="Create many videos at once from a PDF listing Topic, Video Title and Vimeo URL"
+          >
+            <UploadCloud className="w-4 h-4" />
+            <span>Bulk Import Videos via PDF</span>
+          </Link>
           <button
             onClick={openCreateModal}
             className="inline-flex items-center space-x-2 px-4 py-2.5 text-sm font-semibold text-white bg-purple-600 hover:bg-purple-700 rounded-xl shadow-md transition"

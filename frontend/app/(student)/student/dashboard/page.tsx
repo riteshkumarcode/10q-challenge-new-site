@@ -655,14 +655,23 @@ export default function StudentDashboardPage() {
           <div className="lg:col-span-5 bg-white p-6 rounded-3xl border border-[#E7E3F5] shadow-xs space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[#F1EFFB]">
               <div>
-                <h4 className="font-extrabold text-base text-[#17152A]">Available Mock Tests</h4>
-                <p className="text-xs text-[#6E6990]">Official simulated examination papers.</p>
+                <h4 className="font-extrabold text-base text-[#17152A]">Your Test Series</h4>
+                <p className="text-xs text-[#6E6990]">Included with your courses, purchased, or free.</p>
               </div>
               <FileQuestion size={18} className="text-[#FF3F68]" />
             </div>
 
             <div className="space-y-3">
-              {upcomingTests.slice(0, 4).map((t) => {
+              {upcomingTests.length === 0 && (
+                <div className="p-4 rounded-2xl bg-[#F6F4FD] text-xs text-[#6E6990] space-y-2">
+                  <p>No test series are open for your account yet. Test series included with a course appear here once you are enrolled.</p>
+                  <Link href="/student/tests" className="inline-flex items-center gap-1.5 font-bold text-[#5034EB] hover:underline">
+                    <span>Browse test series</span>
+                    <ArrowRight size={13} />
+                  </Link>
+                </div>
+              )}
+              {upcomingTests.slice(0, 6).map((t) => {
                 const isComp = t.studentStatus === 'COMPLETED';
                 const isInProg = t.studentStatus === 'IN_PROGRESS';
 
@@ -679,6 +688,11 @@ export default function StudentDashboardPage() {
                         <span className="text-[10px] text-[#6E6990]">{t.durationMinutes}m • {t.totalQuestions} Qs</span>
                       </div>
                       <h5 className="font-bold text-xs text-[#17152A] truncate">{t.paperTitle}</h5>
+                      {(t as any).courseTitle ? (
+                        <span className="text-[10px] font-semibold text-[#3F328A] block truncate">Course: {(t as any).courseTitle}</span>
+                      ) : (t as any).accessBasis === 'PURCHASE' ? (
+                        <span className="text-[10px] font-semibold text-[#3F328A] block">Purchased test series</span>
+                      ) : null}
                       {isComp && t.score !== null && (
                         <span className="text-[10px] font-bold text-emerald-700 block">
                           Score: {t.score} / {t.totalMarks}
@@ -701,6 +715,12 @@ export default function StudentDashboardPage() {
                   </div>
                 );
               })}
+              {upcomingTests.length > 6 && (
+                <Link href="/student/tests" className="inline-flex items-center gap-1.5 text-xs font-bold text-[#5034EB] hover:underline">
+                  <span>View all {upcomingTests.length} test series</span>
+                  <ArrowRight size={13} />
+                </Link>
+              )}
             </div>
           </div>
         </div>

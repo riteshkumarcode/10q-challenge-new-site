@@ -58,6 +58,15 @@ export class PricingEngine {
    * 2. Must not be expired (expiryDate >= today)
    */
   public static isPurchasable(course: any): { purchasable: boolean; reason?: string } {
+    // Test-series products: only independent, published, publicly shown, paid series are sold.
+    if (course?.productType === 'TEST_SERIES' && course.isActive === false) {
+      return {
+        purchasable: false,
+        reason: course.linkedCourseId
+          ? 'This test series is included in a course. Enrol in the course to get access; it is not sold separately.'
+          : 'This test series is not available for purchase.',
+      };
+    }
     if (course.isActive === false || String(course.status || '').toLowerCase() === 'archived') {
       return {
         purchasable: false,

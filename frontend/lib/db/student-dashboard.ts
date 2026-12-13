@@ -8,6 +8,7 @@ import { AuthDb } from '@/lib/auth/database';
 import { readTestAttemptsFromDb, TestAttemptRecord } from './test-attempts';
 import { getStudentDoubts, DoubtRecord } from './doubts';
 import { readTestSeriesFromDb } from './test-series';
+import { buildStudentTestSeriesList } from '@/lib/commerce/student-test-series';
 import { getCourseBySlugOrId } from './courses';
 import { getCommerceDb } from '@/lib/commerce/db';
 import { getStudentCoursesData } from './student-courses';
@@ -167,6 +168,10 @@ export interface DashboardUpcomingTestItem {
   totalQuestions: number;
   totalMarks: number;
   studentStatus: 'AVAILABLE' | 'IN_PROGRESS' | 'COMPLETED';
+  /** Why the student may use it (server decision): course enrolment, own purchase / grant, or free. */
+  accessBasis?: 'COURSE_ENROLMENT' | 'PURCHASE' | 'FREE' | 'STAFF_PREVIEW' | null;
+  courseId?: number | null;
+  courseTitle?: string | null;
   attemptId?: string | null;
   score?: number | null;
   actionLabel: string;
@@ -729,14 +734,22 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
   });
 
   // 7. Published Test Series & Student Status (Feature 06 Integration)
-  const publishedPapers = readTestSeriesFromDb().filter((t) => t.status === 'Published');
+  // Only series this student can use (course enrolment, own purchase / grant, explicit free), decided
+  // on the server (lib/commerce/test-series-access.ts); hidden or unpurchased series are not listed.
+  const accessible = (await buildStudentTestSeriesList({ id: numericUserId, role: user.role }, readTestSeriesFromDb().filter((t) => t.status === 'Published'), false))
+    .filter((t) => t.access.canStart);
+  const accessMeta = new Map(accessible.map((t) => [Number(t.id), t]));
+  const publishedPapers = readTestSeriesFromDb().filter((t) => accessMeta.has(Number(t.id)));
   const upcomingTests: DashboardUpcomingTestItem[] = publishedPapers.map((paper) => {
+    const meta = accessMeta.get(Number(paper.id))!;
+    const accessFields = { accessBasis: meta.access.basis, courseId: meta.courseId, courseTitle: meta.courseTitle };
     const myAttempts = studentAttempts.filter((a) => Number(a.paperId) === Number(paper.id));
     const activeAtt = myAttempts.find((a) => a.status === 'IN_PROGRESS');
     const compAtt = myAttempts.find((a) => a.status === 'COMPLETED');
 
     if (activeAtt) {
       return {
+        ...accessFields,
         paperId: Number(paper.id),
         paperTitle: paper.title,
         examTag: paper.examTag || 'Mock',
@@ -750,6 +763,7 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
       };
     } else if (compAtt) {
       return {
+        ...accessFields,
         paperId: Number(paper.id),
         paperTitle: paper.title,
         examTag: paper.examTag || 'Mock',
@@ -764,6 +778,7 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
       };
     } else {
       return {
+        ...accessFields,
         paperId: Number(paper.id),
         paperTitle: paper.title,
         examTag: paper.examTag || 'Mock',

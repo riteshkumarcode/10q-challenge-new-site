@@ -30,12 +30,14 @@ export default function LegacyTestSeriesCard({ series, headingLevel = 'h3' }) {
         </Heading>
 
         <div className="flex items-baseline space-x-2 pt-2">
-          {series.isFree ? (
+          {series.includedInCourse ? (
+            <span className="text-base font-black text-slate-900">Included with {series.includedInCourse.title}</span>
+          ) : series.isFree ? (
             <span className="text-3xl font-black text-emerald-600">Free</span>
           ) : series.price != null ? (
             <span className="text-3xl font-black text-slate-900">{formatINR(series.price)}</span>
           ) : null}
-          {!series.isFree && (
+          {!series.isFree && !series.includedInCourse && (
             <span className="text-[10px] font-black uppercase tracking-wider text-amber-800 bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-full">
               Purchase coming soon
             </span>
@@ -57,7 +59,14 @@ export default function LegacyTestSeriesCard({ series, headingLevel = 'h3' }) {
       </div>
 
       <div className="mt-8 grid grid-cols-2 gap-3">
-        {series.isFree ? (
+        {series.includedInCourse && series.includedInCourse.slug ? (
+          <Link
+            to={`/courses/${series.includedInCourse.slug}`}
+            className="py-3.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-extrabold text-center rounded-xl transition-all shadow-md block cursor-pointer text-sm"
+          >
+            View Course
+          </Link>
+        ) : series.isFree ? (
           <Link
             to={`/login?redirect=${encodeURIComponent('/student/tests')}`}
             className="py-3.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-extrabold text-center rounded-xl transition-all shadow-md block cursor-pointer text-sm"

@@ -30,8 +30,52 @@ export interface StudentTestPaper {
   totalQuestions: number;
   totalMarks: number;
   price: number;
-  access?: { isFree: boolean; purchased: boolean; canStart: boolean; productKey: string | null };
+  access?: {
+    isFree: boolean;
+    purchased: boolean;
+    canStart: boolean;
+    productKey: string | null;
+    basis?: 'COURSE_ENROLMENT' | 'PURCHASE' | 'FREE' | 'STAFF_PREVIEW' | null;
+    code?: string | null;
+    purchasable?: boolean;
+  };
   status: string;
+  courseId?: number | null;
+  courseTitle?: string | null;
+  courseSlug?: string | null;
+  group?: 'COURSE' | 'PURCHASED' | 'FREE' | 'AVAILABLE' | 'PREVIEW';
+}
+
+/** Groups shown on the Available tab, in order. Course groups are split per course. */
+function groupTests(tests: StudentTestPaper[]): Array<{ key: string; title: string; hint: string; tests: StudentTestPaper[] }> {
+  const out: Array<{ key: string; title: string; hint: string; tests: StudentTestPaper[] }> = [];
+  const byCourse = new Map<string, StudentTestPaper[]>();
+  for (const t of tests.filter((x) => x.group === 'COURSE')) {
+    const k = `${t.courseId}|${t.courseTitle || ''}`;
+    byCourse.set(k, [...(byCourse.get(k) || []), t]);
+  }
+  for (const [k, list] of byCourse) {
+    out.push({ key: `course-${k}`, title: list[0].courseTitle || 'Your course', hint: 'Included with your course enrolment', tests: list });
+  }
+  const add = (key: string, title: string, hint: string, group: StudentTestPaper['group']) => {
+    const list = tests.filter((x) => (x.group || 'AVAILABLE') === group);
+    if (list.length) out.push({ key, title, hint, tests: list });
+  };
+  add('purchased', 'Your test series', 'Purchased or granted to you individually', 'PURCHASED');
+  add('free', 'Free test series', 'Open to every signed-in student', 'FREE');
+  add('preview', 'Staff preview', 'All published test series (administrator preview)', 'PREVIEW');
+  add('available', 'More test series', 'Buy individually, or enrol in the course that includes them', 'AVAILABLE');
+  return out;
+}
+
+function actionLabel(test: StudentTestPaper, hasActive: boolean): string {
+  if (hasActive) return 'Resume Test';
+  if (test.access && !test.access.canStart) {
+    if (test.access.code === 'COURSE_ENROLMENT_REQUIRED') return test.courseTitle ? `Included with ${test.courseTitle}` : 'Included with a course';
+    if (test.access.purchasable) return `Buy · ₹${Number(test.price).toLocaleString('en-IN')}`;
+    return 'View Details';
+  }
+  return 'Start Test';
 }
 
 export interface StudentAttemptItem {
@@ -265,8 +309,15 @@ export default function StudentTestsHubPage() {
               </p>
             </div>
           ) : (
+            <div className="space-y-10">
+              {groupTests(filteredTests).map((grp) => (
+              <section key={grp.key} aria-label={grp.title} className="space-y-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-lg font-black text-[#17152A]">{grp.title} <span className="text-xs font-bold text-[#6E6990]">({grp.tests.length})</span></h2>
+                  <span className="text-xs font-semibold text-[#6E6990]">{grp.hint}</span>
+                </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredTests.map((test) => {
+              {grp.tests.map((test) => {
                 const userAttemptsForThis = attempts.filter((a) => a.paperId === test.id);
                 const hasActive = userAttemptsForThis.some((a) => a.status === 'IN_PROGRESS');
 
@@ -288,6 +339,9 @@ export default function StudentTestsHubPage() {
                       <h3 className="font-extrabold text-base text-[#17152A] group-hover:text-[#3F328A] transition-colors line-clamp-2 mb-2">
                         {test.title}
                       </h3>
+                      {test.courseTitle && (
+                        <p className="text-[11px] font-bold text-[#3F328A] mb-2">Course: {test.courseTitle}</p>
+                      )}
                       <p className="text-xs text-[#6E6990] line-clamp-2 mb-4 leading-relaxed">
                         {test.description || 'Simulate official exam conditions with exact pattern, negative marking, and real-time timer.'}
                       </p>
@@ -321,11 +375,14 @@ export default function StudentTestsHubPage() {
                       className="w-full py-3 rounded-xl bg-[#3F328A] hover:bg-[#2A2356] text-white text-xs font-bold transition-all flex items-center justify-center gap-2 shadow-sm group-hover:shadow-md"
                     >
                       <Play size={14} className="fill-current" />
-                      <span>{hasActive ? 'Resume Active Test' : test.access && !test.access.canStart ? `Buy · ₹${Number(test.price).toLocaleString('en-IN')}` : 'View Details & Instructions'}</span>
+                      <span>{actionLabel(test, hasActive)}</span>
                     </Link>
                   </div>
                 );
               })}
+            </div>
+              </section>
+              ))}
             </div>
           )}
         </>

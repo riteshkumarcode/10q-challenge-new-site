@@ -2,10 +2,23 @@ import { NextRequest, NextResponse } from 'next/server';
 import { readTestSeriesFromDb } from '@/lib/db/test-series';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { hasPermission } from '@/lib/auth/permissions';
-import { entitledTestSeriesIds, testPaperPrice, testSeriesProductKey } from '@/lib/commerce/products';
+import { buildStudentTestSeriesList } from '@/lib/commerce/student-test-series';
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * Student test-series listing. Access is decided here, on the server, for the signed-in user only
+ * (lib/commerce/test-series-access.ts): course-linked series open with the course enrolment,
+ * independent series with their own purchase / grant (or an explicit free flag).
+ * Listed: every Published series the student can use, plus Published series shown on the public
+ * website (to buy, or "included in course X"). Hidden series the student cannot use and Draft /
+ * Archived series are never listed.
+ *   group COURSE     opened by an enrolment in the series' course
+ *   group PURCHASED  opened by the student's own purchase / grant of the series
+ *   group FREE       explicitly free series
+ *   group AVAILABLE  visible but not yet accessible (buy it, or enrol in its course)
+ *   group PREVIEW    staff preview (administrators who manage test series)
+ */
 export async function GET(req: NextRequest) {
   const auth = await requireAuth(req);
   if (!auth.authenticated || !auth.user) {
@@ -18,68 +31,33 @@ export async function GET(req: NextRequest) {
     const exam = searchParams.get('exam') || undefined;
     const category = searchParams.get('category') || undefined;
 
-    // Read authoritative test series records from DB
-    const all = readTestSeriesFromDb();
+    let list = readTestSeriesFromDb().filter((t) => t.status === 'Published');
 
-    // Filter to only Published tests for students
-    let list = all.filter((t) => t.status === 'Published');
-
-    // Filter by exam tag if provided
     if (exam && exam !== 'ALL') {
-      list = list.filter((t) => t.examTag.toLowerCase() === exam.toLowerCase());
+      list = list.filter((t) => String(t.examTag || '').toLowerCase() === exam.toLowerCase());
     }
-
-    // Filter by category if provided
     if (category === 'FULL_MOCK') {
       list = list.filter((t) => t.title.toLowerCase().includes('full') || t.title.toLowerCase().includes('mock'));
     } else if (category === 'CHAPTER_TEST') {
       list = list.filter((t) => !t.title.toLowerCase().includes('full') && !t.title.toLowerCase().includes('mock'));
     }
-
-    // Filter by search term
     if (search && search.trim()) {
       const q = search.toLowerCase().trim();
       list = list.filter(
         (t) =>
           t.title.toLowerCase().includes(q) ||
-          t.examTag.toLowerCase().includes(q) ||
-          t.description.toLowerCase().includes(q)
+          String(t.examTag || '').toLowerCase().includes(q) ||
+          String(t.description || '').toLowerCase().includes(q)
       );
     }
 
-    // Map to student-safe presentation model (strip any internal admin fields)
-    // Server-computed access state per paper (the browser never decides access).
-    const owned = new Set(await entitledTestSeriesIds(auth.user.id));
     const staffPreview = auth.user.role === 'ADMIN' && hasPermission((auth.user as any).adminRole, 'TEST_SERIES', 'update');
-    const sanitized = list.map((t) => ({
-      id: t.id,
-      title: t.title,
-      examTag: t.examTag,
-      targetYear: t.targetYear,
-      description: t.description,
-      durationMinutes: t.durationMinutes,
-      totalQuestions: t.totalQuestions,
-      totalMarks: t.totalMarks,
-      price: t.price,
-      status: t.status,
-      startDate: t.startDate,
-      endDate: t.endDate,
-      access: (() => {
-        const price = testPaperPrice(t);
-        const purchased = owned.has(Number(t.id));
-        return {
-          isFree: price <= 0,
-          purchased,
-          canStart: price <= 0 || purchased || staffPreview,
-          productKey: price > 0 ? testSeriesProductKey(t.id) : null,
-        };
-      })(),
-    }));
+    const data = await buildStudentTestSeriesList(auth.user as any, list, staffPreview);
 
     return NextResponse.json({
       success: true,
-      data: sanitized,
-      count: sanitized.length,
+      data,
+      count: data.length,
       timestamp: new Date().toISOString(),
     });
   } catch (err: any) {

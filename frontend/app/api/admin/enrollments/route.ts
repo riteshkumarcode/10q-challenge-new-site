@@ -4,6 +4,7 @@ import { requireAdmin } from '@/lib/auth/serverAuth';
 import { AuthDb } from '@/lib/auth/database';
 import { getCommerceDb } from '@/lib/commerce/db';
 import { readCoursesFromDb } from '@/lib/db/courses';
+import { readTestSeriesFromDb } from '@/lib/db/test-series';
 
 export const dynamic = 'force-dynamic';
 
@@ -84,7 +85,9 @@ export async function GET(req: NextRequest) {
       page,
       pageSize,
       totalPages: Math.max(1, Math.ceil(total / pageSize)),
-      filters: { accessStates: ACCESS_STATES, sources: SOURCES, courses: [...courses.values()].map((c: any) => ({ id: String(c.id), title: c.title, isActive: c.isActive !== false, archived: String(c.status || '').toLowerCase() === 'archived' || !!c.archivedAt })) },
+      filters: { accessStates: ACCESS_STATES, sources: SOURCES, courses: [...courses.values()].map((c: any) => ({ id: String(c.id), title: c.title, isActive: c.isActive !== false, archived: String(c.status || '').toLowerCase() === 'archived' || !!c.archivedAt })),
+        // Test series as grantable products ("TS:<id>"); archived series cannot be granted.
+        testSeries: readTestSeriesFromDb().map((t: any) => ({ id: `TS:${t.id}`, title: t.title, status: t.status, independent: !t.courseId, courseTitle: t.courseId ? courses.get(String(t.courseId))?.title ?? null : null, archived: t.status === 'Archived' })) },
     });
   } catch (err) {
     console.error('[Admin Enrollments] list failed:', (err as Error).message);

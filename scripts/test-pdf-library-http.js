@@ -319,10 +319,14 @@ async function step(id, title, fn) {
 
   await step('15d', 'test-series PDFs: paid series needs entitlement (402), granted student can read them', async () => {
     const paper = readStore('test-series').find((t) => t.id === 3);
-    if (Number(paper.price) > 0) {
+    // Final LMS rule: a course-linked series is opened only by its course entitlement (403
+    // COURSE_ENROLMENT_REQUIRED, never sold separately); an independent paid series needs a purchase (402).
+    const linked = paper.courseId !== undefined && paper.courseId !== null && Number(paper.courseId) > 0;
+    if (linked || Number(paper.price) > 0) {
+      const expected = linked ? 403 : 402;
       const r = await S2.req('GET', '/api/student/tests/3/pdfs');
-      assert.strictEqual(r.status, 402, `unentitled: ${r.status}`);
-      assert.strictEqual((await S2.req('GET', `/api/student/tests/3/pdfs/${ctx.tp[0]}`)).status, 402);
+      assert.strictEqual(r.status, expected, `unentitled: ${r.status}`);
+      assert.strictEqual((await S2.req('GET', `/api/student/tests/3/pdfs/${ctx.tp[0]}`)).status, expected);
     }
     const g = await A.req('POST', '/api/admin/enrollments/corrections', { action: 'COMPLIMENTARY_GRANT', userId: student1Id, courseId: 'TS:3', reason: 'PDF library test-series access verification', idempotencyKey: `pdfsuite_ts3_${Date.now()}` });
     assert.ok([200, 201].includes(g.status) || (g.status === 409 && g.json?.code === 'ENROLMENT_EXISTS'), `grant TS:3: ${g.status} ${g.text}`); // 409: granted by an earlier run

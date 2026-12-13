@@ -76,7 +76,8 @@ const PAID = 1, FREE = 6, DRAFT = 901;
   const tf = path.join(store, 'test-series.json');
   const ts = JSON.parse(fs.readFileSync(tf, 'utf8'));
   const p1 = ts.find((p) => p.id === PAID); p1.price = 499; p1.status = 'Published'; delete p1.endDate; delete p1.startDate; delete p1.maxAttempts;
-  const p6 = ts.find((p) => p.id === FREE); p6.price = 0; p6.status = 'Published'; delete p6.endDate; delete p6.startDate;
+  // Final LMS rule: an independent series is free only when marked free explicitly (isFree).
+  const p6 = ts.find((p) => p.id === FREE); p6.price = 0; p6.isFree = true; p6.courseId = null; p6.status = 'Published'; delete p6.endDate; delete p6.startDate;
   ts.push({ ...p1, id: DRAFT, title: 'Draft paid paper', status: 'Draft' });
   fs.writeFileSync(tf, JSON.stringify(ts, null, 2));
 }

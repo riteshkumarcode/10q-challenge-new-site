@@ -3,8 +3,9 @@
 // A PDF is reachable ONLY through a destination the student can already use:
 //   VIDEO        signed in + active settled course enrolment + video Published + video inside the
 //                requested course (same rules as video playback) + assignment exists + PDF Published.
-//   TEST_SERIES  signed in + paper Published + availability window opened + test entitlement (free
-//                paper, purchase or grant — the start route's rule) or an attempt in progress
+//   TEST_SERIES  signed in + paper Published + availability window opened + test-series access (course
+//                enrolment for a course-linked series, purchase / grant, explicit free — the start
+//                route's rule, lib/commerce/test-series-access.ts) or an attempt in progress
 //                + assignment exists + PDF Published.
 // Guessing a document id or file name never grants access: the file is served only by these routes
 // (or the admin preview), never from a public URL.
@@ -55,6 +56,10 @@ export async function checkTestSeriesAttachmentAccess(user: any, paperId: number
   }
   const decision = await decideTestStartAccess(user, paper, hasPermission(user?.adminRole ?? null, 'TEST_SERIES', 'update'));
   if (!decision.allowed && !getActiveAttemptForStudent(user.id, paperId)) {
+    if (decision.code === 'COURSE_ENROLMENT_REQUIRED') {
+      return { ok: false, response: NextResponse.json({ success: false, error: 'COURSE_ENROLMENT_REQUIRED', message: 'This test series is included in a course. Enrol in the course to open its study material.' }, { status: 403 }) };
+    }
+    if (decision.code !== 'PURCHASE_REQUIRED') return deny(403, 'This test series is not available.');
     return { ok: false, response: NextResponse.json({ success: false, error: 'PURCHASE_REQUIRED', message: 'Purchase this test series to open its study material.' }, { status: 402 }) };
   }
   return { ok: true, isStaff: staff };

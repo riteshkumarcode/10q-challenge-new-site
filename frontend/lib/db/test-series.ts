@@ -1,3 +1,4 @@
+import { validateSellingFields } from '../commerce/test-series-rules';
 import fs from 'fs';
 import path from 'path';
 import { readQuestionsFromDb, QuestionRecord } from './questions';
@@ -48,11 +49,16 @@ export interface TestSeriesRecord {
   status: 'Published' | 'Draft' | 'Archived';
   version: number;
   /**
-   * The course this test series belongs to (Course -> many Test Series -> many Questions).
-   * Required for every new or edited series. Legacy series without one are flagged in the admin
-   * panel and must be given a course before they can be saved again.
+   * Optional course this test series belongs to (Course -> many Test Series -> many Questions).
+   * Set: COURSE-LINKED series, opened by an enrolment in that course and never sold separately.
+   * Missing / null: INDEPENDENT series, sold on its own ("TS:<id>") at `price`.
+   * Rules: lib/commerce/test-series-access.ts.
    */
-  courseId?: number;
+  courseId?: number | null;
+  /** Shown in the public catalogue (default true). Never grants or revokes access. */
+  showOnPublicSite?: boolean;
+  /** Independent series only: explicitly free for every signed-in student (price must be 0). */
+  isFree?: boolean;
   /**
    * Ordered question list of the paper (what students sit). Membership is owned by the questions:
    * question.testSeriesId is authoritative and lib/db/question-series.ts keeps this list in sync.
@@ -323,13 +329,21 @@ const isCourseArchived = (c: any) => c?.isActive === false || Boolean(c?.archive
  * non-archived course; an unchanged legacy assignment (e.g. an archived course kept by the data
  * migration) is accepted so the series can still be edited.
  */
+/** True when the administrator chose "Independent Test Series" (no course). */
+export function isIndependentCourseValue(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return true;
+  const s = String(raw).trim().toUpperCase();
+  return s === '' || s === '0' || s === 'NONE' || s === 'INDEPENDENT';
+}
+
 export function validateTestSeriesCourse(
   courseIdRaw: unknown,
-  currentCourseId?: number
-): { ok: true; courseId: number; courseTitle: string } | { ok: false; error: string } {
+  currentCourseId?: number | null
+): { ok: true; courseId: number | null; courseTitle: string | null } | { ok: false; error: string } {
+  if (isIndependentCourseValue(courseIdRaw)) return { ok: true, courseId: null, courseTitle: null };
   const courseId = Number(courseIdRaw);
-  if (courseIdRaw === undefined || courseIdRaw === null || String(courseIdRaw).trim() === '' || !Number.isInteger(courseId) || courseId <= 0) {
-    return { ok: false, error: 'Course is required: every test series must belong to a course.' };
+  if (!Number.isInteger(courseId) || courseId <= 0) {
+    return { ok: false, error: 'Course must be an existing course, or choose "Independent Test Series".' };
   }
   const course = readCoursesFromDb().find((c) => Number(c.id) === courseId);
   if (!course) return { ok: false, error: `Course with ID ${courseId} does not exist.` };
@@ -340,13 +354,13 @@ export function validateTestSeriesCourse(
 }
 
 /** Admin listing row: the series plus its course (identification only). */
-export type AdminTestSeriesRow = TestSeriesRecord & { courseTitle?: string; courseArchived?: boolean; courseMissing: boolean };
+export type AdminTestSeriesRow = TestSeriesRecord & { courseTitle?: string; courseArchived?: boolean; courseMissing: boolean; independent: boolean };
 
 export function withTestSeriesCourse(list: TestSeriesRecord[]): AdminTestSeriesRow[] {
   const courses = new Map(readCoursesFromDb().map((c) => [Number(c.id), c]));
   return list.map((t) => {
     const c = t.courseId ? courses.get(Number(t.courseId)) : undefined;
-    return { ...t, courseTitle: c?.title, courseArchived: c ? isCourseArchived(c) : undefined, courseMissing: !c };
+    return { ...t, courseTitle: c?.title, courseArchived: c ? isCourseArchived(c) : undefined, courseMissing: !!t.courseId && !c, independent: !t.courseId };
   });
 }
 
@@ -631,6 +645,13 @@ export async function createTestSeries(
 
       const courseCheck = validateTestSeriesCourse(data.courseId);
       if (!courseCheck.ok) return { success: false, error: courseCheck.error };
+      const isFree = !courseCheck.courseId && (data as any).isFree === true;
+      const showOnPublicSite = (data as any).showOnPublicSite === undefined ? true : (data as any).showOnPublicSite === true;
+      if ((data as any).showOnPublicSite !== undefined && typeof (data as any).showOnPublicSite !== 'boolean') {
+        return { success: false, error: 'Show on Public Website must be Yes or No.' };
+      }
+      const sellingError = validateSellingFields({ courseId: courseCheck.courseId, price: data.price ?? 0, isFree, status: data.status || 'Published' });
+      if (sellingError) return { success: false, error: sellingError };
 
       // Questions join a series from Question Management (question.testSeriesId), never here.
       if (Array.isArray(data.questionIds) && data.questionIds.length > 0) {
@@ -669,6 +690,8 @@ export async function createTestSeries(
         status,
         version: 1,
         courseId: courseCheck.courseId,
+        showOnPublicSite,
+        isFree,
         questionIds: deduplicatedQuestionIds,
         markingScheme: data.markingScheme || {
           positiveMarks: data.examTag?.toLowerCase().includes('bitsat') ? 3 : 4,
@@ -746,22 +769,23 @@ export async function updateTestSeries(
         };
       }
 
-      // Course: required for every save the administrator makes; internal membership updates of a
-      // legacy series without a course are still allowed so its questions can be moved out of it.
-      let effectiveCourseId = existing.courseId;
-      if (data.courseId !== undefined || !opts.membershipChange) {
+      // Course: optional. A value (even null = "Independent") changes the link; an omitted value keeps
+      // the current one (an unchanged link to a course that was archived later stays valid).
+      let effectiveCourseId: number | null = existing.courseId ? Number(existing.courseId) : null;
+      if (data.courseId !== undefined || (!opts.membershipChange && existing.courseId)) {
         const requestedCourse = data.courseId !== undefined ? data.courseId : existing.courseId;
         const courseCheck = validateTestSeriesCourse(requestedCourse, opts.allowArchivedCourse ? Number(requestedCourse) : existing.courseId);
-        if (!courseCheck.ok) {
-          return {
-            success: false,
-            error: existing.courseId || data.courseId !== undefined
-              ? courseCheck.error
-              : 'This test series has no course yet. Select its course before saving.',
-          };
-        }
+        if (!courseCheck.ok) return { success: false, error: courseCheck.error };
         effectiveCourseId = courseCheck.courseId;
       }
+      if ((data as any).showOnPublicSite !== undefined && typeof (data as any).showOnPublicSite !== 'boolean') {
+        return { success: false, error: 'Show on Public Website must be Yes or No.' };
+      }
+      if ((data as any).isFree !== undefined && typeof (data as any).isFree !== 'boolean') {
+        return { success: false, error: 'Free must be Yes or No.' };
+      }
+      const effectiveIsFree = !effectiveCourseId && ((data as any).isFree !== undefined ? (data as any).isFree === true : existing.isFree === true);
+      const effectiveShow = (data as any).showOnPublicSite !== undefined ? (data as any).showOnPublicSite === true : existing.showOnPublicSite !== false;
 
       const effectiveQuestionIds = newQuestionIds !== undefined ? newQuestionIds : (existing.questionIds || []);
       const newStatus = data.status || existing.status;
@@ -771,6 +795,12 @@ export async function updateTestSeries(
           success: false,
           error: 'Cannot publish a test paper with zero linked questions. Please link questions before publishing.',
         };
+      }
+
+      // Selling rules are checked on administrator saves; internal membership updates never change them.
+      if (!opts.membershipChange) {
+        const sellingError = validateSellingFields({ courseId: effectiveCourseId, price: data.price !== undefined ? data.price : existing.price, isFree: effectiveIsFree, status: newStatus });
+        if (sellingError) return { success: false, error: sellingError };
       }
 
       // Check if student attempts exist for this paper
@@ -824,7 +854,12 @@ export async function updateTestSeries(
         ...existing,
         ...data,
         id: existing.id,
-        courseId: effectiveCourseId,
+        // Selling fields are written only when the record already has them or the administrator set
+        // them, so internal updates (question membership) leave older records byte-for-byte as they were.
+        ...(data.courseId !== undefined || 'courseId' in existing ? { courseId: effectiveCourseId } : {}),
+        ...((data as any).showOnPublicSite !== undefined || 'showOnPublicSite' in existing ? { showOnPublicSite: effectiveShow } : {}),
+        ...((data as any).isFree !== undefined || 'isFree' in existing ? { isFree: effectiveIsFree } : {}),
+        price: data.price !== undefined ? Number(data.price) || 0 : existing.price,
         version: effectiveVersion,
         versions: effectiveVersions,
         questionIds: effectiveQuestionIds,

@@ -124,10 +124,12 @@ async function step(id, title, fn) {
     assert.strictEqual(q.questionType, 'numerical');
   });
 
-  await step('H4', 'create is refused without a test series / for a series without course / unknown series / courseId only', async () => {
+  // Final LMS rule: a series without a course is an Independent series and can hold questions,
+  // so "COMEDK" (independent) is no longer a refusal case here.
+  await step('H4', 'create is refused without a test series / unknown series / courseId only', async () => {
     const before = fs.readFileSync(path.join(storeDir, 'questions.json'), 'utf8');
     const base = { questionType: 'objective', ...jee, questionContent: `HTTP refused ${stamp}`, optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctOption: 'A' };
-    for (const [label, extra, re] of [['none', {}, /Test Series is required/], ['courseId only', { courseId: 2 }, /Test Series is required/], ['COMEDK', { testSeriesId: 4 }, /no course/], ['unknown', { testSeriesId: 99999 }, /does not exist/]]) {
+    for (const [label, extra, re] of [['none', {}, /Test Series is required/], ['courseId only', { courseId: 2 }, /Test Series is required/], ['unknown', { testSeriesId: 99999 }, /does not exist/]]) {
       const r = await A.req('POST', '/api/admin/questions', { ...base, ...extra });
       assert.strictEqual(r.status, 400, `${label}: ${r.status}`);
       assert.match(r.json.error, re, `${label}: ${r.json.error}`);
@@ -149,10 +151,12 @@ async function step(id, title, fn) {
     assert.ok(qs.every((q) => q.testSeriesId === 3), 'series filter applied');
   });
 
-  await step('H6', 'test series creation requires a course; a new JEE series is created as Draft', async () => {
-    const bad = await B.req('POST', '/api/admin/test-series', { title: `No course ${stamp}`, durationMinutes: 60, status: 'Draft' });
+  await step('H6', 'test series course is validated (unknown course / unpriced independent publish refused); a new JEE series is created as Draft', async () => {
+    // Final LMS rule: no course = Independent series; it must have its own price to be published.
+    const bad = await B.req('POST', '/api/admin/test-series', { title: `Unknown course ${stamp}`, durationMinutes: 60, status: 'Draft', courseId: 999999 });
     assert.strictEqual(bad.status, 400);
-    assert.match(bad.json.error, /Course is required/);
+    const unpriced = await B.req('POST', '/api/admin/test-series', { title: `No course ${stamp}`, durationMinutes: 60, status: 'Published', price: 0 });
+    assert.strictEqual(unpriced.status, 400);
     const r = await B.req('POST', '/api/admin/test-series', { title: `HTTP verify JEE series ${stamp}`, durationMinutes: 60, status: 'Draft', courseId: 2, examTag: 'JEE Main' });
     assert.ok([200, 201].includes(r.status), `${r.status} ${r.text.slice(0, 300)}`);
     const s = r.json.testSeries || r.json.data;
@@ -246,12 +250,13 @@ async function step(id, title, fn) {
 
   await step('H14', 'student workflow on a migrated paper: start → answer → submit uses the paper\'s own questions', async () => {
     // Sandbox fixture in THIS disposable environment only (same approach as the Phase 3.19 suite):
-    // paper 2 made free so no purchase is needed; purchase enforcement is covered by its own suite.
+    // paper 2 made a free independent paper so no purchase / course entitlement is needed; access
+    // enforcement is covered by test-test-series-selling-access.js.
     const PAPER = 2;
     const tf = path.join(storeDir, 'test-series.json');
     const ts = JSON.parse(fs.readFileSync(tf, 'utf8'));
     const p = ts.find((x) => x.id === PAPER);
-    p.price = 0; p.status = 'Published'; delete p.startDate; delete p.endDate; delete p.maxAttempts;
+    p.price = 0; p.status = 'Published'; p.courseId = null; p.isFree = true; delete p.startDate; delete p.endDate; delete p.maxAttempts;
     fs.writeFileSync(tf, JSON.stringify(ts, null, 2));
     const paperQs = p.questionIds.map(Number);
     const qsDisk = readStore('questions');

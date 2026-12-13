@@ -126,8 +126,9 @@ const readStore = (f) => JSON.parse(fs.readFileSync(storeFile(f), 'utf8'));
   const numerical = (extra) => ({ questionType: 'numerical', subjectId: 1, chapterId: 5, questionContent: 'Regression numerical: F = 10 N, m = 2 kg. a in m/s^2?', rangeFrom: '5', rangeTo: '5', tolerance: '0.01', explanation: 'a = F/m.', difficulty: 'Medium', ...extra });
 
   let A, B, C;
-  await test('S1 a test series requires an existing course (missing / unknown / archived refused)', async () => {
-    assert.match((await T.createTestSeries({ title: 'No course', durationMinutes: 60, status: 'Draft' }, U)).error, /Course is required/);
+  // Final LMS rule: no course = an Independent series (sold on its own); it needs its own price to be published.
+  await test('S1 test series course rules (unknown / archived refused; no course = independent, priced to publish)', async () => {
+    assert.match((await T.createTestSeries({ title: 'No course published free', durationMinutes: 60, status: 'Published', price: 0 }, U)).error, /needs a price|question/);
     assert.match((await T.createTestSeries({ title: 'Bad course', durationMinutes: 60, status: 'Draft', courseId: 9999 }, U)).error, /does not exist/);
     assert.match((await T.createTestSeries({ title: 'Archived', durationMinutes: 60, status: 'Draft', courseId: 1 }, U)).error, /archived/);
     assert.match((await T.createTestSeries({ title: 'With qs', durationMinutes: 60, status: 'Draft', courseId: 2, questionIds: [1] }, U)).error, /Question Management/);
@@ -153,11 +154,10 @@ const readStore = (f) => JSON.parse(fs.readFileSync(storeFile(f), 'utf8'));
     assert.ok(r.success, r.error); q2 = r.question;
     assert.deepStrictEqual(series(B.id).questionIds, [q2.id]);
   });
-  await test('Q3 refused: no series / unknown series / series without course / archived series (nothing written)', async () => {
+  await test('Q3 refused: no series / unknown series / archived series (nothing written)', async () => {
     const n = qCount();
     assert.match((await R.createQuestionInSeries(objective({}), U)).error, /Test Series is required/);
     assert.match((await R.createQuestionInSeries(objective({ testSeriesId: 98765 }), U)).error, /does not exist/);
-    assert.match((await R.createQuestionInSeries(objective({ testSeriesId: 4 }), U)).error, /has no course/);
     await T.updateTestSeries(C.id, { status: 'Archived' }, U);
     assert.match((await R.createQuestionInSeries(objective({ testSeriesId: C.id }), U)).error, /archived/);
     await T.updateTestSeries(C.id, { status: 'Draft' }, U);
@@ -217,9 +217,11 @@ const readStore = (f) => JSON.parse(fs.readFileSync(storeFile(f), 'utf8'));
     const other = series(C.id).questionIds[0];
     assert.match((await R.setTestSeriesQuestionOrder(B.id, [q1.id, q2.id, other], {}, U)).error, /belongs to test series/);
   });
-  await test('P2 generic test-series edit cannot change the question list; COMEDK must get a course before it can be saved', async () => {
+  await test('P2 generic test-series edit cannot change the question list; independent COMEDK stays editable without a course', async () => {
     assert.match((await T.updateTestSeries(B.id, { questionIds: [q2.id] }, U)).error, /Question Management/);
-    assert.match((await T.updateTestSeries(4, { title: 'COMEDK renamed' }, U)).error, /no course yet/);
+    const comedk = await T.updateTestSeries(4, { title: 'COMEDK renamed' }, U);
+    assert.ok(comedk.success, comedk.error);
+    assert.ok(!('courseId' in series(4)), 'independent series record not given a course field by an edit');
     const ok = await T.updateTestSeries(B.id, { title: 'QS Chemistry Practice (edited)' }, U);
     assert.ok(ok.success, ok.error);
     assert.deepStrictEqual(series(B.id).questionIds, [q1.id, q2.id], 'list unchanged by a normal edit');

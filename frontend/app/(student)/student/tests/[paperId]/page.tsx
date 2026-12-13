@@ -34,7 +34,18 @@ interface TestPaperDetail {
   price: number;
   status: string;
   createdAt: string;
-  access?: { isFree: boolean; purchased: boolean; canStart: boolean; productKey: string | null };
+  access?: {
+    isFree: boolean;
+    purchased: boolean;
+    canStart: boolean;
+    productKey: string | null;
+    basis?: string | null;
+    code?: string | null;
+    purchasable?: boolean;
+    courseId?: number | null;
+    courseTitle?: string | null;
+    courseSlug?: string | null;
+  };
 }
 
 interface TestPaperDetailPageProps {
@@ -352,10 +363,25 @@ export default function TestPaperDetailPage({ params }: TestPaperDetailPageProps
           </Link>
 
           {testPaper.access && !testPaper.access.canStart ? (
-            <div className="sm:w-72 space-y-2">
-              <p className="text-xs font-bold text-[#17152A]">This is a paid test series (₹{Number(testPaper.price).toLocaleString('en-IN')}). Purchase it to start an attempt.</p>
-              <BuyTestSeriesButton paperId={testPaper.id} title={testPaper.title} price={Number(testPaper.price) || 0} examTag={testPaper.examTag} />
-            </div>
+            testPaper.access.code === 'COURSE_ENROLMENT_REQUIRED' ? (
+              <div className="sm:w-72 space-y-2">
+                <p className="text-xs font-bold text-[#17152A]">
+                  This test series is included in {testPaper.access.courseTitle ? `the course "${testPaper.access.courseTitle}"` : 'a course'}. Enrol in the course to start it; it is not sold separately.
+                </p>
+                {testPaper.access.courseSlug && (
+                  <Link href={`/courses/${testPaper.access.courseSlug}`} className="block text-center px-5 py-2.5 rounded-xl bg-[#3F328A] hover:bg-[#2A2356] text-white text-xs font-bold">
+                    View the course
+                  </Link>
+                )}
+              </div>
+            ) : testPaper.access.purchasable ? (
+              <div className="sm:w-72 space-y-2">
+                <p className="text-xs font-bold text-[#17152A]">This is a paid test series (₹{Number(testPaper.price).toLocaleString('en-IN')}). Purchase it to start an attempt.</p>
+                <BuyTestSeriesButton paperId={testPaper.id} title={testPaper.title} price={Number(testPaper.price) || 0} examTag={testPaper.examTag} />
+              </div>
+            ) : (
+              <p className="sm:w-72 text-xs font-bold text-[#17152A]">This test series is not available to your account.</p>
+            )
           ) : (
           <button
             onClick={handleStartAttempt}

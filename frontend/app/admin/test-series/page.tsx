@@ -22,6 +22,7 @@ import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
 import { UploadCloud, Library, Paperclip } from 'lucide-react';
 import BulkPdfUploadAssign from '@/components/admin/pdf-library/BulkPdfUploadAssign';
+import TestSeriesAccessPanel from '@/components/admin/TestSeriesAccessPanel';
 
 interface TestSeriesItem {
   id: number;
@@ -36,11 +37,18 @@ interface TestSeriesItem {
   status: 'Published' | 'Draft' | 'Archived';
   createdAt: string;
   // Course -> many Test Series -> many Questions
-  courseId?: number;
+  courseId?: number | null;
   courseTitle?: string;
   courseArchived?: boolean;
   courseMissing?: boolean;
+  independent?: boolean;
+  showOnPublicSite?: boolean;
+  isFree?: boolean;
+  instructions?: string[] | string;
 }
+
+const INDEPENDENT = 'INDEPENDENT';
+const instructionsText = (v: string[] | string | undefined) => (Array.isArray(v) ? v.join('\n') : v || '');
 
 interface CourseOption {
   id: number;
@@ -61,6 +69,9 @@ export default function AdminTestSeriesPage() {
   const [editingTest, setEditingTest] = useState<TestSeriesItem | null>(null);
   const [formData, setFormData] = useState({
     courseId: '',
+    showOnPublicSite: true,
+    isFree: false,
+    instructions: '',
     title: '',
     examTag: 'BITSAT',
     targetYear: 2026,
@@ -73,6 +84,9 @@ export default function AdminTestSeriesPage() {
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Student access panel
+  const [accessFor, setAccessFor] = useState<TestSeriesItem | null>(null);
 
   // Delete State
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
@@ -117,6 +131,9 @@ export default function AdminTestSeriesPage() {
     setEditingTest(null);
     setFormData({
       courseId: '',
+      showOnPublicSite: true,
+      isFree: false,
+      instructions: '',
       title: '',
       examTag: 'BITSAT',
       targetYear: 2026,
@@ -135,7 +152,10 @@ export default function AdminTestSeriesPage() {
   const openEditModal = (t: TestSeriesItem) => {
     setEditingTest(t);
     setFormData({
-      courseId: t.courseId && !t.courseMissing ? String(t.courseId) : '',
+      courseId: t.courseId && !t.courseMissing ? String(t.courseId) : t.courseId ? '' : INDEPENDENT,
+      showOnPublicSite: t.showOnPublicSite !== false,
+      isFree: t.isFree === true,
+      instructions: instructionsText(t.instructions),
       title: t.title,
       examTag: t.examTag,
       targetYear: t.targetYear || 2026,
@@ -159,7 +179,12 @@ export default function AdminTestSeriesPage() {
       return;
     }
     if (!formData.courseId) {
-      setFormError('Course is required: every test series belongs to a course.');
+      setFormError('Choose the course this test series belongs to, or "Independent Test Series" to sell it on its own.');
+      return;
+    }
+    const independent = formData.courseId === INDEPENDENT;
+    if (independent && formData.status === 'Published' && !(formData.price > 0) && !formData.isFree) {
+      setFormError('An independent test series needs a price before it can be published, or tick "Free for every signed-in student".');
       return;
     }
 
@@ -171,7 +196,13 @@ export default function AdminTestSeriesPage() {
       const res = await apiClient(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...formData, courseId: Number(formData.courseId) }),
+        body: JSON.stringify({
+          ...formData,
+          courseId: independent ? null : Number(formData.courseId),
+          isFree: independent ? formData.isFree : false,
+          price: independent ? (formData.isFree ? 0 : formData.price) : formData.price,
+          instructions: formData.instructions.split('\n').map((l) => l.trim()).filter(Boolean),
+        }),
       });
 
       const json = await res.json();
@@ -361,7 +392,11 @@ export default function AdminTestSeriesPage() {
                     <td className="py-3.5 px-4 text-xs">
                       {t.courseMissing ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-                          <AlertCircle className="h-3 w-3" /> No course — edit to assign
+                          <AlertCircle className="h-3 w-3" /> Course #{t.courseId} missing — edit to fix
+                        </span>
+                      ) : !t.courseId ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 font-semibold">
+                          Independent
                         </span>
                       ) : (
                         <span className="font-semibold text-purple-700">
@@ -382,7 +417,15 @@ export default function AdminTestSeriesPage() {
                       </div>
                     </td>
                     <td className="py-3.5 px-4 font-semibold text-xs text-gray-900">
-                      {t.price > 0 ? `₹${t.price}` : <span className="text-emerald-700">Free</span>}
+                      {t.courseId ? (
+                        <span className="text-gray-500 font-normal">Via course</span>
+                      ) : t.price > 0 ? (
+                        `₹${t.price}`
+                      ) : t.isFree ? (
+                        <span className="text-emerald-700">Free</span>
+                      ) : (
+                        <span className="text-amber-700">No price set</span>
+                      )}
                     </td>
                     <td className="py-3.5 px-4">
                       <span
@@ -395,6 +438,14 @@ export default function AdminTestSeriesPage() {
                         {t.status === 'Published' ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
                         {t.status}
                       </span>
+                      <span
+                        className={`mt-1 block w-fit px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                          t.showOnPublicSite === false ? 'bg-gray-50 text-gray-600 border-gray-200' : 'bg-sky-50 text-sky-700 border-sky-200'
+                        }`}
+                        title="Show on Public Website"
+                      >
+                        {t.showOnPublicSite === false ? 'Hidden publicly' : 'Public'}
+                      </span>
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
@@ -406,6 +457,13 @@ export default function AdminTestSeriesPage() {
                           <ListOrdered className="w-3.5 h-3.5" />
                           <span>Questions</span>
                         </Link>
+                        <button
+                          onClick={() => setAccessFor(t)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-sky-50 text-sky-700 hover:bg-sky-100 transition-colors"
+                          title="Student access, purchases and attempts"
+                        >
+                          <span>Access</span>
+                        </button>
                         <button
                           onClick={() => openEditModal(t)}
                           className="p-1.5 rounded-md text-gray-500 hover:text-indigo-600 hover:bg-gray-100 transition-colors"
@@ -456,7 +514,7 @@ export default function AdminTestSeriesPage() {
 
               <div>
                 <label htmlFor="test-series-course" className="block text-xs font-semibold text-gray-700 mb-1">
-                  Course <span className="text-red-500">*</span>
+                  Course Association <span className="text-red-500">*</span>
                 </label>
                 <select
                   id="test-series-course"
@@ -465,7 +523,8 @@ export default function AdminTestSeriesPage() {
                   required
                   className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
-                  <option value="">Select the course this test series belongs to</option>
+                  <option value="">Select a course, or Independent</option>
+                  <option value={INDEPENDENT}>Independent Test Series (no course, sold separately)</option>
                   {courses
                     .filter((c) => (c.isActive !== false && !c.archivedAt) || String(c.id) === formData.courseId || c.id === editingTest?.courseId)
                     .map((c) => (
@@ -475,7 +534,29 @@ export default function AdminTestSeriesPage() {
                       </option>
                     ))}
                 </select>
+                <p className="text-[11px] text-gray-500 mt-1">
+                  {formData.courseId === INDEPENDENT
+                    ? 'Independent: sold on its own at the price below. Only students who buy it (or are granted it) get access.'
+                    : formData.courseId
+                    ? 'Linked: every student with access to this course gets this test series automatically (when Published). It is not sold separately.'
+                    : 'Linking to a course includes the series in that course; Independent sells it on its own.'}
+                </p>
               </div>
+
+              <fieldset>
+                <legend className="block text-xs font-semibold text-gray-700 mb-1">Show on Public Website</legend>
+                <div className="flex items-center gap-4 text-sm">
+                  <label className="inline-flex items-center gap-1.5">
+                    <input type="radio" name="showOnPublicSite" checked={formData.showOnPublicSite} onChange={() => setFormData({ ...formData, showOnPublicSite: true })} /> Yes
+                  </label>
+                  <label className="inline-flex items-center gap-1.5">
+                    <input type="radio" name="showOnPublicSite" checked={!formData.showOnPublicSite} onChange={() => setFormData({ ...formData, showOnPublicSite: false })} /> No
+                  </label>
+                </div>
+                <p className="text-[11px] text-gray-500 mt-1">
+                  Only controls the public Test Series catalogue{formData.courseId === INDEPENDENT ? ' and whether it can be bought there' : ''}. It never gives or removes access: students who already have access keep it when the series is hidden.
+                </p>
+              </fieldset>
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
@@ -561,18 +642,33 @@ export default function AdminTestSeriesPage() {
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
-                    Standalone Price (₹)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={formData.price}
-                    onChange={(e) => setFormData({ ...formData, price: Number(e.target.value) || 0 })}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
+                {formData.courseId === INDEPENDENT ? (
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">
+                      Standalone Price (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={formData.isFree ? 0 : formData.price}
+                      disabled={formData.isFree}
+                      onChange={(e) => setFormData({ ...formData, price: Number(e.target.value) || 0 })}
+                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-gray-50"
+                    />
+                    <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-gray-600">
+                      <input type="checkbox" checked={formData.isFree} onChange={(e) => setFormData({ ...formData, isFree: e.target.checked })} />
+                      Free for every signed-in student
+                    </label>
+                  </div>
+                ) : (
+                  <div>
+                    <span className="block text-xs font-semibold text-gray-700 mb-1">Price</span>
+                    <p className="px-3 py-2 border border-dashed border-gray-200 rounded-lg text-xs text-gray-500">
+                      {formData.courseId ? 'Included in the course price (not sold separately).' : 'Choose the course association first.'}
+                    </p>
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">
                     Publication Status
@@ -599,6 +695,19 @@ export default function AdminTestSeriesPage() {
                   onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                   className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   placeholder="Exam pattern highlights, bonus question instructions, etc."
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Instructions <span className="font-normal text-gray-400">(one per line, shown before the test starts)</span>
+                </label>
+                <textarea
+                  rows={3}
+                  value={formData.instructions}
+                  onChange={(e) => setFormData({ ...formData, instructions: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  placeholder={'Each correct answer: +3 marks\nEach wrong answer: -1 mark'}
                 />
               </div>
 
@@ -656,6 +765,7 @@ export default function AdminTestSeriesPage() {
           </div>
         </div>
       )}
+      {accessFor && <TestSeriesAccessPanel seriesId={accessFor.id} title={accessFor.title} onClose={() => setAccessFor(null)} />}
       {pdfModalOpen && (
         <BulkPdfUploadAssign
           targetType="TEST_SERIES"

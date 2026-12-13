@@ -82,6 +82,20 @@ export async function POST(
     // the student was entitled or before enforcement); it is returned by the idempotent create below.
     const resumable = !access.allowed && !!getActiveAttemptForStudent(auth.user.id, paperId);
     if (!access.allowed && !resumable) {
+      if (access.code === 'COURSE_ENROLMENT_REQUIRED') {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'COURSE_ENROLMENT_REQUIRED',
+            message: 'This test series is included in a course. Enrol in the course to start an attempt.',
+            courseId: access.courseId,
+          },
+          { status: 403 }
+        );
+      }
+      if (access.code === 'NOT_AVAILABLE' || access.code === 'NOT_PUBLISHED') {
+        return NextResponse.json({ success: false, error: 'NOT_AVAILABLE', message: 'This test series is not available.' }, { status: 403 });
+      }
       return NextResponse.json(
         {
           success: false,

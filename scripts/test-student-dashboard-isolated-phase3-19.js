@@ -60,7 +60,7 @@ const FREE = 1;
 {
   const tf = path.join(store, 'test-series.json');
   const ts = JSON.parse(fs.readFileSync(tf, 'utf8'));
-  const p = ts.find((x) => x.id === FREE); p.price = 0; p.status = 'Published'; delete p.endDate; delete p.startDate; delete p.maxAttempts;
+  const p = ts.find((x) => x.id === FREE); p.price = 0; p.isFree = true; p.courseId = null; p.status = 'Published'; delete p.endDate; delete p.startDate; delete p.maxAttempts;
   fs.writeFileSync(tf, JSON.stringify(ts, null, 2));
 }
 

@@ -25,6 +25,7 @@ import { readTestSeriesFromDb, type TestSeriesRecord } from '@/lib/db/test-serie
 import { readBlogsFromDb, getCategories, getAuthors } from '@/lib/db/blogs';
 import { readPlatformSettings } from '@/lib/db/settings';
 import { PricingEngine } from '@/lib/commerce/pricing';
+import { isPubliclyListed, isStandalonePurchasable, linkedCourseId, saleModelOf } from '@/lib/commerce/test-series-rules';
 import { sanitizeHtml } from '@/lib/content/security';
 import { slugify } from './format';
 
@@ -381,6 +382,10 @@ export interface PublicTestSeries {
   sections: Array<{ name: string; questionCount: number | null }>;
   price: number | null;
   isFree: boolean;
+  /** Course-linked series: included with this course (bought through the course, never separately). */
+  includedInCourse: { id: number; title: string; slug: string | null } | null;
+  /** Independent paid series that can be bought on its own right now. */
+  purchasable: boolean;
 }
 
 export function testSeriesSlug(t: { id: number; title: string }): string {
@@ -396,7 +401,16 @@ function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>): PublicTe
         }))
         .filter((s: any) => s.name)
     : [];
-  const price = Number.isFinite(Number(t.price)) ? Number(t.price) : null;
+  const courseId = linkedCourseId(t);
+  let includedInCourse: PublicTestSeries['includedInCourse'] = null;
+  if (courseId) {
+    // Course name for display; the link is given only when the course itself is publicly available.
+    const c = getCourseBySlugOrId(String(courseId), { includeInactive: true }) as any;
+    const pub = getCourseBySlugOrId(String(courseId), false) as any;
+    includedInCourse = { id: courseId, title: String(c?.title || `Course #${courseId}`), slug: pub?.slug ? String(pub.slug) : null };
+  }
+  const saleModel = saleModelOf(t);
+  const price = courseId ? null : saleModel === 'FREE' ? 0 : Number.isFinite(Number(t.price)) ? Number(t.price) : null;
   return {
     id: Number(t.id),
     slug: testSeriesSlug({ id: Number(t.id), title: String(t.title) }),
@@ -409,13 +423,16 @@ function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>): PublicTe
     totalMarks: Number(t.totalMarks) > 0 ? Number(t.totalMarks) : null,
     sections,
     price,
-    isFree: price === 0,
+    isFree: saleModel === 'FREE',
+    includedInCourse,
+    purchasable: isStandalonePurchasable(t),
   };
 }
 
 export function listPublicTestSeries(options?: { exam?: string }): PublicTestSeries[] {
   try {
-    let list = readTestSeriesFromDb().filter((t) => t.status === 'Published').map((t) => toPublicTestSeries(t as any));
+    // Published AND "Show on Public Website" (hidden series never appear publicly, even by direct URL).
+    let list = readTestSeriesFromDb().filter((t) => isPubliclyListed(t)).map((t) => toPublicTestSeries(t as any));
     if (options?.exam) {
       const want = options.exam.toLowerCase();
       list = list.filter((t) => {

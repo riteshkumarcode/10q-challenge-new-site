@@ -44,6 +44,7 @@ import { VimeoPlayer, UniversalVideoPlayer } from '@/components/student/VimeoPla
 import { SecurePdfViewer } from '@/components/classroom/SecurePdfViewer';
 import { DoubtModal } from '@/components/student/DoubtModal';
 import { NoteModal } from '@/components/student/NoteModal';
+import { CourseTestSeriesPanel } from '@/components/student/CourseTestSeriesPanel';
 
 interface ClassroomPageProps {
   params: Promise<{ id?: string; courseId?: string }>;
@@ -991,6 +992,9 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
           </div>
         </div>
       </div>
+
+      {/* Test series included with this course (server-authorised list) */}
+      <CourseTestSeriesPanel courseId={courseId} />
 
       {/* 2. SUBJECT SELECTOR TABS */}
       {subjects.length > 0 && (

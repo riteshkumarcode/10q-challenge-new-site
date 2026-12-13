@@ -143,7 +143,11 @@ export async function grantComplimentary(actor: Actor, input: { userId: unknown;
     ? testSeriesCatalogueEntry(parsedKey.id)
     : (readCoursesFromDb() as any[]).find((c) => String(c.id) === courseId);
   if (!course) return fail(404, 'COURSE_NOT_FOUND', 'Course not found.');
-  if (course.isActive === false || String(course.status || '').toLowerCase() === 'archived') return fail(409, 'COURSE_NOT_ACTIVE', 'Complimentary access cannot be granted to an inactive or archived course.');
+  // Test series: any series that is not Archived may be granted individually (hidden, course-linked or
+  // not yet on sale); courses keep the original rule (active, not archived).
+  if (parsedKey?.type === 'TEST_SERIES' ? !course.grantable : (course.isActive === false || String(course.status || '').toLowerCase() === 'archived')) {
+    return fail(409, 'COURSE_NOT_ACTIVE', parsedKey?.type === 'TEST_SERIES' ? 'Complimentary access cannot be granted to an archived test series.' : 'Complimentary access cannot be granted to an inactive or archived course.');
+  }
 
   return runCorrection(key, fp, async (tx) => {
     const existing = (await tx.query("SELECT id, access_state, enrollment_source FROM commerce.enrollments WHERE user_id = $1 AND course_id = $2 ORDER BY (access_state <> 'REVOKED') DESC, enrolled_at DESC FOR UPDATE", [userId, courseId])).rows[0];
@@ -189,7 +193,7 @@ export async function grantTestEnrolment(actor: Actor, input: { userId: unknown;
     : (readCoursesFromDb() as any[]).find((c) => String(c.id) === courseId);
   if (!course) return fail(404, 'COURSE_NOT_FOUND', 'Course not found.');
   const archived = parsedKey?.type === 'TEST_SERIES'
-    ? String(course.status || '').toLowerCase() === 'archived'
+    ? !course.grantable
     : (String(course.status || '').toLowerCase() === 'archived' || !!course.archivedAt);
   if (archived) return fail(409, 'COURSE_ARCHIVED', 'Test access cannot be given to an archived course or test series.');
 
