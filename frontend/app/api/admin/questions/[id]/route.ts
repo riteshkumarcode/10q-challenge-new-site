@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getQuestionById, updateQuestion, deleteQuestion, getQuestionDependencies } from '@/lib/db/questions';
+import { getQuestionById, deleteQuestion, getQuestionDependencies } from '@/lib/db/questions';
+import { updateQuestionWithSeries } from '@/lib/db/question-series';
 import { requireAdmin } from '@/lib/auth/serverAuth';
 import { withAudit } from '@/lib/admin/with-audit';
 import { auditLoaders } from '@/lib/admin/audit-loaders';
@@ -58,7 +59,7 @@ async function PUT_handler(
     const body = await req.json();
     const adminUser = `${auth.user.fullName} (${auth.user.email})`;
 
-    const result = await updateQuestion(questionId, body, adminUser);
+    const result = await updateQuestionWithSeries(questionId, body, adminUser);
 
     if (!result.success) {
       return NextResponse.json({ success: false, error: result.error }, { status: 400 });

@@ -29,6 +29,9 @@ import {
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { UniversalVideoPlayer } from '@/components/classroom/UniversalVideoPlayer';
 import { apiClient } from '@/lib/apiClient';
+import Link from 'next/link';
+import { UploadCloud, Library, Paperclip } from 'lucide-react';
+import BulkPdfUploadAssign from '@/components/admin/pdf-library/BulkPdfUploadAssign';
 
 interface VideoItem {
   id: number;
@@ -126,9 +129,21 @@ export default function AdminVideosPage() {
   // Toast / Feedback
   const [successFeedback, setSuccessFeedback] = useState<string | null>(null);
 
+  // Bulk PDF upload / assignment (PDF Library) — server-persisted, counts per video.
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [pdfCounts, setPdfCounts] = useState<Record<number, number>>({});
+  const fetchPdfCounts = async () => {
+    try {
+      const r = await apiClient('/api/admin/pdf-library/assignments?targetType=VIDEO', { cache: 'no-store' });
+      const j = await r.json();
+      if (r.ok && j.success) setPdfCounts(j.data || {});
+    } catch {}
+  };
+
   // Fetch initial data
   const fetchData = async () => {
     setIsLoading(true);
+    fetchPdfCounts();
     try {
       const [vidsRes, coursesRes, subsRes, chapsRes, topsRes] = await Promise.all([
         apiClient('/api/admin/videos'),
@@ -409,6 +424,20 @@ export default function AdminVideosPage() {
             <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
           </button>
+          <Link
+            href="/admin/pdf-library"
+            className="inline-flex items-center space-x-2 px-3 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
+          >
+            <Library className="w-4 h-4" />
+            <span>PDF Library</span>
+          </Link>
+          <button
+            onClick={() => setPdfModalOpen(true)}
+            className="inline-flex items-center space-x-2 px-4 py-2.5 text-sm font-semibold text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-xl transition"
+          >
+            <UploadCloud className="w-4 h-4" />
+            <span>Upload PDFs</span>
+          </button>
           <button
             onClick={openCreateModal}
             className="inline-flex items-center space-x-2 px-4 py-2.5 text-sm font-semibold text-white bg-purple-600 hover:bg-purple-700 rounded-xl shadow-md transition"
@@ -584,6 +613,11 @@ export default function AdminVideosPage() {
                         <div className="text-[11px] text-slate-400 font-mono mt-1">
                           ID: {vid.providerVideoId || vid.vimeoVideoId}
                         </div>
+                        {(pdfCounts[vid.id] || 0) > 0 && (
+                          <Link href="/admin/pdf-library" className="mt-1 inline-flex items-center gap-1 text-[11px] text-purple-700 hover:underline">
+                            <Paperclip className="w-3 h-3" /> {pdfCounts[vid.id]} PDF{pdfCounts[vid.id] === 1 ? '' : 's'}
+                          </Link>
+                        )}
                       </div>
                     </td>
                     <td className="px-5 py-4">
@@ -1122,6 +1156,19 @@ export default function AdminVideosPage() {
             </div>
           </div>
         </div>
+      )}
+      {pdfModalOpen && (
+        <BulkPdfUploadAssign
+          targetType="VIDEO"
+          destinations={videos.map((v) => ({
+            id: v.id, title: v.title, status: v.status,
+            courseId: v.courseId ?? null, courseTitle: v.courseTitle ?? null,
+            subjectId: v.subjectId ?? null, subjectName: v.subject, chapterId: v.chapterId ?? null, chapterName: v.chapter,
+          }))}
+          hierarchy={{ courses, subjects, chapters }}
+          onClose={() => { setPdfModalOpen(false); fetchPdfCounts(); }}
+          onChanged={fetchPdfCounts}
+        />
       )}
     </div>
   );

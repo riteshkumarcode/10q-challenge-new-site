@@ -6,6 +6,7 @@ import { resolveContentCourseId } from '@/lib/learning/content-binding';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { readVideosFromDb } from '@/lib/db/videos';
 import { getCommerceDb } from '@/lib/commerce/db';
+import { publicAttachmentList } from '@/lib/db/pdf-library';
 
 export const dynamic = 'force-dynamic';
 
@@ -151,6 +152,11 @@ export async function GET(
       durationMinutes: Number(video.durationMinutes || 0),
       isFreePreview: Boolean(video.isFreePreview),
       displayOrder: Number(video.displayOrder || 1),
+      // PDFs assigned to this video (PDF Library); streamed only through the access-checked route.
+      attachments: publicAttachmentList('VIDEO', Number(video.id)).map((a) => ({
+        ...a,
+        streamUrl: `/api/student/classroom/${courseId}/video/${video.id}/pdf/${a.id}`,
+      })),
       status: videoStatus,
       completedAt,
       lastActivityAt,

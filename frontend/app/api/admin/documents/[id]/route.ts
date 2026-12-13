@@ -112,7 +112,7 @@ async function PUT_handler(
 
         if (file.size > MAX_PDF_UPLOAD_SIZE) {
           return NextResponse.json(
-            { success: false, error: `File size (${(file.size / (1024 * 1024)).toFixed(1)}MB) exceeds maximum limit of 25MB.` },
+            { success: false, error: `File size (${(file.size / (1024 * 1024)).toFixed(1)}MB) exceeds maximum limit of ${Math.round(MAX_PDF_UPLOAD_SIZE / (1024 * 1024))}MB.` },
             { status: 400 }
           );
         }

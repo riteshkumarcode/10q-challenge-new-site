@@ -123,7 +123,10 @@ const REGISTRY: Record<RecyclableType, {
     label: (r) => `Question #${r.id}: ${str(r.questionContent).replace(/<[^>]*>/g, ' ').slice(0, 80)}`,
     validate: (r, all) => {
       // Same hierarchy and type rules as creating a question.
-      const built = buildValidatedQuestion(r as any, all, 'restore', new Date().toISOString());
+      // A restored question comes back WITHOUT a test series (it was unlinked before deletion); the
+      // admin listing flags it and the next edit must select its test series.
+      if (r.testSeriesId) return 'This question still names a test series; restore is only possible for unlinked questions.';
+      const built = buildValidatedQuestion(r as any, all, 'restore', new Date().toISOString(), { requireSeries: false });
       return built.success ? null : built.error;
     },
   },
@@ -133,7 +136,10 @@ const REGISTRY: Record<RecyclableType, {
     validate: (r) => {
       const ids = new Set(readQuestionsFromDb().map((q) => Number(q.id)));
       const missing = (Array.isArray(r.questionIds) ? r.questionIds : []).map(Number).filter((q: number) => !ids.has(q));
-      return missing.length ? `It references question(s) that no longer exist: #${missing.slice(0, 10).join(', #')}. Restore those questions first.` : null;
+      if (missing.length) return `It references question(s) that no longer exist: #${missing.slice(0, 10).join(', #')}. Restore those questions first.`;
+      // One test series per question: never re-link questions that now belong to another series.
+      const owned = readQuestionsFromDb().filter((q) => (Array.isArray(r.questionIds) ? r.questionIds.map(Number) : []).includes(Number(q.id)) && q.testSeriesId && Number(q.testSeriesId) !== Number(r.id));
+      return owned.length ? `Question(s) #${owned.slice(0, 10).map((q) => q.id).join(', #')} now belong to another test series; restoring would link them twice.` : null;
     },
   },
   video: {

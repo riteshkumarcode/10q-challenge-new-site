@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { setTestSeriesQuestionOrder } from '@/lib/db/question-series';
 import {
   getTestSeriesById,
-  updateTestSeries,
   calculateTestPaperMetrics,
   TestSeriesRecord,
   MarkingSchemeConfig,
@@ -59,7 +59,8 @@ export async function GET(
   const allTopics = readTopicsFromDb().filter((t) => t.isActive !== false);
 
   const courseMap = new Map<number, string>();
-  allCourses.forEach((c) => courseMap.set(Number(c.id), c.title));
+  // All courses (archived included): a paper's course must still be named in the admin screen.
+  readCoursesFromDb().forEach((c) => courseMap.set(Number(c.id), c.title));
 
   const subjectMap = new Map<number, string>();
   allSubjects.forEach((s) => subjectMap.set(Number(s.id), s.subjectName));
@@ -85,7 +86,7 @@ export async function GET(
       linkedIdSet.add(Number(qId));
       linkedQuestions.push({
         ...q,
-        courseName: q.courseId ? courseMap.get(Number(q.courseId)) : undefined,
+        courseName: paper.courseId ? courseMap.get(Number(paper.courseId)) : undefined,
         subjectName: subjectMap.get(Number(q.subjectId)) || `Subject #${q.subjectId}`,
         chapterName: chapterMap.get(Number(q.chapterId)) || `Chapter #${q.chapterId}`,
         topicName: q.topicId ? topicMap.get(Number(q.topicId)) : undefined,
@@ -93,23 +94,19 @@ export async function GET(
     }
   }
 
-  // Filter available questions (active and not already linked)
+  // Available = active questions that belong to NO test series yet. A question that belongs to another
+  // series is moved from Question Management (one test series per question).
   let availableQuestions: EnrichedQuestion[] = allQuestions
-    .filter((q) => q.isActive !== false)
+    .filter((q) => q.isActive !== false && !q.testSeriesId && !linkedIdSet.has(Number(q.id)))
     .map((q) => ({
       ...q,
-      courseName: q.courseId ? courseMap.get(Number(q.courseId)) : undefined,
+      courseName: undefined,
       subjectName: subjectMap.get(Number(q.subjectId)) || `Subject #${q.subjectId}`,
       chapterName: chapterMap.get(Number(q.chapterId)) || `Chapter #${q.chapterId}`,
       topicName: q.topicId ? topicMap.get(Number(q.topicId)) : undefined,
     }));
 
-  if (courseIdParam && courseIdParam !== 'ALL') {
-    const cId = Number(courseIdParam);
-    if (!isNaN(cId)) {
-      availableQuestions = availableQuestions.filter((q) => Number(q.courseId) === cId);
-    }
-  }
+  void courseIdParam; // course is derived from the paper; unassigned questions have none
 
   if (subjectIdParam && subjectIdParam !== 'ALL') {
     const sId = Number(subjectIdParam);
@@ -171,6 +168,8 @@ export async function GET(
         totalMarks: metrics.totalMarks,
         price: paper.price,
         status: paper.status,
+        courseId: paper.courseId,
+        courseTitle: paper.courseId ? courseMap.get(Number(paper.courseId)) : undefined,
         version: paper.version || 1,
         markingScheme: paper.markingScheme || { positiveMarks: 3, negativeMarks: 1 },
         sections: paper.sections || [],
@@ -288,9 +287,10 @@ async function PUT_handler(
     };
   }
 
-  const result = await updateTestSeries(paperId, updateData, adminUser);
+  // One test series per question: only reorder this paper's own questions or adopt unassigned ones.
+  const result = await setTestSeriesQuestionOrder(paperId, cleanIds, { markingScheme: updateData.markingScheme, sections: updateData.sections }, adminUser);
 
-  if (!result.success || !result.testSeries) {
+  if (!result.success) {
     return NextResponse.json(
       { success: false, error: result.error || 'Failed to update test series questions.' },
       { status: 400 }

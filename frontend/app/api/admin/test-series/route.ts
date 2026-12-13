@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAdminTestSeries, createTestSeries } from '@/lib/db/test-series';
+import { getAdminTestSeries, createTestSeries, withTestSeriesCourse } from '@/lib/db/test-series';
 import { requireAdmin } from '@/lib/auth/serverAuth';
 import { withAudit } from '@/lib/admin/with-audit';
 import { auditLoaders } from '@/lib/admin/audit-loaders';
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
     const search = searchParams.get('search') || undefined;
     const exam = searchParams.get('exam') || undefined;
 
-    const list = getAdminTestSeries(search, exam);
+    const list = withTestSeriesCourse(getAdminTestSeries(search, exam));
     return NextResponse.json({ success: true, data: list, count: list.length });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });

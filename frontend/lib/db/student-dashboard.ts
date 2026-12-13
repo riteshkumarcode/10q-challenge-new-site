@@ -303,7 +303,8 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
 
   // 3. Aggregate Course Progress using LearningProgressService
   const allVideos = readVideosFromDb().filter((v) => v.status === 'Published');
-  const allDocuments = readDocumentsFromDb().filter((d) => d.status === 'Published');
+  // PDF Library uploads (libraryOnly) belong to no course chapter: never counted in course progress.
+  const allDocuments = readDocumentsFromDb().filter((d) => d.status === 'Published' && !d.libraryOnly);
   const allChapters = readChaptersFromDb();
 
   const getCourseIdForVideo = (video: any): number => {

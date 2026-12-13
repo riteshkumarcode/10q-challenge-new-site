@@ -79,7 +79,7 @@ export async function learningAnalytics() {
     return { videoId: Number(v.id), title: v.title, courseId, durationMinutes: Number(v.durationMinutes || 0) || null, eligibleLearners: eligible, started, completed, completionRateOfStarted: pct(completed, started), reachOfEligible: pct(started, eligible) };
   });
 
-  const documents = (readDocumentsFromDb() as any[]).filter((d) => !d.status || d.status === 'Published');
+  const documents = (readDocumentsFromDb() as any[]).filter((d) => (!d.status || d.status === 'Published') && !d.libraryOnly);
   const docRows = documents.map((d) => {
     const rows = progress.filter((p: any) => p.content_type === 'PDF' && (String(p.content_identifier) === String(d.id) || String(p.content_identifier) === String(d.fileUrl)));
     return { documentId: Number(d.id), title: d.title, courseId: resolveContentCourseId(d), opened: new Set(rows.map((p: any) => Number(p.user_id))).size, completed: new Set(rows.filter((p: any) => p.status === 'COMPLETED').map((p: any) => Number(p.user_id))).size };

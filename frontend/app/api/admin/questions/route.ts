@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAdminQuestions, createQuestion, QuestionType, DifficultyLevel } from '@/lib/db/questions';
+import { QuestionType, DifficultyLevel } from '@/lib/db/questions';
+import { getAdminQuestionsWithSeries, createQuestionInSeries, getLinkableTestSeries } from '@/lib/db/question-series';
 import { requireAdmin } from '@/lib/auth/serverAuth';
 import { withAudit } from '@/lib/admin/with-audit';
 import { auditLoaders } from '@/lib/admin/audit-loaders';
@@ -16,6 +17,8 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const typeParam = searchParams.get('type') as QuestionType | null;
     const courseIdParam = searchParams.get('courseId');
+    const testSeriesIdParam = searchParams.get('testSeriesId');
+    const issuesOnly = searchParams.get('issues') === 'true';
     const subjectIdParam = searchParams.get('subjectId');
     const chapterIdParam = searchParams.get('chapterId');
     const topicIdParam = searchParams.get('topicId');
@@ -24,14 +27,18 @@ export async function GET(req: NextRequest) {
     const statusParam = searchParams.get('isActive');
 
     const courseId = courseIdParam && courseIdParam !== 'ALL' ? Number(courseIdParam) : undefined;
+    const testSeriesId = testSeriesIdParam && testSeriesIdParam !== 'ALL' ? Number(testSeriesIdParam) : undefined;
     const subjectId = subjectIdParam && subjectIdParam !== 'ALL' ? Number(subjectIdParam) : undefined;
     const chapterId = chapterIdParam && chapterIdParam !== 'ALL' ? Number(chapterIdParam) : undefined;
     const topicId = topicIdParam && topicIdParam !== 'ALL' ? Number(topicIdParam) : undefined;
     const isActive = statusParam !== null ? statusParam === 'true' : undefined;
 
-    const questions = getAdminQuestions({
+    // Course is derived through each question's test series (identification and filtering only).
+    const questions = getAdminQuestionsWithSeries({
       questionType: typeParam || undefined,
       courseId,
+      testSeriesId,
+      issuesOnly,
       subjectId,
       chapterId,
       topicId,
@@ -44,6 +51,7 @@ export async function GET(req: NextRequest) {
       success: true,
       data: questions,
       count: questions.length,
+      testSeries: getLinkableTestSeries(),
       timestamp: new Date().toISOString(),
     });
   } catch (error: any) {
@@ -65,7 +73,7 @@ async function POST_handler(req: NextRequest) {
     const body = await req.json();
     const adminUser = `${auth.user.fullName} (${auth.user.email})`;
 
-    const result = await createQuestion(body, adminUser);
+    const result = await createQuestionInSeries(body, adminUser);
 
     if (!result.success) {
       return NextResponse.json({ success: false, error: result.error }, { status: 400 });

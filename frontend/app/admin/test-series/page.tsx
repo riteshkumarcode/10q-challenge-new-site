@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
+import { UploadCloud, Library, Paperclip } from 'lucide-react';
+import BulkPdfUploadAssign from '@/components/admin/pdf-library/BulkPdfUploadAssign';
 
 interface TestSeriesItem {
   id: number;
@@ -33,10 +35,23 @@ interface TestSeriesItem {
   price: number;
   status: 'Published' | 'Draft' | 'Archived';
   createdAt: string;
+  // Course -> many Test Series -> many Questions
+  courseId?: number;
+  courseTitle?: string;
+  courseArchived?: boolean;
+  courseMissing?: boolean;
+}
+
+interface CourseOption {
+  id: number;
+  title: string;
+  isActive?: boolean;
+  archivedAt?: string | null;
 }
 
 export default function AdminTestSeriesPage() {
   const [tests, setTests] = useState<TestSeriesItem[]>([]);
+  const [courses, setCourses] = useState<CourseOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [examFilter, setExamFilter] = useState('ALL');
@@ -45,6 +60,7 @@ export default function AdminTestSeriesPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTest, setEditingTest] = useState<TestSeriesItem | null>(null);
   const [formData, setFormData] = useState({
+    courseId: '',
     title: '',
     examTag: 'BITSAT',
     targetYear: 2026,
@@ -62,13 +78,29 @@ export default function AdminTestSeriesPage() {
   const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  // Bulk PDF upload / assignment (PDF Library) — server-persisted, counts per test series.
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [pdfCounts, setPdfCounts] = useState<Record<number, number>>({});
+  const fetchPdfCounts = async () => {
+    try {
+      const r = await apiClient('/api/admin/pdf-library/assignments?targetType=TEST_SERIES', { cache: 'no-store' });
+      const j = await r.json();
+      if (r.ok && j.success) setPdfCounts(j.data || {});
+    } catch {}
+  };
+
   const fetchTests = async () => {
     setIsLoading(true);
+    fetchPdfCounts();
     try {
-      const res = await apiClient('/api/admin/test-series');
+      const [res, cRes] = await Promise.all([apiClient('/api/admin/test-series'), apiClient('/api/admin/courses')]);
       if (res.ok) {
         const j = await res.json();
         if (j.success && Array.isArray(j.data)) setTests(j.data);
+      }
+      if (cRes.ok) {
+        const j = await cRes.json();
+        if (j.success && Array.isArray(j.data)) setCourses(j.data);
       }
     } catch (err) {
       console.error(err);
@@ -84,6 +116,7 @@ export default function AdminTestSeriesPage() {
   const openCreateModal = () => {
     setEditingTest(null);
     setFormData({
+      courseId: '',
       title: '',
       examTag: 'BITSAT',
       targetYear: 2026,
@@ -92,7 +125,8 @@ export default function AdminTestSeriesPage() {
       totalQuestions: 130,
       totalMarks: 390,
       price: 499,
-      status: 'Published',
+      // A new series starts as Draft: its questions are added from Question Management, then it is published.
+      status: 'Draft',
     });
     setFormError(null);
     setIsModalOpen(true);
@@ -101,6 +135,7 @@ export default function AdminTestSeriesPage() {
   const openEditModal = (t: TestSeriesItem) => {
     setEditingTest(t);
     setFormData({
+      courseId: t.courseId && !t.courseMissing ? String(t.courseId) : '',
       title: t.title,
       examTag: t.examTag,
       targetYear: t.targetYear || 2026,
@@ -123,6 +158,10 @@ export default function AdminTestSeriesPage() {
       setFormError('Test title is required.');
       return;
     }
+    if (!formData.courseId) {
+      setFormError('Course is required: every test series belongs to a course.');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -132,7 +171,7 @@ export default function AdminTestSeriesPage() {
       const res = await apiClient(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({ ...formData, courseId: Number(formData.courseId) }),
       });
 
       const json = await res.json();
@@ -202,6 +241,20 @@ export default function AdminTestSeriesPage() {
             title="Refresh Tests"
           >
             <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
+          </button>
+          <Link
+            href="/admin/pdf-library"
+            className="inline-flex items-center gap-2 px-3 py-2 border border-gray-200 rounded-lg text-sm text-gray-700 hover:bg-gray-50"
+          >
+            <Library className="h-4 w-4" />
+            PDF Library
+          </Link>
+          <button
+            onClick={() => setPdfModalOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-50 text-indigo-700 rounded-lg text-sm font-medium hover:bg-indigo-100 transition-colors"
+          >
+            <UploadCloud className="h-4 w-4" />
+            Upload PDFs
           </button>
           <button
             onClick={openCreateModal}
@@ -280,6 +333,7 @@ export default function AdminTestSeriesPage() {
               <thead className="bg-gray-50 border-b border-gray-200 text-xs font-semibold text-gray-600 uppercase tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4">Test Title</th>
+                  <th className="py-3.5 px-4">Course</th>
                   <th className="py-3.5 px-4">Exam Tag</th>
                   <th className="py-3.5 px-4">Structure</th>
                   <th className="py-3.5 px-4">Price</th>
@@ -297,6 +351,23 @@ export default function AdminTestSeriesPage() {
                       </div>
                       {t.description && (
                         <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">{t.description}</p>
+                      )}
+                      {(pdfCounts[t.id] || 0) > 0 && (
+                        <Link href="/admin/pdf-library" className="mt-1 inline-flex items-center gap-1 text-[11px] text-indigo-700 hover:underline">
+                          <Paperclip className="h-3 w-3" /> {pdfCounts[t.id]} PDF{pdfCounts[t.id] === 1 ? '' : 's'}
+                        </Link>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 text-xs">
+                      {t.courseMissing ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                          <AlertCircle className="h-3 w-3" /> No course — edit to assign
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-purple-700">
+                          {t.courseTitle}
+                          {t.courseArchived && <span className="ml-1 text-[10px] text-gray-400">(archived)</span>}
+                        </span>
                       )}
                     </td>
                     <td className="py-3.5 px-4">
@@ -382,6 +453,29 @@ export default function AdminTestSeriesPage() {
                   <span>{formError}</span>
                 </div>
               )}
+
+              <div>
+                <label htmlFor="test-series-course" className="block text-xs font-semibold text-gray-700 mb-1">
+                  Course <span className="text-red-500">*</span>
+                </label>
+                <select
+                  id="test-series-course"
+                  value={formData.courseId}
+                  onChange={(e) => setFormData({ ...formData, courseId: e.target.value })}
+                  required
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">Select the course this test series belongs to</option>
+                  {courses
+                    .filter((c) => (c.isActive !== false && !c.archivedAt) || String(c.id) === formData.courseId || c.id === editingTest?.courseId)
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.title}
+                        {c.isActive === false || c.archivedAt ? ' (archived)' : ''}
+                      </option>
+                    ))}
+                </select>
+              </div>
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
@@ -561,6 +655,15 @@ export default function AdminTestSeriesPage() {
             </div>
           </div>
         </div>
+      )}
+      {pdfModalOpen && (
+        <BulkPdfUploadAssign
+          targetType="TEST_SERIES"
+          destinations={tests.map((t) => ({ id: t.id, title: t.title, status: t.status, courseId: t.courseId ?? null, courseTitle: t.courseTitle ?? null }))}
+          hierarchy={{ courses: courses.map((c) => ({ id: c.id, title: c.title })), subjects: [], chapters: [] }}
+          onClose={() => { setPdfModalOpen(false); fetchPdfCounts(); }}
+          onChanged={fetchPdfCounts}
+        />
       )}
     </div>
   );

@@ -113,6 +113,9 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
 
   // Video playback configuration fetched from GET /api/student/classroom/[courseId]/video/[videoId]
   const [videoPlaybackConfig, setVideoPlaybackConfig] = useState<any | null>(null);
+  // PDFs assigned to the active video (PDF Library), from the same access-checked endpoint.
+  const [videoAttachments, setVideoAttachments] = useState<Array<{ id: number; title: string; sizeLabel: string; pageCount?: number; allowDownload: boolean; streamUrl: string }>>([]);
+  const [openAttachmentId, setOpenAttachmentId] = useState<number | null>(null);
   const [videoLoading, setVideoLoading] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
 
@@ -497,6 +500,8 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
 
   // Load Video Playback Config from Stage 3 endpoint when an active video is selected
   useEffect(() => {
+    setVideoAttachments([]);
+    setOpenAttachmentId(null);
     if (contentType !== 'VIDEO' || !activeVideo) {
       setVideoPlaybackConfig(null);
       setVideoError(null);
@@ -532,6 +537,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
           const pbConfig = data.data?.playbackConfig || data.playbackConfig;
           if (data.success && pbConfig) {
             setVideoPlaybackConfig(pbConfig);
+            setVideoAttachments(Array.isArray(data.data?.attachments) ? data.data.attachments : []);
           } else {
             setVideoError(data.error || 'Video playback configuration is unavailable.');
           }
@@ -1349,6 +1355,47 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                     </button>
                   </div>
                 </div>
+
+                {/* PDFs attached to this lecture (PDF Library assignments) */}
+                {videoAttachments.length > 0 && (
+                  <div className="border-t border-[#E7E3F5] pt-4 space-y-2" data-testid="video-attachments">
+                    <h3 className="text-xs font-bold text-[#3F328A] uppercase tracking-wider flex items-center gap-1.5">
+                      <FileCheck size={14} /> Lecture PDFs ({videoAttachments.length})
+                    </h3>
+                    <ul className="space-y-1.5">
+                      {videoAttachments.map((a) => (
+                        <li key={a.id} className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#F7F5FF] border border-[#E7E3F5]">
+                          <span className="text-sm font-semibold text-[#17152A] truncate">{a.title}</span>
+                          <span className="flex items-center gap-2 shrink-0 text-[11px] text-[#6E6990]">
+                            {a.sizeLabel}
+                            <button
+                              onClick={() => setOpenAttachmentId(openAttachmentId === a.id ? null : a.id)}
+                              className="px-3 py-1.5 rounded-lg bg-[#3F328A] hover:bg-[#2D246B] text-white font-bold text-[11px]"
+                            >
+                              {openAttachmentId === a.id ? 'Close' : 'Open'}
+                            </button>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    {openAttachmentId !== null && (() => {
+                      const a = videoAttachments.find((x) => x.id === openAttachmentId);
+                      return a ? (
+                        <SecurePdfViewer
+                          key={a.id}
+                          documentId={a.id}
+                          title={a.title}
+                          pageCount={a.pageCount}
+                          fileSizeBytes={a.sizeLabel}
+                          streamUrl={a.streamUrl}
+                          allowDownload={a.allowDownload}
+                          studentName="Enrolled Student"
+                          courseTitle={curriculum?.courseTitle || '10Q Challenge LMS'}
+                        />
+                      ) : null;
+                    })()}
+                  </div>
+                )}
 
                 {/* Linear Lesson Navigation (Previous / Next Lesson) */}
                 {renderLessonNavigationFooter()}

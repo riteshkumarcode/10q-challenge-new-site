@@ -145,6 +145,12 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
         icon: FileText
       },
       {
+        id: 'PDF Library',
+        name: 'PDF Library',
+        href: '/admin/pdf-library',
+        icon: FileText
+      },
+      {
         id: 'Test Series',
         name: 'Test Series',
         href: '/admin/test-series',

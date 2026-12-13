@@ -13,9 +13,38 @@ export const CANONICAL_PROTECTED_FIXTURES = [
 ];
 
 /**
- * Maximum permitted PDF upload size (25 MB).
+ * Maximum permitted PDF upload size. Default 25 MB; configurable with PDF_UPLOAD_MAX_MB (1–200).
  */
-export const MAX_PDF_UPLOAD_SIZE = 25 * 1024 * 1024;
+function configuredMaxPdfBytes(): number {
+  const mb = Number(process.env.PDF_UPLOAD_MAX_MB);
+  return Number.isFinite(mb) && mb >= 1 && mb <= 200 ? Math.floor(mb * 1024 * 1024) : 25 * 1024 * 1024;
+}
+export const MAX_PDF_UPLOAD_SIZE = configuredMaxPdfBytes();
+
+/** SHA-256 of a buffer (hex): identifies identical PDF content for duplicate protection. */
+export function sha256Hex(buffer: Buffer): string {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+/** Exact size in bytes of a stored private PDF, or null when the file is missing / unsafe. */
+export function privatePdfSizeBytes(storedFilenameOrUrl: string): number | null {
+  const r = resolvePrivatePdfFile(storedFilenameOrUrl);
+  if (!r.success || !r.filePath) return null;
+  try { return fs.statSync(r.filePath).size; } catch { return null; }
+}
+
+/** SHA-256 of a stored private PDF, or null when it cannot be read. */
+export function privatePdfSha256(storedFilenameOrUrl: string): string | null {
+  const r = resolvePrivatePdfFile(storedFilenameOrUrl);
+  if (!r.success || !r.filePath) return null;
+  try { return sha256Hex(fs.readFileSync(r.filePath)); } catch { return null; }
+}
+
+/** Approximate page count of a PDF (counts page objects); undefined when it cannot be determined. */
+export function estimatePdfPageCount(buffer: Buffer): number | undefined {
+  const m = buffer.toString('latin1').match(/\/Type\s*\/Page(?![s\w])/g);
+  return m && m.length > 0 ? m.length : undefined;
+}
 
 /**
  * Returns the candidate paths for private document storage outside the public web root.
@@ -136,8 +165,12 @@ export function savePrivatePdfFile(
   const storedFilename = `doc_${Date.now()}_${cleanOriginal ? cleanOriginal + '_' : ''}${randomHex}.pdf`;
   const targetFilePath = path.join(storageDir, storedFilename);
 
+  // Written to a temporary name and renamed into place, so an interrupted write never leaves a
+  // truncated file under the final name.
+  const tmpPath = `${targetFilePath}.part-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
   try {
-    fs.writeFileSync(targetFilePath, buffer);
+    fs.writeFileSync(tmpPath, buffer);
+    fs.renameSync(tmpPath, targetFilePath);
     return {
       success: true,
       storedFilename,
@@ -145,6 +178,7 @@ export function savePrivatePdfFile(
       fileSizeBytes: formatFileSize(buffer.length),
     };
   } catch (err: any) {
+    try { fs.unlinkSync(tmpPath); } catch {}
     console.error('[savePrivatePdfFile Error]', err);
     return { success: false, error: 'Failed to write document to private storage.' };
   }

@@ -20,6 +20,7 @@ import {
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
 import BuyTestSeriesButton from '@/components/test-series/BuyTestSeriesButton';
+import { SecurePdfViewer } from '@/components/classroom/SecurePdfViewer';
 
 interface TestPaperDetail {
   id: number;
@@ -91,6 +92,22 @@ export default function TestPaperDetailPage({ params }: TestPaperDetailPageProps
 
     fetchPaperDetail();
   }, [paperId]);
+
+  // PDFs assigned to this test series (PDF Library). Requested only when the student can open the
+  // paper; the server re-checks publication, availability and entitlement for every request.
+  const [studyPdfs, setStudyPdfs] = useState<Array<{ id: number; title: string; sizeLabel: string; pageCount?: number; allowDownload: boolean; streamUrl: string }>>([]);
+  const [openPdfId, setOpenPdfId] = useState<number | null>(null);
+  useEffect(() => {
+    setStudyPdfs([]);
+    setOpenPdfId(null);
+    if (!testPaper || (testPaper.access && !testPaper.access.canStart)) return;
+    let alive = true;
+    fetch(`/api/student/tests/${testPaper.id}/pdfs`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (alive && j?.success && Array.isArray(j.data)) setStudyPdfs(j.data); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [testPaper]);
 
   const handleStartAttempt = async () => {
     if (!isReadyConfirmed || isStarting) return;
@@ -230,6 +247,35 @@ export default function TestPaperDetailPage({ params }: TestPaperDetailPageProps
           </div>
         </div>
       </div>
+
+      {studyPdfs.length > 0 && (
+        <div className="bg-white rounded-3xl border border-[#E7E3F5] p-6 sm:p-8 shadow-xs space-y-3" data-testid="test-series-pdfs">
+          <div className="flex items-center gap-2 text-base font-black text-[#17152A]">
+            <BookOpen size={20} className="text-[#3F328A]" />
+            <h2>Study Material ({studyPdfs.length})</h2>
+          </div>
+          <ul className="space-y-1.5">
+            {studyPdfs.map((p) => (
+              <li key={p.id} className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#F7F5FF] border border-[#E7E3F5]">
+                <span className="text-sm font-semibold text-[#17152A] truncate">{p.title}</span>
+                <span className="flex items-center gap-2 shrink-0 text-[11px] text-[#6E6990]">
+                  {p.sizeLabel}
+                  <button onClick={() => setOpenPdfId(openPdfId === p.id ? null : p.id)} className="px-3 py-1.5 rounded-lg bg-[#3F328A] hover:bg-[#2D246B] text-white font-bold text-[11px]">
+                    {openPdfId === p.id ? 'Close' : 'Open'}
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {openPdfId !== null && (() => {
+            const p = studyPdfs.find((x) => x.id === openPdfId);
+            return p ? (
+              <SecurePdfViewer key={p.id} documentId={p.id} title={p.title} pageCount={p.pageCount} fileSizeBytes={p.sizeLabel}
+                streamUrl={p.streamUrl} allowDownload={p.allowDownload} studentName="Student" courseTitle={testPaper.title} />
+            ) : null;
+          })()}
+        </div>
+      )}
 
       {/* CBT Instructions Card */}
       <div className="bg-white rounded-3xl border border-[#E7E3F5] p-6 sm:p-8 shadow-xs space-y-6">

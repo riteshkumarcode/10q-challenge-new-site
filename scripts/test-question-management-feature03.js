@@ -3,10 +3,10 @@
  *
  * Verifies:
  * 1. Security & Authentication: Unauthenticated requests rejected with 401
- * 2. Academic Hierarchy Linkage (Course -> Subject -> Chapter -> Topic)
+ * 2. Academic Hierarchy Linkage (Course -> Test Series -> Question; Subject -> Chapter -> Topic)
  * 3. Academic Validation Rules:
- *    - Rejection when Course does not exist
- *    - Rejection when Subject is not assigned to Course
+ *    - Rejection without a Test Series / with an unknown Test Series (a courseId alone is ignored)
+ *    - Rejection when Subject is not assigned to the Test Series' Course
  *    - Rejection when Chapter does not belong to Subject/Course
  *    - Rejection when Topic does not belong to Chapter
  * 4. Objective MCQ Management:
@@ -22,25 +22,43 @@
  * 7. Deletion Safety & Dependency Safeguard:
  *    - Block deletion of questions linked to Test Series papers (409 Conflict)
  *    - Dependency reporting (testSeries and student attempt counts)
- *    - Clean deletion of unlinked temporary test question
+ *    - Every question belongs to its Test Series, so created questions are deactivated, not deleted
  * 8. Test Series Question Linker & CBT Delivery Compatibility:
  *    - Question Linker payload compatibility
  *    - Student CBT delivery payload integrity
- * 9. Historical Student Attempt Preservation:
- *    - Verify 12 attempts intact, baseline attempt #1 score 6/15
- * 10. Dual Mirroring & File Integrity:
- *    - Check data/questions.json matches frontend/data/questions.json
+ * 9. Student attempts store untouched by question management (byte-identical before/after)
+ * 10. Dual Mirroring & File Integrity (read-only):
+ *    - Check the repository's data/questions.json matches frontend/data/questions.json
+ *
+ * Runs ONLY against a registered isolated environment (never the repository's data directory):
+ *   node scripts/prepare-http-suite-env.js --target <dir outside the repo>
+ *   DATA_STORE_DIR=<dir>/data node scripts/migrate-question-test-series.js --operator <name> --confirm
+ *   ISOLATED_ENV_ROOT=<dir> ISOLATED_PORT=<port> node scripts/start-isolated-server.js
+ *   ISOLATED_ENV_ROOT=<dir> ISOLATED_PORT=<port> node scripts/test-question-management-feature03.js
  */
 
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const assert = require('assert');
-const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
-
 const ROOT_DIR = path.resolve(__dirname, '..');
-const PORT = process.env.PORT || 3000;
+// Isolated environment only: the server under test must write to a disposable store, never to the
+// repository's data directory.
+const ENV_ROOT = process.env.ISOLATED_ENV_ROOT && fs.realpathSync.native(path.resolve(process.env.ISOLATED_ENV_ROOT));
+if (!ENV_ROOT) { console.error('[GUARD] ISOLATED_ENV_ROOT (a registered isolated environment) is required.'); process.exit(2); }
+{
+  const rel = path.relative(ROOT_DIR, ENV_ROOT);
+  if (!rel.startsWith('..') && !path.isAbsolute(rel)) { console.error('[GUARD] the environment must be outside the repository'); process.exit(2); }
+  const marker = JSON.parse(fs.readFileSync(path.join(ENV_ROOT, 'ISOLATED_HTTP_SUITE_ENV.json'), 'utf8'));
+  if (marker.purpose !== 'isolated-http-suites') { console.error('[GUARD] not a registered isolated environment'); process.exit(2); }
+}
+process.env.TEST_CREDENTIALS_FILE = process.env.TEST_CREDENTIALS_FILE || path.join(ENV_ROOT, 'OPERATOR_CREDENTIALS_DO_NOT_COMMIT.json');
+const { TEST_CREDS } = require('./lib/test-credentials'); // Phase 3.1C: no hard-coded test passwords
+const PORT = process.env.ISOLATED_PORT || process.env.PORT || 3005;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
+const storePath = (name) => [path.join(ENV_ROOT, 'data', 'data', `${name}.json`), path.join(ENV_ROOT, 'data', `${name}.json`)].find((p) => fs.existsSync(p));
+const readStore = (name) => { const p = storePath(name); return p ? JSON.parse(fs.readFileSync(p, 'utf8')) : []; };
+const rawStore = (name) => { const p = storePath(name); return p ? fs.readFileSync(p, 'utf8') : ''; };
 
 let authHeaders = {};
 
@@ -118,19 +136,34 @@ async function runFeature03Tests() {
     }
   }
 
-  // Baseline data verification
-  await test('01. Baseline Academic Data Verification', async () => {
-    const courses = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data', 'courses.json'), 'utf8'));
-    const subjects = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data', 'subjects.json'), 'utf8'));
-    const chapters = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data', 'chapters.json'), 'utf8'));
-    const topics = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data', 'topics.json'), 'utf8'));
-    const questions = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data', 'questions.json'), 'utf8'));
+  // Fixtures from the environment's stores: a course-2 (JEE) test series with a course-2
+  // subject / chapter / topic, and a course-1 (BITSAT) test series for the mismatch cases.
+  const courses = readStore('courses');
+  const testSeries = readStore('test-series');
+  const chapters = readStore('chapters');
+  const topics = readStore('topics');
+  const courseSubjects = readStore('course-subjects');
+  const jeeSeries = testSeries.find((t) => Number(t.courseId) === 2 && t.status !== 'Archived');
+  const bitsatSeries = testSeries.find((t) => Number(t.courseId) === 1 && t.status !== 'Archived');
+  const jeeTopic = topics.find((tp) => {
+    const ch = chapters.find((c) => Number(c.id) === Number(tp.chapterId));
+    return ch && Number(ch.courseId) === 2 && courseSubjects.some((x) => Number(x.courseId) === 2 && Number(x.subjectId) === Number(ch.subjectId));
+  });
+  const jeeChapter = jeeTopic && chapters.find((c) => Number(c.id) === Number(jeeTopic.chapterId));
+  const jee = jeeChapter && { testSeriesId: jeeSeries.id, subjectId: Number(jeeChapter.subjectId), chapterId: Number(jeeChapter.id), topicId: Number(jeeTopic.id) };
+  const attemptsBefore = rawStore('test-attempts');
 
+  // Baseline data verification
+  await test('01. Baseline Academic Data Verification (environment stores, migrated)', async () => {
+    const subjects = readStore('subjects');
+    const questions = readStore('questions');
     assert(courses.length >= 2, 'Should have at least 2 courses');
     assert(subjects.length >= 5, 'Should have at least 5 subjects');
     assert(chapters.length >= 7, 'Should have at least 7 chapters');
     assert(topics.length >= 10, 'Should have at least 10 topics');
-    assert(questions.length === 5, 'Should have exactly 5 baseline questions');
+    assert(questions.length >= 5, 'Should have at least the 5 baseline questions');
+    assert(questions.every((q) => q.testSeriesId), 'Every question belongs to a test series (run migrate-question-test-series.js first)');
+    assert(jeeSeries && bitsatSeries && jee, 'Fixtures: a JEE (course 2) and a BITSAT (course 1) test series and a course-2 topic');
   });
 
   // Security: Unauthenticated request should be rejected with 401
@@ -147,8 +180,11 @@ async function runFeature03Tests() {
     });
     assert.strictEqual(res.status, 200, `Expected 200, got ${res.status}`);
     const cookies = getCookieHeader(res);
-    const csrf = getCsrfFromProbe(res);
     assert(cookies, 'Must obtain session cookies');
+    // The session's CSRF token (cookie names differ per environment; the API is authoritative).
+    const csrfRes = await request('GET', '/api/auth/csrf', null, { Cookie: cookies });
+    const csrf = (csrfRes.data && csrfRes.data.csrfToken) || getCsrfFromProbe(res);
+    assert(csrf, 'Must obtain a CSRF token');
     authHeaders = {
       Cookie: cookies,
       'X-CSRF-Token': csrf,
@@ -170,14 +206,13 @@ async function runFeature03Tests() {
     assert(first.chapterName, 'Question must be enriched with chapterName');
   });
 
-  // Academic validation: Course existence
-  await test('05. Validation: Reject question creation with non-existent Course', async () => {
-    const payload = {
+  // Relationship: a question belongs to a Test Series (the course is derived from it)
+  await test('05. Validation: Reject question without a Test Series, with only a courseId, or with an unknown Test Series', async () => {
+    const base = {
       questionType: 'objective',
-      courseId: 99999,
-      subjectId: 1,
-      chapterId: 1,
-      questionContent: 'Test question with invalid course',
+      subjectId: jee.subjectId,
+      chapterId: jee.chapterId,
+      questionContent: 'Test question without a valid test series',
       optionA: 'Opt A',
       optionB: 'Opt B',
       optionC: 'Opt C',
@@ -185,18 +220,22 @@ async function runFeature03Tests() {
       correctOption: 'A',
       difficulty: 'Medium',
     };
-    const res = await request('POST', '/api/admin/questions', payload);
-    assert.strictEqual(res.status, 400, `Expected 400, got ${res.status}`);
-    assert(res.data.error.includes('Course with ID 99999 does not exist'), `Unexpected error: ${res.data.error}`);
+    const before = rawStore('questions');
+    for (const [extra, expected] of [[{}, 'Test Series is required'], [{ courseId: 2 }, 'Test Series is required'], [{ testSeriesId: 99999 }, 'does not exist']]) {
+      const res = await request('POST', '/api/admin/questions', { ...base, ...extra });
+      assert.strictEqual(res.status, 400, `Expected 400, got ${res.status}`);
+      assert(res.data.error.includes(expected), `Unexpected error: ${res.data.error}`);
+    }
+    assert.strictEqual(rawStore('questions'), before, 'Refused requests must not change the store');
   });
 
   // Academic validation: Subject not assigned to Course
   await test('06. Validation: Reject question if Subject is not assigned to Course', async () => {
-    // Course 2 is JEE Advanced with subjects 1, 2, 3 (Physics, Chemistry, Math).
+    // The JEE series' course (course 2) has subjects 1, 2, 3 (Physics, Chemistry, Math).
     // Subject 4 is LR & English (BITSAT only).
     const payload = {
       questionType: 'objective',
-      courseId: 2,
+      testSeriesId: jeeSeries.id,
       subjectId: 4, // LR & English
       chapterId: 6,
       questionContent: 'Test question with mismatched course-subject',
@@ -217,7 +256,7 @@ async function runFeature03Tests() {
     // Subject 1 is Physics, Chapter 4 is Calculus (Subject 3)
     const payload = {
       questionType: 'objective',
-      courseId: 1,
+      testSeriesId: bitsatSeries.id,
       subjectId: 1, // Physics
       chapterId: 4, // Calculus
       questionContent: 'Test question with mismatched chapter-subject',
@@ -238,7 +277,7 @@ async function runFeature03Tests() {
     // Chapter 1 is Mechanics (id: 1). Topic 5 is Center of Mass (chapterId: 2)
     const payload = {
       questionType: 'objective',
-      courseId: 1,
+      testSeriesId: bitsatSeries.id,
       subjectId: 1,
       chapterId: 1,
       topicId: 5, // Center of Mass (belongs to Chapter 2, not Chapter 1)
@@ -259,10 +298,7 @@ async function runFeature03Tests() {
   await test('09. Validation: Reject Objective MCQ with missing options', async () => {
     const payload = {
       questionType: 'objective',
-      courseId: 1,
-      subjectId: 1,
-      chapterId: 1,
-      topicId: 1,
+      ...jee,
       questionContent: 'Objective MCQ missing option D',
       optionA: 'Opt A',
       optionB: 'Opt B',
@@ -279,10 +315,7 @@ async function runFeature03Tests() {
   await test('10. Validation: Reject Objective MCQ with invalid correct option', async () => {
     const payload = {
       questionType: 'objective',
-      courseId: 1,
-      subjectId: 1,
-      chapterId: 1,
-      topicId: 1,
+      ...jee,
       questionContent: 'Objective MCQ invalid correct option',
       optionA: 'Opt A',
       optionB: 'Opt B',
@@ -300,10 +333,7 @@ async function runFeature03Tests() {
   await test('11. Validation: Reject Numerical question when rangeFrom > rangeTo', async () => {
     const payload = {
       questionType: 'numerical',
-      courseId: 1,
-      subjectId: 1,
-      chapterId: 1,
-      topicId: 1,
+      ...jee,
       questionContent: 'Numerical with inverted range',
       rangeFrom: '25.5',
       rangeTo: '10.2',
@@ -322,10 +352,7 @@ async function runFeature03Tests() {
   await test('12. CRUD: Create Objective MCQ with LaTeX math and full academic hierarchy', async () => {
     const payload = {
       questionType: 'objective',
-      courseId: 1,
-      subjectId: 1,
-      chapterId: 1,
-      topicId: 1,
+      ...jee,
       questionContent: 'Calculate the velocity $v = \\frac{dx}{dt}$ of a particle with displacement $x(t) = 3t^2 + 2t$ at $t = 2\\text{ s}$.',
       optionA: '$10\\text{ m/s}$',
       optionB: '$14\\text{ m/s}$',
@@ -355,10 +382,7 @@ async function runFeature03Tests() {
   await test('13. CRUD: Create Numerical NVT with LaTeX math and tolerance', async () => {
     const payload = {
       questionType: 'numerical',
-      courseId: 1,
-      subjectId: 1,
-      chapterId: 1,
-      topicId: 1,
+      ...jee,
       questionContent: 'Find the definite integral $\\int_{0}^{2} (3x^2 + 1) \\, dx$.',
       rangeFrom: '10.0',
       rangeTo: '10.0',
@@ -382,15 +406,24 @@ async function runFeature03Tests() {
   });
 
   // Filter queries by academic hierarchy
-  await test('14. Query & Filter: Search questions by courseId and topicId', async () => {
-    const res = await request('GET', `/api/admin/questions?courseId=1&topicId=1`);
+  await test('14. Query & Filter: Search questions by derived courseId, testSeriesId and topicId', async () => {
+    const res = await request('GET', `/api/admin/questions?courseId=2&testSeriesId=${jee.testSeriesId}&topicId=${jee.topicId}`);
     assert.strictEqual(res.status, 200, `Expected 200, got ${res.status}`);
     assert(res.data.success, 'Should return success');
     const questions = res.data.data || res.data.questions;
     const matched = questions.filter((q) => q.id === createdObjectiveId || q.id === createdNumericalId);
-    assert.strictEqual(matched.length, 2, 'Should find both created test questions under Course 1, Topic 1');
-    assert(matched[0].courseTitle.includes('BITSAT 2026 Master Crash Course'), 'courseTitle must match');
-    assert(matched[0].topicName.includes('Vectors'), 'topicName must match');
+    assert.strictEqual(matched.length, 2, 'Should find both created test questions under the JEE series, course 2, topic');
+    const course2 = courses.find((c) => Number(c.id) === 2);
+    for (const q of matched) {
+      assert.strictEqual(q.testSeriesId, jee.testSeriesId, 'testSeriesId');
+      assert.strictEqual(q.testSeriesTitle, jeeSeries.title, 'testSeriesTitle');
+      assert.strictEqual(q.courseId, 2, 'course derived from the test series');
+      assert.strictEqual(q.courseTitle, course2.title, 'courseTitle must match');
+      assert.strictEqual(q.topicName, jeeTopic.topicName, 'topicName must match');
+    }
+    const stored = readStore('questions').filter((q) => q.id === createdObjectiveId || q.id === createdNumericalId);
+    assert(stored.every((q) => q.courseId === undefined), 'No course is stored on the question');
+    assert(readStore('test-series').find((t) => t.id === jee.testSeriesId).questionIds.includes(createdObjectiveId), 'listed in its test series');
   });
 
   // Update question
@@ -417,6 +450,7 @@ async function runFeature03Tests() {
     assert.strictEqual(updated.negativeMarks, -2);
     assert.strictEqual(updated.difficulty, 'High');
     assert(updated.questionContent.includes('t = 3'), 'Content should be updated');
+    assert.strictEqual(updated.testSeriesId, jee.testSeriesId, 'An edit without testSeriesId keeps the test series');
   });
 
   // Safeguard: Attempting to delete question linked to Test Series paper #1
@@ -440,20 +474,18 @@ async function runFeature03Tests() {
     }
   });
 
-  // Clean deletion of unreferenced test questions
-  await test('18. Clean Deletion of isolated temporary test questions', async () => {
-    const res1 = await request('DELETE', `/api/admin/questions/${createdObjectiveId}`);
-    assert.strictEqual(res1.status, 200, `Expected 200, got ${res1.status}`);
-    assert(res1.data.success, 'Deletion of objective test question should succeed');
-
-    const res2 = await request('DELETE', `/api/admin/questions/${createdNumericalId}`);
-    assert.strictEqual(res2.status, 200, `Expected 200, got ${res2.status}`);
-    assert(res2.data.success, 'Deletion of numerical test question should succeed');
-
-    // Verify they are removed from DB
-    const questions = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data', 'questions.json'), 'utf8'));
-    assert(!questions.some((q) => q.id === createdObjectiveId), 'Deleted objective question should not be in DB');
-    assert(!questions.some((q) => q.id === createdNumericalId), 'Deleted numerical question should not be in DB');
+  // Every question now belongs to its test series: created questions are protected by the same
+  // safeguard and are retired by deactivation (the test series keeps its list intact).
+  await test('18. Safeguard: created questions belong to their test series — deletion refused, deactivation works', async () => {
+    for (const id of [createdObjectiveId, createdNumericalId]) {
+      const del = await request('DELETE', `/api/admin/questions/${id}`);
+      assert.strictEqual(del.status, 409, `Expected 409, got ${del.status}`);
+      assert(del.data.error.includes('Deactivate'), `Unexpected error: ${del.data.error}`);
+      const off = await request('PUT', `/api/admin/questions/${id}`, { isActive: false });
+      assert.strictEqual(off.status, 200, `Deactivation: expected 200, got ${off.status}: ${JSON.stringify(off.data)}`);
+    }
+    const stored = readStore('questions').filter((q) => q.id === createdObjectiveId || q.id === createdNumericalId);
+    assert(stored.length === 2 && stored.every((q) => q.isActive === false && q.testSeriesId === jee.testSeriesId), 'Deactivated, still in their test series');
   });
 
   // Test Series Question Linker compatibility
@@ -472,16 +504,10 @@ async function runFeature03Tests() {
     assert.strictEqual(rootData, frontData, 'Both questions.json files must be byte-identical');
   });
 
-  // Historical student attempts preservation
-  await test('21. Historical Student Attempts Preservation: 12 attempts, completed attempt score 6/15', async () => {
-    const attempts = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'data', 'test-attempts.json'), 'utf8'));
-    assert.strictEqual(attempts.length, 12, 'Must preserve exactly 12 student attempts');
-    const completed = attempts.filter((a) => a.status === 'COMPLETED');
-    const inProgress = attempts.filter((a) => a.status === 'IN_PROGRESS');
-    assert.strictEqual(completed.length, 1, 'Must have exactly 1 COMPLETED attempt');
-    assert.strictEqual(inProgress.length, 11, 'Must have exactly 11 IN_PROGRESS attempts');
-    const finalScore = completed[0]?.result?.finalScore !== undefined ? completed[0].result.finalScore : completed[0]?.score;
-    assert.strictEqual(finalScore, 6, 'Completed attempt score must remain 6');
+  // Student attempts are never modified by question management (historical attempt preservation
+  // itself is covered by scripts/test-legacy-attempt-preservation.js).
+  await test('21. Student attempts store is byte-identical before and after question management', async () => {
+    assert.strictEqual(rawStore('test-attempts'), attemptsBefore, 'test-attempts store must not change');
   });
 
   console.log('===============================================================');

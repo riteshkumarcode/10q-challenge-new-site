@@ -14,6 +14,13 @@ export type CorrectOption = 'A' | 'B' | 'C' | 'D';
 export interface QuestionRecord {
   id: number;
   questionType: QuestionType;
+  /**
+   * The ONE test series this question belongs to (Course -> Test Series -> Question). Authoritative:
+   * the series' ordered questionIds list is kept in sync by lib/db/question-series.ts. The course is
+   * always derived through the series and never stored on the question.
+   */
+  testSeriesId?: number;
+  /** @deprecated legacy direct course link; never written any more (removed by the data migration). */
   courseId?: number;
   subjectId: number;
   chapterId: number;
@@ -463,6 +470,9 @@ export function getQuestionById(id: number): QuestionRecord | null {
 // Create new question with full academic hierarchy validation & concurrency protection
 export interface QuestionInput {
   questionType: QuestionType;
+  /** Required for every new question. */
+  testSeriesId?: number;
+  /** Ignored: the course is derived from the test series. */
   courseId?: number;
   subjectId: number;
   chapterId: number;
@@ -490,12 +500,26 @@ export interface QuestionInput {
  * (sanitised) without writing. Shared by createQuestion and bulkCreateQuestions so both enforce
  * exactly the same rules. `all` is the current question list (used for the next ID and order).
  */
+/** A test series validated by lib/db/question-series.ts, with the course derived through it. */
+export interface QuestionSeriesContext {
+  testSeriesId: number;
+  testSeriesTitle: string;
+  /** Undefined only for an UNCHANGED legacy series that has no course yet (flagged in the admin panel). */
+  courseId?: number;
+  courseTitle?: string;
+}
+
 export function buildValidatedQuestion(
   data: QuestionInput,
   all: QuestionRecord[],
   user: string,
-  now: string
+  now: string,
+  opts: { series?: QuestionSeriesContext; requireSeries?: boolean } = {}
 ): { success: true; question: QuestionRecord } | { success: false; error: string } {
+  const requireSeries = opts.requireSeries !== false;
+  if (requireSeries && !opts.series) {
+    return { success: false, error: 'Test Series is required: select the test series this question belongs to.' };
+  }
   const questionType = data.questionType;
   if (questionType !== 'objective' && questionType !== 'numerical') {
     return { success: false, error: 'Question Type must be either "objective" or "numerical".' };
@@ -515,16 +539,9 @@ export function buildValidatedQuestion(
     return { success: false, error: 'Question Content is required.' };
   }
 
-  // 1. Academic Hierarchy: Course validation (if provided)
-  let targetCourseId = data.courseId !== undefined && data.courseId !== null ? Number(data.courseId) : undefined;
-  let course: any = undefined;
-  if (targetCourseId && !isNaN(targetCourseId)) {
-    const courses = readCoursesFromDb();
-    course = courses.find((c) => Number(c.id) === targetCourseId);
-    if (!course) {
-      return { success: false, error: `Course with ID ${targetCourseId} does not exist.` };
-    }
-  }
+  // 1. Academic Hierarchy: the course is DERIVED from the test series (never taken from the payload).
+  const targetCourseId: number | undefined = opts.series?.courseId;
+  const course: { title: string } | undefined = opts.series?.courseId ? { title: String(opts.series.courseTitle) } : undefined;
 
   // 2. Verify that Subject exists
   const subjects = readSubjectsFromDb();
@@ -559,16 +576,14 @@ export function buildValidatedQuestion(
     };
   }
 
-  // 6. Verify Chapter belongs to Course (if Chapter has courseId)
+  // 6. Verify Chapter belongs to the series' course (if the Chapter is course-scoped)
   if (targetCourseId && course) {
     if (chapter.courseId && Number(chapter.courseId) !== targetCourseId) {
       return {
         success: false,
-        error: `Chapter '${chapter.chapterName}' does not belong to course '${course.title}'.`,
+        error: `Chapter '${chapter.chapterName}' does not belong to course '${course.title}' (the course of the selected test series).`,
       };
     }
-  } else if (chapter.courseId) {
-    targetCourseId = Number(chapter.courseId);
   }
 
   // 7. Academic Hierarchy: Topic validation (if provided)
@@ -634,7 +649,7 @@ export function buildValidatedQuestion(
   const newQuestion: QuestionRecord = {
     id: newId,
     questionType,
-    courseId: targetCourseId,
+    testSeriesId: opts.series?.testSeriesId,
     subjectId,
     chapterId,
     topicId: targetTopicId,
@@ -665,14 +680,15 @@ export function buildValidatedQuestion(
 
 export async function createQuestion(
   data: QuestionInput,
-  user = 'Administrator'
+  user = 'Administrator',
+  opts: { series?: QuestionSeriesContext } = {}
 ): Promise<{ success: boolean; question?: QuestionRecord; error?: string }> {
   return questionMutex.run(async () => {
     let releaseLock: (() => Promise<void>) | null = null;
     try {
       releaseLock = await acquireFileLock('questions');
       const all = readQuestionsFromDb();
-      const built = buildValidatedQuestion(data, all, user, new Date().toISOString());
+      const built = buildValidatedQuestion(data, all, user, new Date().toISOString(), { series: opts.series });
       if (!built.success) return { success: false, error: built.error };
       all.push(built.question);
       writeQuestionsToDb(all);
@@ -696,7 +712,7 @@ const normaliseQuestionText = (v: unknown) => String(v ?? '').replace(/<[^>]*>/g
 export async function bulkCreateQuestions(
   rows: QuestionInput[],
   user = 'Administrator',
-  opts: { dryRun?: boolean } = {}
+  opts: { dryRun?: boolean; rowSeries?: Array<QuestionSeriesContext | { error: string }> } = {}
 ): Promise<{ success: boolean; written: boolean; created: QuestionRecord[]; errors: { row: number; error: string }[] }> {
   return questionMutex.run(async () => {
     let releaseLock: (() => Promise<void>) | null = null;
@@ -711,7 +727,9 @@ export async function bulkCreateQuestions(
       const errors: { row: number; error: string }[] = [];
       rows.forEach((data, i) => {
         const rowNo = i + 1;
-        const built = buildValidatedQuestion(data, working, user, now);
+        const ctx = opts.rowSeries?.[i];
+        if (ctx && 'error' in ctx) { errors.push({ row: rowNo, error: ctx.error }); return; }
+        const built = buildValidatedQuestion(data, working, user, now, { series: ctx });
         if (!built.success) { errors.push({ row: rowNo, error: built.error }); return; }
         const key = `${Number(built.question.chapterId)}|${normaliseQuestionText(data.questionContent)}`;
         const dup = seen.get(key);
@@ -737,7 +755,8 @@ export async function bulkCreateQuestions(
 export async function updateQuestion(
   id: number,
   data: Partial<QuestionRecord> & Record<string, any>,
-  user = 'Administrator'
+  user = 'Administrator',
+  opts: { series?: QuestionSeriesContext } = {}
 ): Promise<{ success: boolean; question?: QuestionRecord; error?: string }> {
   return questionMutex.run(async () => {
     let releaseLock: (() => Promise<void>) | null = null;
@@ -753,7 +772,12 @@ export async function updateQuestion(
       }
 
       const existing = all[index];
-      const targetCourseId = data.courseId !== undefined ? (data.courseId ? Number(data.courseId) : undefined) : existing.courseId;
+      if (!opts.series) {
+        return { success: false, error: 'Test Series is required: select the test series this question belongs to.' };
+      }
+      // The course is derived through the test series; any courseId in the payload is ignored.
+      const targetCourseId: number | undefined = opts.series.courseId;
+      const seriesChanged = Number(existing.testSeriesId) !== opts.series.testSeriesId;
       const targetSubjectId = data.subjectId !== undefined ? Number(data.subjectId) : existing.subjectId;
       const targetChapterId = data.chapterId !== undefined ? Number(data.chapterId) : existing.chapterId;
       const targetTopicId = data.topicId !== undefined ? (data.topicId ? Number(data.topicId) : undefined) : existing.topicId;
@@ -764,7 +788,7 @@ export async function updateQuestion(
       }
 
       // If chapter changed or subject changed, verify relationship
-      if (targetSubjectId !== existing.subjectId || targetChapterId !== existing.chapterId || targetCourseId !== existing.courseId) {
+      if (targetSubjectId !== existing.subjectId || targetChapterId !== existing.chapterId || seriesChanged) {
         const subjects = readSubjectsFromDb();
         const sub = subjects.find((s) => Number(s.id) === targetSubjectId);
         if (!sub) {
@@ -791,7 +815,7 @@ export async function updateQuestion(
             return { success: false, error: `Subject '${sub.subjectName}' is not assigned to course '${c.title}'.` };
           }
           if (ch.courseId && Number(ch.courseId) !== targetCourseId) {
-            return { success: false, error: `Chapter '${ch.chapterName}' does not belong to course '${c.title}'.` };
+            return { success: false, error: `Chapter '${ch.chapterName}' does not belong to course '${c.title}' (the course of the selected test series).` };
           }
         }
       }
@@ -839,9 +863,10 @@ export async function updateQuestion(
       if (data.difficulty !== undefined && data.difficulty !== null && String(data.difficulty).trim() !== '' && !['low', 'medium', 'high'].includes(String(data.difficulty).trim().toLowerCase())) {
         return { success: false, error: 'Difficulty must be Low, Medium or High.' };
       }
+      const { courseId: _legacyCourseId, ...existingWithoutCourse } = existing;
       const updated: QuestionRecord = {
-        ...existing,
-        courseId: targetCourseId,
+        ...existingWithoutCourse,
+        testSeriesId: opts.series.testSeriesId,
         subjectId: targetSubjectId,
         chapterId: targetChapterId,
         topicId: targetTopicId,
@@ -970,6 +995,27 @@ export async function deleteQuestion(
     } catch (err: any) {
       console.error('[deleteQuestion Exception]', err);
       return { success: false, error: err?.message || 'Failed to delete question.' };
+    } finally {
+      if (releaseLock) await releaseLock();
+    }
+  });
+}
+
+/**
+ * Low-level, locked read-modify-write of the question store. ONLY for lib/db/question-series.ts
+ * (assigning a test series to existing questions, and rolling back a failed multi-store change).
+ */
+export async function mutateQuestionRecords(
+  fn: (all: QuestionRecord[]) => QuestionRecord[]
+): Promise<{ success: boolean; error?: string }> {
+  return questionMutex.run(async () => {
+    let releaseLock: (() => Promise<void>) | null = null;
+    try {
+      releaseLock = await acquireFileLock('questions');
+      writeQuestionsToDb(fn(readQuestionsFromDb()));
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to write questions.' };
     } finally {
       if (releaseLock) await releaseLock();
     }

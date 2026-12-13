@@ -1143,6 +1143,7 @@ export class LearningProgressService {
         const chapterDocs = allDocs.filter(
           (d) =>
             (d.status === 'Published' || !d.status) &&
+            !d.libraryOnly && // PDF Library uploads are reachable only through their video / test series
             (d.chapter.trim().toLowerCase() === chapter.chapterName.trim().toLowerCase() ||
               (d as any).chapterId === chapter.id)
         );

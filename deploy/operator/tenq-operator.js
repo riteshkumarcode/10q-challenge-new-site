@@ -23,6 +23,7 @@ const COMMANDS = {
   'admin-role-remove': [S('remove-admin-role.js')],
   'payu-readiness':    [S('check-payu-readiness.js')],
   backup:              [S('backup/tenq-backup.js')],
+  'question-series-migrate': [S('migrate-question-test-series.js')],
 };
 
 const HELP = `10Q operator container (release ${require('fs').existsSync('/opt/tenq/RELEASE_COMMIT') ? require('fs').readFileSync('/opt/tenq/RELEASE_COMMIT', 'utf8').trim() : 'unknown'})
@@ -39,6 +40,7 @@ const HELP = `10Q operator container (release ${require('fs').existsSync('/opt/t
   admin-role-remove ...        remove-admin-role
   payu-readiness ...           check-payu-readiness (presence only)
   backup <sub> ...             tenq-backup (status | backup | verify | restore | prune | protect | init)
+  question-series-migrate ...  one-time Course -> Test Series -> Question data migration (dry run by default)
 See deploy/docs/OPERATOR_CONTAINER.md.`;
 
 const [cmd, ...rest] = process.argv.slice(2);

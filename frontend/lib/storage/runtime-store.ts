@@ -179,6 +179,8 @@ export const ALL_JSON_STORES = [
   ...REQUIRED_CONTENT_STORES,
   'blogs.json', 'blog-categories.json', 'blog-authors.json', 'blog-redirects.json', 'seo-configs.json',
   'platform-settings.json', 'coupons.json', 'notifications.json', 'compatibility-snapshots.json',
+  // PDF Library assignments (PDF → video / test series); optional: missing means "no assignments".
+  'pdf-assignments.json',
   ...MUTABLE_STUDENT_JSON_STORES,
 ] as const;
 

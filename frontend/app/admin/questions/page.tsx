@@ -35,9 +35,18 @@ import { apiClient } from '@/lib/apiClient';
 interface Question {
   id: number;
   questionType: 'objective' | 'numerical';
+  // The ONE test series this question belongs to (authoritative link).
+  testSeriesId?: number;
+  testSeriesTitle?: string;
+  testSeriesStatus?: string;
+  // Course DERIVED through the test series (identification only; never stored on the question).
   courseId?: number;
   courseTitle?: string;
   courseExam?: string;
+  courseArchived?: boolean;
+  relationshipIssue?: 'UNASSIGNED' | 'SERIES_MISSING' | 'OUT_OF_SYNC' | 'SERIES_WITHOUT_COURSE';
+  createdBy?: string;
+  updatedBy?: string;
   subjectId: number;
   subjectName: string;
   subjectCode?: string;
@@ -64,6 +73,26 @@ interface Question {
   createdAt: string;
   updatedAt: string;
 }
+
+interface SeriesOption {
+  id: number;
+  title: string;
+  status: string;
+  examTag?: string;
+  courseId?: number;
+  courseTitle?: string;
+  courseArchived?: boolean;
+  linkable: boolean;
+  notLinkableReason?: string;
+  questionCount: number;
+}
+
+const ISSUE_LABELS: Record<NonNullable<Question['relationshipIssue']>, string> = {
+  UNASSIGNED: 'No test series — edit to select one',
+  SERIES_MISSING: 'Test series no longer exists — edit to select one',
+  OUT_OF_SYNC: 'Test series link needs repair — open Edit and save',
+  SERIES_WITHOUT_COURSE: 'Its test series has no course yet',
+};
 
 interface CourseOption {
   id: number;
@@ -113,6 +142,7 @@ const MATH_SHORTCUTS = [
 export default function AdminQuestionsPage() {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [courses, setCourses] = useState<CourseOption[]>([]);
+  const [seriesOptions, setSeriesOptions] = useState<SeriesOption[]>([]);
   const [subjects, setSubjects] = useState<SubjectOption[]>([]);
   const [chapters, setChapters] = useState<ChapterOption[]>([]);
   const [topics, setTopics] = useState<TopicOption[]>([]);
@@ -121,6 +151,8 @@ export default function AdminQuestionsPage() {
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
+  // 'ALL' | '<series id>' | 'ISSUES' (questions whose test series link needs attention)
+  const [seriesFilter, setSeriesFilter] = useState<string>('ALL');
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
   const [chapterFilter, setChapterFilter] = useState<string>('ALL');
   const [topicFilter, setTopicFilter] = useState<string>('ALL');
@@ -133,7 +165,7 @@ export default function AdminQuestionsPage() {
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const [formData, setFormData] = useState({
     questionType: 'objective' as 'objective' | 'numerical',
-    courseId: '',
+    testSeriesId: '',
     subjectId: '',
     chapterId: '',
     topicId: '',
@@ -181,6 +213,7 @@ export default function AdminQuestionsPage() {
       if (qRes.ok) {
         const j = await qRes.json();
         if (j.success && Array.isArray(j.data)) setQuestions(j.data);
+        if (j.success && Array.isArray(j.testSeries)) setSeriesOptions(j.testSeries);
       }
       if (cRes.ok) {
         const j = await cRes.json();
@@ -238,24 +271,42 @@ export default function AdminQuestionsPage() {
     return list;
   }, [chapterFilter, subjectFilter, topics]);
 
-  // Filtered options inside Form Modal (Strict Hierarchy)
+  // Filtered options inside Form Modal (Strict Hierarchy). The course is DERIVED from the selected
+  // test series: Test Series -> Course -> Subject -> Chapter -> Topic.
+  const formSeries = useMemo(
+    () => seriesOptions.find((t) => String(t.id) === formData.testSeriesId),
+    [seriesOptions, formData.testSeriesId]
+  );
+  const formCourseId = formSeries?.courseId ? String(formSeries.courseId) : '';
+
   const formAvailableSubjects = useMemo(() => {
-    if (!formData.courseId) return subjects;
-    const course = courses.find((c) => String(c.id) === formData.courseId);
+    if (!formCourseId) return subjects;
+    const course = courses.find((c) => String(c.id) === formCourseId);
     if (!course || !Array.isArray(course.subjectIds)) return subjects;
     return subjects.filter((s) => course.subjectIds!.includes(s.id));
-  }, [formData.courseId, courses, subjects]);
+  }, [formCourseId, courses, subjects]);
 
   const formAvailableChapters = useMemo(() => {
     if (!formData.subjectId) return [];
     return chapters.filter((ch) => {
       const matchSub = String(ch.subjectId) === formData.subjectId;
-      if (formData.courseId) {
-        return matchSub && String(ch.courseId) === formData.courseId;
+      if (formCourseId && ch.courseId) {
+        return matchSub && String(ch.courseId) === formCourseId;
       }
       return matchSub;
     });
-  }, [formData.courseId, formData.subjectId, chapters]);
+  }, [formCourseId, formData.subjectId, chapters]);
+
+  // Test series grouped by their course for the selector.
+  const seriesGroups = useMemo(() => {
+    const groups = new Map<string, SeriesOption[]>();
+    for (const t of seriesOptions) {
+      const key = t.courseTitle ? `${t.courseTitle}${t.courseArchived ? ' (archived course)' : ''}` : 'No course assigned';
+      groups.set(key, [...(groups.get(key) || []), t]);
+    }
+    return Array.from(groups.entries());
+  }, [seriesOptions]);
+  const issueCount = questions.filter((q) => q.relationshipIssue).length;
 
   const formAvailableTopics = useMemo(() => {
     if (!formData.chapterId) return [];
@@ -278,20 +329,18 @@ export default function AdminQuestionsPage() {
         const inSub = q.subjectName ? q.subjectName.toLowerCase().includes(query) : false;
         const inChap = q.chapterName ? q.chapterName.toLowerCase().includes(query) : false;
         const inCourse = q.courseTitle ? q.courseTitle.toLowerCase().includes(query) : false;
-        if (!inId && !inContent && !inExpl && !inOptA && !inOptB && !inOptC && !inOptD && !inSub && !inChap && !inCourse) {
+        const inSeries = q.testSeriesTitle ? q.testSeriesTitle.toLowerCase().includes(query) : false;
+        if (!inId && !inContent && !inExpl && !inOptA && !inOptB && !inOptC && !inOptD && !inSub && !inChap && !inCourse && !inSeries) {
           return false;
         }
       }
 
-      // 2. Course filter
-      if (courseFilter !== 'ALL') {
-        const cId = Number(courseFilter);
-        if (q.courseId && q.courseId !== cId) return false;
-        if (!q.courseId) {
-          const ch = chapters.find((c) => c.id === q.chapterId);
-          if (!ch || ch.courseId !== cId) return false;
-        }
-      }
+      // 2. Course filter (course derived through the question's test series)
+      if (courseFilter !== 'ALL' && q.courseId !== Number(courseFilter)) return false;
+
+      // 2b. Test series filter
+      if (seriesFilter === 'ISSUES' && !q.relationshipIssue) return false;
+      if (seriesFilter !== 'ALL' && seriesFilter !== 'ISSUES' && q.testSeriesId !== Number(seriesFilter)) return false;
 
       // 3. Subject filter
       if (subjectFilter !== 'ALL' && String(q.subjectId) !== subjectFilter) {
@@ -328,6 +377,7 @@ export default function AdminQuestionsPage() {
     questions,
     searchTerm,
     courseFilter,
+    seriesFilter,
     subjectFilter,
     chapterFilter,
     topicFilter,
@@ -348,14 +398,15 @@ export default function AdminQuestionsPage() {
     setEditingQuestion(null);
     setFormError(null);
 
-    // Smart pre-fill from active filters if present
-    const defaultCourse = courseFilter !== 'ALL' ? courseFilter : courses.length > 0 ? String(courses[0].id) : '';
-    const defaultSubject = subjectFilter !== 'ALL' ? subjectFilter : subjects.length > 0 ? String(subjects[0].id) : '';
+    // Smart pre-fill from active filters if present (only a linkable test series is pre-selected)
+    const filteredSeries = seriesOptions.find((t) => String(t.id) === seriesFilter && t.linkable);
+    const defaultSeries = filteredSeries ? String(filteredSeries.id) : '';
+    const defaultSubject = subjectFilter !== 'ALL' ? subjectFilter : '';
     const defaultChapter = chapterFilter !== 'ALL' ? chapterFilter : '';
 
     setFormData({
       questionType: 'objective',
-      courseId: defaultCourse,
+      testSeriesId: defaultSeries,
       subjectId: defaultSubject,
       chapterId: defaultChapter,
       topicId: '',
@@ -382,16 +433,10 @@ export default function AdminQuestionsPage() {
     setEditingQuestion(q);
     setFormError(null);
 
-    // Derive courseId if missing on record
-    let derivedCourseId = q.courseId ? String(q.courseId) : '';
-    if (!derivedCourseId) {
-      const ch = chapters.find((c) => c.id === q.chapterId);
-      if (ch && ch.courseId) derivedCourseId = String(ch.courseId);
-    }
-
     setFormData({
       questionType: q.questionType,
-      courseId: derivedCourseId,
+      // Load the existing test series link (empty only for a legacy unassigned question).
+      testSeriesId: q.testSeriesId && q.relationshipIssue !== 'SERIES_MISSING' ? String(q.testSeriesId) : '',
       subjectId: String(q.subjectId),
       chapterId: String(q.chapterId),
       topicId: q.topicId ? String(q.topicId) : '',
@@ -426,6 +471,10 @@ export default function AdminQuestionsPage() {
     e.preventDefault();
     setFormError(null);
 
+    if (!formData.testSeriesId) {
+      setFormError('Please select the Test Series this question belongs to.');
+      return;
+    }
     if (!formData.subjectId) {
       setFormError('Please select a valid Subject.');
       return;
@@ -469,7 +518,7 @@ export default function AdminQuestionsPage() {
     try {
       const payload: any = {
         questionType: formData.questionType,
-        courseId: formData.courseId ? Number(formData.courseId) : undefined,
+        testSeriesId: Number(formData.testSeriesId),
         subjectId: Number(formData.subjectId),
         chapterId: Number(formData.chapterId),
         topicId: formData.topicId ? Number(formData.topicId) : undefined,
@@ -728,8 +777,8 @@ export default function AdminQuestionsPage() {
           </div>
         </div>
 
-        {/* Dependent Academic Dropdowns: Course -> Subject -> Chapter -> Topic */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100">
+        {/* Dependent Dropdowns: Course -> Test Series, then Subject -> Chapter -> Topic */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5 pt-2 border-t border-slate-100">
           <div>
             <label className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">
               Course
@@ -749,6 +798,32 @@ export default function AdminQuestionsPage() {
                 <option key={c.id} value={c.id}>
                   {c.title}
                 </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">
+              Test Series
+            </label>
+            <select
+              value={seriesFilter}
+              onChange={(e) => setSeriesFilter(e.target.value)}
+              aria-label="Filter by test series"
+              className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white text-slate-800 font-semibold"
+            >
+              <option value="ALL">All Test Series</option>
+              {issueCount > 0 && <option value="ISSUES">⚠ Needs attention ({issueCount})</option>}
+              {seriesGroups.map(([group, list]) => (
+                <optgroup key={group} label={group}>
+                  {list
+                    .filter((t) => courseFilter === 'ALL' || String(t.courseId) === courseFilter)
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title} ({t.questionCount})
+                      </option>
+                    ))}
+                </optgroup>
               ))}
             </select>
           </div>
@@ -833,6 +908,7 @@ export default function AdminQuestionsPage() {
             onClick={() => {
               setSearchTerm('');
               setCourseFilter('ALL');
+              setSeriesFilter('ALL');
               setSubjectFilter('ALL');
               setChapterFilter('ALL');
               setTopicFilter('ALL');
@@ -888,9 +964,15 @@ export default function AdminQuestionsPage() {
                   )}
                 </div>
 
-                {/* Academic Path */}
+                {/* Relationship path: Course (derived) -> Test Series -> Subject -> Chapter -> Topic */}
                 <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5 flex-wrap">
-                  <span className="text-purple-700 font-bold">{q.courseTitle || 'All Courses'}</span>
+                  <span className="text-purple-700 font-bold" title="Course (derived from the test series)">
+                    {q.courseTitle || 'No course'}
+                  </span>
+                  <ChevronRight className="w-3 h-3 text-slate-300 shrink-0" />
+                  <span className="text-indigo-700 font-bold" title="Test series">
+                    {q.testSeriesTitle || 'No test series'}
+                  </span>
                   <ChevronRight className="w-3 h-3 text-slate-300 shrink-0" />
                   <span className="text-slate-800 font-bold">{q.subjectName}</span>
                   <ChevronRight className="w-3 h-3 text-slate-300 shrink-0" />
@@ -903,6 +985,13 @@ export default function AdminQuestionsPage() {
                   )}
                 </div>
               </div>
+
+              {q.relationshipIssue && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>{ISSUE_LABELS[q.relationshipIssue]}</span>
+                </div>
+              )}
 
               {/* Question Statement with KaTeX */}
               <div className="text-sm font-medium text-slate-900 leading-relaxed pt-1">
@@ -969,8 +1058,13 @@ export default function AdminQuestionsPage() {
                 </div>
               )}
 
-              {/* Action Buttons */}
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              {/* Action Buttons + creation / modification details */}
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <span className="mr-auto text-[10px] text-slate-400">
+                  Created {q.createdAt ? new Date(q.createdAt).toLocaleDateString() : '—'}
+                  {q.createdBy ? ` by ${q.createdBy}` : ''} · Updated {q.updatedAt ? new Date(q.updatedAt).toLocaleString() : '—'}
+                  {q.updatedBy ? ` by ${q.updatedBy}` : ''}
+                </span>
                 <button
                   onClick={() => handleOpenPreview(q)}
                   className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
@@ -1065,32 +1159,51 @@ export default function AdminQuestionsPage() {
                 </button>
               </div>
 
-              {/* Dependent Academic Hierarchy: Course -> Subject -> Chapter -> Topic */}
+              {/* Test Series (required) -> derived Course; then Subject -> Chapter -> Topic */}
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 p-3.5 rounded-xl border border-slate-200 bg-slate-50/50">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Course <span className="text-slate-400 font-normal">(Optional)</span>
+                  <label htmlFor="question-test-series" className="block text-xs font-bold text-slate-700 mb-1">
+                    Test Series <span className="text-red-500">*</span>
                   </label>
                   <select
-                    value={formData.courseId}
+                    id="question-test-series"
+                    value={formData.testSeriesId}
                     onChange={(e) => {
+                      const next = seriesOptions.find((t) => String(t.id) === e.target.value);
+                      const sameCourse = next?.courseId !== undefined && String(next.courseId) === formCourseId;
                       setFormData({
                         ...formData,
-                        courseId: e.target.value,
-                        subjectId: '',
-                        chapterId: '',
-                        topicId: '',
+                        testSeriesId: e.target.value,
+                        // Keep the academic selection when the course stays the same.
+                        ...(sameCourse ? {} : { subjectId: '', chapterId: '', topicId: '' }),
                       });
                     }}
+                    required
                     className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white font-medium"
                   >
-                    <option value="">Any Course</option>
-                    {courses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.title}
-                      </option>
+                    <option value="">Select Test Series</option>
+                    {seriesGroups.map(([group, list]) => (
+                      <optgroup key={group} label={group}>
+                        {list.map((t) => {
+                          const isCurrent = editingQuestion?.testSeriesId === t.id;
+                          return (
+                            <option key={t.id} value={t.id} disabled={!t.linkable && !isCurrent}>
+                              {t.title}
+                              {t.status !== 'Published' ? ` [${t.status}]` : ''}
+                              {!t.linkable ? ` — ${t.notLinkableReason}` : ''}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
                     ))}
                   </select>
+                  <p className="mt-1 text-[10px] text-slate-500" aria-live="polite">
+                    Course:{' '}
+                    <strong className="text-purple-700">
+                      {formSeries ? formSeries.courseTitle || 'none — assign one in Test Series' : '—'}
+                    </strong>{' '}
+                    (from the test series)
+                  </p>
                 </div>
 
                 <div>

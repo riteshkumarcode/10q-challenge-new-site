@@ -24,3 +24,4 @@ migrations/drafts/**
 !scripts/migrate-auth-lms.js
 !scripts/init-content-store.js
 !scripts/check-payu-readiness.js
+!scripts/migrate-question-test-series.js

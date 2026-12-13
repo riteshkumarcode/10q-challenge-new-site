@@ -3,18 +3,20 @@ import { getClientIp } from '@/lib/auth/client-ip';
 import { requireAdmin } from '@/lib/auth/serverAuth';
 import { parseCsv } from '@/lib/admin/csv';
 import { toCsv } from '@/lib/admin/reports';
-import { bulkCreateQuestions, type QuestionInput } from '@/lib/db/questions';
+import { type QuestionInput } from '@/lib/db/questions';
+import { bulkCreateQuestionsInSeries } from '@/lib/db/question-series';
 import { recordChangeAudit } from '@/lib/admin/audit';
 
 export const dynamic = 'force-dynamic';
 
 const QUESTION_IMPORT_COLUMNS = [
-  'questionType', 'courseId', 'subjectId', 'chapterId', 'topicId', 'examId', 'questionContent',
+  'questionType', 'testSeriesId', 'subjectId', 'chapterId', 'topicId', 'examId', 'questionContent',
   'optionA', 'optionB', 'optionC', 'optionD', 'correctOption', 'rangeFrom', 'rangeTo', 'tolerance',
   'marks', 'negativeMarks', 'explanation', 'difficulty', 'isActive',
 ] as const;
-const REQUIRED = ['questionType', 'subjectId', 'chapterId', 'questionContent'];
-const ID_FIELDS = new Set(['courseId', 'subjectId', 'chapterId', 'topicId', 'examId']);
+// Each question belongs to exactly one test series; its course is derived from that series.
+const REQUIRED = ['questionType', 'testSeriesId', 'subjectId', 'chapterId', 'questionContent'];
+const ID_FIELDS = new Set(['testSeriesId', 'subjectId', 'chapterId', 'topicId', 'examId']);
 const NUM_FIELDS = new Set(['marks', 'negativeMarks']);
 const MAX_ROWS = 2000;
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -105,7 +107,7 @@ export async function POST(req: NextRequest) {
 
   const actorName = auth.user.email || `admin-${auth.user.id}`;
   const dryRun = mode === 'preview' || errors.length > 0;
-  const result = await bulkCreateQuestions(inputs, actorName, { dryRun });
+  const result = await bulkCreateQuestionsInSeries(inputs, actorName, { dryRun });
   for (const e of result.errors) {
     const row = e.row > 0 ? rowNumbers[e.row - 1] : 0;
     errors.push({ row, line: row ? row + 1 : 0, error: e.error.replace(/row (\d+)/g, (_m, n) => `row ${rowNumbers[Number(n) - 1]}`) });

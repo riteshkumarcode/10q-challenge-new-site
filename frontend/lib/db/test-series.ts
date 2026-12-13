@@ -4,6 +4,7 @@ import { readQuestionsFromDb, QuestionRecord } from './questions';
 import { readSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
 import { readJsonArrayUnion } from './dependency-scan';
+import { readCoursesFromDb } from './courses';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict, readStoreJsonStrict } from '../storage/runtime-store';
 
 export interface MarkingSchemeConfig {
@@ -46,6 +47,16 @@ export interface TestSeriesRecord {
   price: number;
   status: 'Published' | 'Draft' | 'Archived';
   version: number;
+  /**
+   * The course this test series belongs to (Course -> many Test Series -> many Questions).
+   * Required for every new or edited series. Legacy series without one are flagged in the admin
+   * panel and must be given a course before they can be saved again.
+   */
+  courseId?: number;
+  /**
+   * Ordered question list of the paper (what students sit). Membership is owned by the questions:
+   * question.testSeriesId is authoritative and lib/db/question-series.ts keeps this list in sync.
+   */
   questionIds?: number[];
   markingScheme?: MarkingSchemeConfig;
   sections?: TestSeriesSectionConfig[];
@@ -303,6 +314,40 @@ export function getAdminTestSeries(search?: string, exam?: string): TestSeriesRe
 export function getTestSeriesById(id: number): TestSeriesRecord | null {
   const all = readTestSeriesFromDb();
   return all.find((t) => Number(t.id) === Number(id)) || null;
+}
+
+const isCourseArchived = (c: any) => c?.isActive === false || Boolean(c?.archivedAt);
+
+/**
+ * Validates a course reference for a test series. A NEW assignment must point at an existing,
+ * non-archived course; an unchanged legacy assignment (e.g. an archived course kept by the data
+ * migration) is accepted so the series can still be edited.
+ */
+export function validateTestSeriesCourse(
+  courseIdRaw: unknown,
+  currentCourseId?: number
+): { ok: true; courseId: number; courseTitle: string } | { ok: false; error: string } {
+  const courseId = Number(courseIdRaw);
+  if (courseIdRaw === undefined || courseIdRaw === null || String(courseIdRaw).trim() === '' || !Number.isInteger(courseId) || courseId <= 0) {
+    return { ok: false, error: 'Course is required: every test series must belong to a course.' };
+  }
+  const course = readCoursesFromDb().find((c) => Number(c.id) === courseId);
+  if (!course) return { ok: false, error: `Course with ID ${courseId} does not exist.` };
+  if (isCourseArchived(course) && Number(currentCourseId) !== courseId) {
+    return { ok: false, error: `Course '${course.title}' is archived; choose an active course.` };
+  }
+  return { ok: true, courseId, courseTitle: course.title };
+}
+
+/** Admin listing row: the series plus its course (identification only). */
+export type AdminTestSeriesRow = TestSeriesRecord & { courseTitle?: string; courseArchived?: boolean; courseMissing: boolean };
+
+export function withTestSeriesCourse(list: TestSeriesRecord[]): AdminTestSeriesRow[] {
+  const courses = new Map(readCoursesFromDb().map((c) => [Number(c.id), c]));
+  return list.map((t) => {
+    const c = t.courseId ? courses.get(Number(t.courseId)) : undefined;
+    return { ...t, courseTitle: c?.title, courseArchived: c ? isCourseArchived(c) : undefined, courseMissing: !c };
+  });
 }
 
 export interface TestPaperVersionInfo {
@@ -584,13 +629,17 @@ export async function createTestSeries(
         return { success: false, error: 'Test duration must be greater than 0 minutes.' };
       }
 
-      // Deduplicate and sanitize questionIds
-      let deduplicatedQuestionIds: number[] = [];
-      if (Array.isArray(data.questionIds)) {
-        deduplicatedQuestionIds = Array.from(new Set(data.questionIds.map(Number))).filter(
-          (n) => !isNaN(n) && n > 0
-        );
+      const courseCheck = validateTestSeriesCourse(data.courseId);
+      if (!courseCheck.ok) return { success: false, error: courseCheck.error };
+
+      // Questions join a series from Question Management (question.testSeriesId), never here.
+      if (Array.isArray(data.questionIds) && data.questionIds.length > 0) {
+        return {
+          success: false,
+          error: 'Create the test series first, then add its questions from Question Management (each question selects its test series).',
+        };
       }
+      const deduplicatedQuestionIds: number[] = [];
 
       const status = data.status || 'Published';
       if (status === 'Published' && deduplicatedQuestionIds.length === 0) {
@@ -619,6 +668,7 @@ export async function createTestSeries(
         price: Number(data.price) || 0,
         status,
         version: 1,
+        courseId: courseCheck.courseId,
         questionIds: deduplicatedQuestionIds,
         markingScheme: data.markingScheme || {
           positiveMarks: data.examTag?.toLowerCase().includes('bitsat') ? 3 : 4,
@@ -645,10 +695,21 @@ export async function createTestSeries(
   });
 }
 
+export interface UpdateTestSeriesOptions {
+  /**
+   * Only lib/db/question-series.ts sets this: it changes the question list as part of moving a
+   * question between series, keeping question.testSeriesId and the list in sync.
+   */
+  membershipChange?: boolean;
+  /** Only the one-time data migration: keeps legacy series on an archived course (owner decision 2026-12-13). */
+  allowArchivedCourse?: boolean;
+}
+
 export async function updateTestSeries(
   id: number,
   data: Partial<TestSeriesRecord>,
-  user = 'Administrator'
+  user = 'Administrator',
+  opts: UpdateTestSeriesOptions = {}
 ): Promise<{ success: boolean; testSeries?: TestSeriesRecord; error?: string }> {
   return testSeriesMutex.run(async () => {
     let releaseLock: (() => Promise<void>) | null = null;
@@ -675,6 +736,31 @@ export async function updateTestSeries(
         newQuestionIds = Array.from(new Set(data.questionIds.map(Number))).filter(
           (n) => !isNaN(n) && n > 0
         );
+      }
+
+      const sameMembers = (a: number[], b: number[]) => a.length === b.length && a.every((x) => b.includes(x));
+      if (newQuestionIds !== undefined && !opts.membershipChange && !sameMembers(newQuestionIds, (existing.questionIds || []).map(Number))) {
+        return {
+          success: false,
+          error: 'Questions are added to or moved between test series from Question Management (each question selects its test series).',
+        };
+      }
+
+      // Course: required for every save the administrator makes; internal membership updates of a
+      // legacy series without a course are still allowed so its questions can be moved out of it.
+      let effectiveCourseId = existing.courseId;
+      if (data.courseId !== undefined || !opts.membershipChange) {
+        const requestedCourse = data.courseId !== undefined ? data.courseId : existing.courseId;
+        const courseCheck = validateTestSeriesCourse(requestedCourse, opts.allowArchivedCourse ? Number(requestedCourse) : existing.courseId);
+        if (!courseCheck.ok) {
+          return {
+            success: false,
+            error: existing.courseId || data.courseId !== undefined
+              ? courseCheck.error
+              : 'This test series has no course yet. Select its course before saving.',
+          };
+        }
+        effectiveCourseId = courseCheck.courseId;
       }
 
       const effectiveQuestionIds = newQuestionIds !== undefined ? newQuestionIds : (existing.questionIds || []);
@@ -738,6 +824,7 @@ export async function updateTestSeries(
         ...existing,
         ...data,
         id: existing.id,
+        courseId: effectiveCourseId,
         version: effectiveVersion,
         versions: effectiveVersions,
         questionIds: effectiveQuestionIds,
@@ -775,6 +862,14 @@ export async function deleteTestSeries(id: number): Promise<{ success: boolean; 
         return {
           success: false,
           error: `Cannot delete Test Paper #${id}: It is referenced by ${linkedAttempts.length} student attempt(s). Please archive the test instead of deleting it.`,
+        };
+      }
+
+      const linked = (all[index].questionIds || []).length;
+      if (linked > 0) {
+        return {
+          success: false,
+          error: `Cannot delete Test Paper #${id}: it still has ${linked} question(s). Move them to another test series (Question Management) or archive the test instead.`,
         };
       }
 

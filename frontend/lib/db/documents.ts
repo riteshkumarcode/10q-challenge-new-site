@@ -3,6 +3,7 @@ import path from 'path';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { deletePrivatePdfFile, CANONICAL_PROTECTED_FIXTURES } from '@/lib/documents/storage';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
+import { assignmentsForDocument } from './pdf-assignments-store';
 
 export interface DocumentRecord {
   id: number;
@@ -31,6 +32,17 @@ export interface DocumentRecord {
   updatedAt: string;
   createdBy?: string;
   updatedBy?: string;
+  /**
+   * PDF Library upload (bulk upload in Video / Test Series Management): the PDF has no place in the
+   * course → chapter tree and is reachable by students ONLY through its assignments (videos / test
+   * series, lib/db/pdf-library.ts). Excluded from chapter study-material lists and course progress.
+   * Cleared when an administrator gives the document a full course / subject / chapter placement.
+   */
+  libraryOnly?: boolean;
+  /** SHA-256 of the stored file (duplicate-upload protection). */
+  contentSha256?: string;
+  /** Exact size of the stored file in bytes (fileSizeBytes is the display label). */
+  sizeBytes?: number;
 }
 
 export const EDUCATIONAL_CATEGORIES = [
@@ -191,13 +203,23 @@ export function readDocumentsFromDb(): DocumentRecord[] {
 export function writeDocumentsToDb(docs: DocumentRecord[]): void {
   const json = JSON.stringify(docs, null, 2);
   const paths = getDocDataPaths();
+  let written = 0;
+  let lastErr: unknown = null;
   for (const filePath of paths) {
     try {
       const dir = path.dirname(filePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(filePath, json, 'utf-8');
-    } catch (err) {}
+      // Atomic replace: an interrupted write never leaves a truncated store.
+      const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+      fs.writeFileSync(tmpPath, json, 'utf-8');
+      fs.renameSync(tmpPath, filePath);
+      written++;
+    } catch (err) {
+      lastErr = err;
+    }
   }
+  // Never report success for a write that reached no store location.
+  if (written === 0) throw new Error(`Could not save documents: ${(lastErr as any)?.message || 'write failed'}`);
 }
 
 /**
@@ -412,6 +434,9 @@ export async function createDocument(
       createdAt: now,
       updatedAt: now,
       createdBy: user,
+      ...(data.libraryOnly ? { libraryOnly: true } : {}),
+      ...(data.contentSha256 ? { contentSha256: String(data.contentSha256) } : {}),
+      ...(Number(data.sizeBytes) > 0 ? { sizeBytes: Number(data.sizeBytes) } : {}),
     };
 
     all.push(newDoc);
@@ -442,6 +467,7 @@ export async function updateDocument(
     let verifiedSubjectName = data.subject || existing.subject;
     let verifiedChapterName = data.chapter || existing.chapter;
     let verifiedTopicName = data.topicName !== undefined ? data.topicName : existing.topicName;
+    let placedInHierarchy = false;
 
     if (courseId && subjectId && chapterId) {
       const hierarchy = validateDocumentHierarchy({
@@ -459,6 +485,17 @@ export async function updateDocument(
       verifiedSubjectName = hierarchy.subjectName;
       verifiedChapterName = hierarchy.chapterName;
       verifiedTopicName = hierarchy.topicName;
+      placedInHierarchy = true;
+    }
+
+    // A library PDF placed in the course → chapter tree becomes a chapter document (listed in the
+    // classroom). Its assignments were validated for a course-less PDF, so that is only allowed
+    // once it has no assignments (otherwise a video / test series of another course could expose it).
+    if (existing.libraryOnly && placedInHierarchy && assignmentsForDocument(existing.id).length > 0) {
+      return {
+        success: false,
+        error: 'This PDF Library document is assigned to videos or test series. Remove its assignments before placing it in a course chapter.',
+      };
     }
 
     const previousFile = existing.storedFilename || path.basename(existing.fileUrl);
@@ -483,6 +520,16 @@ export async function updateDocument(
       updatedAt: new Date().toISOString(),
       updatedBy: user,
     };
+    // Internal library fields are never set from request payloads.
+    if (existing.libraryOnly && !placedInHierarchy) updated.libraryOnly = true;
+    else delete (updated as any).libraryOnly;
+    if (existing.contentSha256) updated.contentSha256 = existing.contentSha256; else delete (updated as any).contentSha256;
+    if (existing.sizeBytes) updated.sizeBytes = existing.sizeBytes; else delete (updated as any).sizeBytes;
+    if (data.storedFilename && data.storedFilename !== (existing.storedFilename || '')) {
+      // File replaced: the stored hash / size describe the old file.
+      delete (updated as any).contentSha256;
+      delete (updated as any).sizeBytes;
+    }
 
     all[index] = updated;
     writeDocumentsToDb(all);
@@ -506,6 +553,18 @@ export async function deleteDocument(
     if (index === -1) return { success: false, error: `Document with ID ${id} not found.` };
 
     const doc = all[index];
+
+    // Reference check (always): a PDF still assigned to videos / test series is never deleted —
+    // its assignments must be removed first (PDF Library).
+    const assigned = assignmentsForDocument(doc.id);
+    if (assigned.length > 0) {
+      const v = assigned.filter((a) => a.targetType === 'VIDEO').length;
+      const t = assigned.filter((a) => a.targetType === 'TEST_SERIES').length;
+      return {
+        success: false,
+        error: `Cannot delete "${doc.title}": it is assigned to ${v} video(s) and ${t} test series. Remove its assignments in the PDF Library first.`,
+      };
+    }
 
     // Dependency check: student learning progress
     if (checkDependencies) {
