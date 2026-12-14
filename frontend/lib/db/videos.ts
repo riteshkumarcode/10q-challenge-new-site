@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
+import { parseVimeoUrl, resolveVimeoPlayback, vimeoWatchUrl } from '../video/vimeo';
 
 export interface VideoRecord {
   id: number;
@@ -10,6 +11,10 @@ export interface VideoRecord {
   providerVideoId?: string;
   vimeoVideoId: string;
   videoUrl?: string;
+  /** Vimeo privacy hash of an UNLISTED video (from its share link); absent for public videos. */
+  vimeoHash?: string;
+  /** The Vimeo link exactly as the administrator submitted it (audit / re-check). */
+  sourceUrl?: string;
   courseId?: number;
   courseTitle?: string;
   subjectId?: number;
@@ -485,6 +490,41 @@ export function getVideoById(id: number): VideoRecord | null {
   return all.find((v) => Number(v.id) === Number(id)) || null;
 }
 
+/**
+ * Normalises the Vimeo fields an administrator submitted (id, share link, player link …) into
+ * { id, hash, canonical watch URL, original link }. Every submitted value must refer to the same video;
+ * a privacy hash is taken only from the link (never invented). When an edit keeps the same video id and
+ * submits no hash, the hash already stored for that video is kept.
+ */
+export function normalizeVimeoFields(
+  inputs: Array<unknown>,
+  existing?: Partial<VideoRecord> | null
+): { ok: true; id: string; hash: string | null; videoUrl: string; sourceUrl: string | null } | { ok: false; error: string } {
+  const raw = inputs.map((x) => (x === undefined || x === null ? '' : String(x).trim())).filter(Boolean);
+  if (!raw.length) return { ok: false, error: 'Video Provider ID or Vimeo ID is required.' };
+  const parsed = raw.map((r) => parseVimeoUrl(r));
+  const good = parsed.filter((p): p is Extract<typeof p, { ok: true }> => p.ok);
+  if (!good.length) {
+    const first = parsed[0] as Extract<(typeof parsed)[number], { ok: false }>;
+    return { ok: false, error: `Invalid Vimeo link or id: ${first.error}` };
+  }
+  const bad = parsed.find((p) => !p.ok) as Extract<(typeof parsed)[number], { ok: false }> | undefined;
+  if (bad) return { ok: false, error: `Invalid Vimeo link or id: ${bad.error}` };
+  const ids = new Set(good.map((p) => p.id));
+  if (ids.size > 1) return { ok: false, error: `The Vimeo id and the Vimeo link refer to different videos (${[...ids].join(' / ')}).` };
+  const hashes = new Set(good.map((p) => p.hash).filter(Boolean) as string[]);
+  if (hashes.size > 1) return { ok: false, error: 'The submitted Vimeo links contain different privacy hashes for the same video.' };
+  const id = good[0].id;
+  let hash: string | null = hashes.size ? [...hashes][0] : null;
+  if (!hash && existing) {
+    const prev = resolveVimeoPlayback(existing as any);
+    if (prev.ok && prev.id === id && prev.hash) hash = prev.hash;
+  }
+  const link = good.find((p) => !/^\d+$/.test(p.original));
+  const sourceUrl = link ? link.original.slice(0, 500) : (existing && existing.sourceUrl && (existing as any).vimeoVideoId === id ? existing.sourceUrl : null);
+  return { ok: true, id, hash, videoUrl: vimeoWatchUrl(id, hash), sourceUrl: sourceUrl || null };
+}
+
 export async function createVideo(
   data: Partial<VideoRecord>,
   user = 'Administrator'
@@ -494,6 +534,14 @@ export async function createVideo(
 
     const rawProviderId = (data.providerVideoId || data.vimeoVideoId || '').trim();
     if (!rawProviderId) return { success: false, error: 'Video Provider ID or Vimeo ID is required.' };
+
+    let vimeo: { id: string; hash: string | null; videoUrl: string; sourceUrl: string | null } | null = null;
+    if (((data.provider || 'VIMEO') as string).toUpperCase() === 'VIMEO') {
+      const n = normalizeVimeoFields([data.sourceUrl, data.videoUrl, data.providerVideoId, data.vimeoVideoId]);
+      if (!n.ok) return { success: false, error: n.error };
+      vimeo = n;
+      data = { ...data, providerVideoId: n.id, vimeoVideoId: n.id, videoUrl: n.videoUrl };
+    }
 
     const providerSecurity = validateVideoProviderSecurity({
       provider: data.provider,
@@ -537,11 +585,13 @@ export async function createVideo(
 
     const newVideo: VideoRecord = {
       id: newId,
-      title: data.title.trim(),
+      title: String(data.title).trim(),
       provider,
       providerVideoId: cleanId,
       vimeoVideoId: cleanId,
       videoUrl: data.videoUrl?.trim() || undefined,
+      ...(vimeo && vimeo.hash ? { vimeoHash: vimeo.hash } : {}),
+      ...(vimeo && vimeo.sourceUrl ? { sourceUrl: vimeo.sourceUrl } : {}),
       courseId: data.courseId ? Number(data.courseId) : undefined,
       courseTitle: verifiedCourseTitle,
       subjectId: data.subjectId ? Number(data.subjectId) : undefined,
@@ -608,6 +658,16 @@ export async function updateVideo(
     }
 
     const provider = ((data.provider || existing.provider || 'VIMEO') as string).toUpperCase() as any;
+    // Vimeo: re-normalise only when the administrator submitted video-link fields; otherwise the stored
+    // id / hash / URLs stay exactly as they are.
+    let vimeoPatch: Partial<VideoRecord> = {};
+    if (provider === 'VIMEO' && (data.providerVideoId !== undefined || data.vimeoVideoId !== undefined || data.videoUrl !== undefined || data.sourceUrl !== undefined || data.provider !== undefined)) {
+      const submitted = [data.sourceUrl, data.videoUrl, data.providerVideoId, data.vimeoVideoId].filter((x) => x !== undefined && String(x).trim() !== '');
+      const n = normalizeVimeoFields(submitted.length ? submitted : [existing.videoUrl, existing.vimeoVideoId], existing);
+      if (!n.ok) return { success: false, error: n.error };
+      data = { ...data, providerVideoId: n.id, vimeoVideoId: n.id, videoUrl: n.videoUrl };
+      vimeoPatch = { vimeoHash: n.hash || undefined, sourceUrl: n.sourceUrl || undefined };
+    }
     const providerVideoId = (data.providerVideoId !== undefined ? data.providerVideoId : existing.providerVideoId) || (data.vimeoVideoId !== undefined ? data.vimeoVideoId : existing.vimeoVideoId);
     const vimeoVideoId = (data.vimeoVideoId !== undefined ? data.vimeoVideoId : existing.vimeoVideoId) || providerVideoId || '';
     const videoUrl = data.videoUrl !== undefined ? data.videoUrl : existing.videoUrl;
@@ -635,6 +695,7 @@ export async function updateVideo(
       providerVideoId: cleanProviderVideoId,
       vimeoVideoId: cleanVimeoVideoId,
       videoUrl: videoUrl?.trim() || undefined,
+      ...vimeoPatch,
       courseId,
       courseTitle: verifiedCourseTitle,
       subjectId,

@@ -32,6 +32,7 @@ import { apiClient } from '@/lib/apiClient';
 import Link from 'next/link';
 import { UploadCloud, Library, Paperclip } from 'lucide-react';
 import BulkPdfUploadAssign from '@/components/admin/pdf-library/BulkPdfUploadAssign';
+import { parseVimeoUrl, resolveVimeoPlayback } from '@/lib/video/vimeo';
 
 interface VideoItem {
   id: number;
@@ -40,6 +41,8 @@ interface VideoItem {
   providerVideoId?: string;
   vimeoVideoId: string;
   videoUrl?: string;
+  vimeoHash?: string;
+  sourceUrl?: string;
   courseId?: number;
   courseTitle?: string;
   subjectId?: number;
@@ -183,6 +186,28 @@ export default function AdminVideosPage() {
   useEffect(() => {
     fetchData();
   }, []);
+
+  // Vimeo embed diagnostics (Vimeo's public oEmbed answer for this website; records are never changed).
+  const [vimeoChecks, setVimeoChecks] = useState<Record<string, { status: string; message: string; needsReview: boolean; checkedAt: string; hasHash: boolean; vimeoTitle: string | null }>>({});
+  const [vimeoChecking, setVimeoChecking] = useState(false);
+  const [vimeoCheckError, setVimeoCheckError] = useState<string | null>(null);
+  const loadVimeoChecks = async () => {
+    try {
+      const r = await apiClient('/api/admin/videos/vimeo-check');
+      const j = await r.json();
+      if (r.ok && j.success) setVimeoChecks(j.data || {});
+    } catch { /* badges are optional */ }
+  };
+  useEffect(() => { loadVimeoChecks(); }, []);
+  const runVimeoCheck = async (videoIds?: number[]) => {
+    setVimeoChecking(true); setVimeoCheckError(null);
+    try {
+      const r = await apiClient('/api/admin/videos/vimeo-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(videoIds ? { videoIds } : {}) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.success) setVimeoCheckError(j.error || 'The Vimeo check failed.');
+      await loadVimeoChecks();
+    } catch { setVimeoCheckError('The Vimeo check failed.'); } finally { setVimeoChecking(false); }
+  };
 
   // Filtered dropdown options based on selected parent hierarchy
   const availableSubjectsForCourse = selectedCourseId
@@ -448,6 +473,15 @@ export default function AdminVideosPage() {
             <span>Bulk Import Videos via PDF</span>
           </Link>
           <button
+            onClick={() => runVimeoCheck()}
+            disabled={vimeoChecking}
+            className="inline-flex items-center space-x-2 px-4 py-2.5 text-sm font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-xl transition disabled:opacity-50"
+            title="Ask Vimeo whether every Vimeo video can be played on this website (privacy, unlisted hash, embedding / domain settings)"
+          >
+            <span>{vimeoChecking ? 'Checking Vimeo…' : 'Check Vimeo playback'}</span>
+          </button>
+          {vimeoCheckError && <span className="text-xs text-rose-600" role="alert">{vimeoCheckError}</span>}
+          <button
             onClick={openCreateModal}
             className="inline-flex items-center space-x-2 px-4 py-2.5 text-sm font-semibold text-white bg-purple-600 hover:bg-purple-700 rounded-xl shadow-md transition"
           >
@@ -622,6 +656,19 @@ export default function AdminVideosPage() {
                         <div className="text-[11px] text-slate-400 font-mono mt-1">
                           ID: {vid.providerVideoId || vid.vimeoVideoId}
                         </div>
+                        {String(vid.provider || 'VIMEO').toUpperCase() === 'VIMEO' && (() => {
+                          const c = vimeoChecks[String(vid.id)];
+                          if (!c) return <span className="mt-1 inline-block text-[10px] text-slate-400">Vimeo playback not checked yet</span>;
+                          const ok = c.status === 'EMBEDDABLE';
+                          return (
+                            <span
+                              title={`${c.message}${c.vimeoTitle ? ` · Vimeo title: ${c.vimeoTitle}` : ''} · checked ${new Date(c.checkedAt).toLocaleString()}`}
+                              className={`mt-1 inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${ok ? 'bg-emerald-50 text-emerald-700' : c.needsReview ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700'}`}
+                            >
+                              {ok ? `Plays on this site${c.hasHash ? ' (unlisted)' : ''}` : c.status === 'HASH_REQUIRED_OR_NOT_FOUND' ? 'Needs review: privacy hash missing or video not found' : c.status === 'NOT_FOUND' ? 'Needs review: not found on Vimeo' : c.status === 'RESTRICTED' ? 'Needs review: private / embedding restricted' : c.status === 'INVALID_URL' ? 'Needs review: invalid Vimeo link' : 'Vimeo unreachable — retry'}
+                            </span>
+                          );
+                        })()}
                         {(pdfCounts[vid.id] || 0) > 0 && (
                           <Link href="/admin/pdf-library" className="mt-1 inline-flex items-center gap-1 text-[11px] text-purple-700 hover:underline">
                             <Paperclip className="w-3 h-3" /> {pdfCounts[vid.id]} PDF{pdfCounts[vid.id] === 1 ? '' : 's'}
@@ -807,11 +854,17 @@ export default function AdminVideosPage() {
                         }
                       } else if (trimmed.includes('vimeo.com')) {
                         setProvider('VIMEO');
-                        const m = trimmed.match(/(?:vimeo\.com\/(?:channels\/(?:\w+\/)?|groups\/[^\/]*\/videos\/|album\/(?:\d+\/)?video\/|video\/|)(\d+))/);
-                        if (m) {
-                          setProviderVideoId(m[1]);
+                        // Keep the whole link: an unlisted video's privacy hash lives in it.
+                        const parsed = parseVimeoUrl(trimmed);
+                        if (parsed.ok) {
+                          setProviderVideoId(parsed.id);
+                          setVideoUrl(/^https?:\/\//i.test(trimmed) ? trimmed.replace(/^http:/i, 'https:') : `https://${trimmed}`);
                           return;
                         }
+                      } else if (provider === 'VIMEO' && /^\d+$/.test(trimmed)) {
+                        // A bare id: drop a stored link only if it belongs to a different video.
+                        const prev = videoUrl ? parseVimeoUrl(videoUrl) : null;
+                        if (prev && (!prev.ok || prev.id !== trimmed)) setVideoUrl('');
                       } else if (trimmed.endsWith('.m3u8') || trimmed.includes('/hls')) {
                         setProvider('HLS');
                         setVideoUrl(trimmed);
@@ -831,6 +884,17 @@ export default function AdminVideosPage() {
                     }
                     className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-500 font-mono text-xs"
                   />
+                  {provider === 'VIMEO' && providerVideoId.trim() && (() => {
+                    const src = resolveVimeoPlayback({ vimeoVideoId: providerVideoId.trim(), videoUrl });
+                    if (!src.ok) return <p className="mt-1 text-[11px] text-rose-600">Not a valid Vimeo id or link.</p>;
+                    return (
+                      <p className="mt-1 text-[11px] text-slate-500 break-all">
+                        Vimeo id <span className="font-mono">{src.id}</span>
+                        {src.hash ? <> · privacy hash <span className="font-mono">{src.hash}</span> (unlisted link)</> : <> · no privacy hash: for an <b>unlisted</b> video paste the full share link (https://vimeo.com/{src.id}/…)</>}
+                        <br />Students will play: <span className="font-mono">{src.embedUrl}</span>
+                      </p>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1088,6 +1152,8 @@ export default function AdminVideosPage() {
                 provider={previewVideo.provider}
                 videoId={previewVideo.providerVideoId || previewVideo.vimeoVideoId}
                 videoUrl={previewVideo.videoUrl}
+                vimeoHash={previewVideo.vimeoHash}
+                audience="admin"
                 title={previewVideo.title}
                 autoPlay={false}
               />

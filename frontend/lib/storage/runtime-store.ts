@@ -183,6 +183,8 @@ export const ALL_JSON_STORES = [
   'pdf-assignments.json',
   // Video Master bulk-import history (optional: missing means "no imports yet").
   'video-import-history.json',
+  // Video Master Vimeo embed-check results (optional: missing means "not checked yet").
+  'vimeo-checks.json',
   ...MUTABLE_STUDENT_JSON_STORES,
 ] as const;
 

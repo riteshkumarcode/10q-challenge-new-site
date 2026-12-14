@@ -1261,6 +1261,9 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                   provider={videoPlaybackConfig.provider}
                   videoId={videoPlaybackConfig.providerVideoId || videoPlaybackConfig.vimeoVideoId}
                   videoUrl={videoPlaybackConfig.videoUrl}
+                  vimeoHash={videoPlaybackConfig.vimeoHash}
+                  embedUrl={videoPlaybackConfig.embedUrl}
+                  audience="student"
                   title={activeVideo.title}
                   initialTime={videoPlaybackConfig.initialTime || 0}
                   onProgress={(percent, currentTime) => {

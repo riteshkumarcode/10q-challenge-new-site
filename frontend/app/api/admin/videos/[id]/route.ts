@@ -64,6 +64,10 @@ async function PUT_handler(
     if (body.provider !== undefined || body.providerVideoId !== undefined || body.vimeoVideoId !== undefined || body.videoUrl !== undefined) {
       const activeProvider = (body.provider || existing.provider || 'VIMEO').toUpperCase();
       let inputId = body.providerVideoId !== undefined ? body.providerVideoId : (body.vimeoVideoId !== undefined ? body.vimeoVideoId : existing.providerVideoId);
+      // Keep a submitted Vimeo LINK (it may carry the unlisted-video privacy hash) before reducing it to the id.
+      if (activeProvider === 'VIMEO' && inputId && !/^\d+$/.test(String(inputId).trim()) && (body.providerVideoId !== undefined || body.vimeoVideoId !== undefined) && !body.sourceUrl) {
+        body.sourceUrl = String(inputId).trim();
+      }
       if (inputId) {
         const extracted = extractProviderVideoId(activeProvider, inputId);
         if (extracted) {

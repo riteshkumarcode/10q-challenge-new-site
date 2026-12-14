@@ -22,6 +22,7 @@ import { readVideosFromDb, createVideo, updateVideo, validateVideoHierarchy, typ
 import { readTopicsFromDb } from '@/lib/db/topics';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '@/lib/storage/runtime-store';
 import { parseVimeoUrl } from './vimeo';
+import { resolveVimeoPlayback } from '../video/vimeo';
 
 export const MAX_IMPORT_ROWS = 300;
 
@@ -60,10 +61,11 @@ export type RowStatus =
 export interface PreviewRow {
   rowNo: number;
   input: { topic: string; title: string; url: string; description: string; sequence: string; course: string; subject: string; chapter: string };
-  vimeo: { ok: boolean; id: string | null; hash: string | null; canonicalUrl: string | null; error: string | null };
+  /** canonicalUrl: share link kept for the record; embedUrl: the exact player URL students will get. */
+  vimeo: { ok: boolean; id: string | null; hash: string | null; canonicalUrl: string | null; embedUrl: string | null; error: string | null };
   match: { topicId: number | null; topicName: string | null; method: 'EXACT' | 'NORMALIZED' | 'MANUAL' | null; candidates: Array<{ id: number; topicName: string }>; inactive: boolean };
   hierarchy: { courseTitle: string; subjectName: string; chapterName: string };
-  duplicates: Array<{ videoId: number; title: string; topicId: number | null; topicName: string | null; chapter: string; description: string; status: string; updatedAt: string; displayOrder: number }>;
+  duplicates: Array<{ videoId: number; title: string; topicId: number | null; topicName: string | null; chapter: string; description: string; status: string; updatedAt: string; displayOrder: number; hash: string | null; embedUrl: string | null }>;
   duplicateOfRow: number | null;
   sequence: number | null;
   status: RowStatus;
@@ -140,7 +142,7 @@ export function previewImport(scopeIn: Partial<ImportScope>, rowsIn: ImportRowIn
 
     // Vimeo
     const vp = parseVimeoUrl(input.url);
-    const vimeo = vp.ok ? { ok: true, id: vp.id, hash: vp.hash, canonicalUrl: vp.canonicalUrl, error: null } : { ok: false, id: null, hash: null, canonicalUrl: null, error: vp.error };
+    const vimeo = vp.ok ? { ok: true, id: vp.id, hash: vp.hash, canonicalUrl: vp.canonicalUrl, embedUrl: vp.embedUrl, error: null } : { ok: false, id: null, hash: null, canonicalUrl: null, embedUrl: null, error: vp.error };
     if (!vp.ok) setStatus('INVALID_URL', vp.error);
 
     // Title
@@ -176,17 +178,29 @@ export function previewImport(scopeIn: Partial<ImportScope>, rowsIn: ImportRowIn
     if (match.inactive) problems.push(`Topic "${match.topicName}" is inactive in Topic Master.`);
 
     // Duplicates
-    const duplicates = vp.ok ? (byVimeo.get(vp.id) || []).map((v) => ({
-      videoId: v.id, title: v.title, topicId: v.topicId ?? null, topicName: v.topicName ?? null, chapter: v.chapter,
-      description: v.description || '', status: v.status, updatedAt: v.updatedAt, displayOrder: v.displayOrder,
-    })) : [];
+    const duplicates = vp.ok ? (byVimeo.get(vp.id) || []).map((v) => {
+      const src = resolveVimeoPlayback(v as any);
+      return {
+        videoId: v.id, title: v.title, topicId: v.topicId ?? null, topicName: v.topicName ?? null, chapter: v.chapter,
+        description: v.description || '', status: v.status, updatedAt: v.updatedAt, displayOrder: v.displayOrder,
+        hash: src.hash, embedUrl: src.embedUrl,
+      };
+    }) : [];
     let duplicateOfRow: number | null = null;
     if (vp.ok) {
       if (seenInFile.has(vp.id)) {
         duplicateOfRow = seenInFile.get(vp.id)!;
         setStatus('DUPLICATE_IN_FILE', `The same Vimeo video (${vp.id}) is already in row ${duplicateOfRow} of this file.`);
       } else seenInFile.set(vp.id, rowNo);
-      if (duplicates.length) setStatus('DUPLICATE_EXISTING', `Vimeo video ${vp.id} already exists in Video Master (${duplicates.map((d) => `#${d.videoId} "${d.title}"`).join(', ')}). Skip it, or choose Update to change the existing video.`);
+      if (duplicates.length) {
+        // Same Vimeo video = same id, whatever the privacy hash. A different hash is shown explicitly
+        // (a regenerated share link, or a hash the stored record lacks) and is only applied by a confirmed update.
+        const hashNotes = duplicates.map((d) =>
+          vp.hash && d.hash && vp.hash !== d.hash ? ` #${d.videoId} has a DIFFERENT privacy hash.`
+          : vp.hash && !d.hash ? ` #${d.videoId} has no privacy hash stored; Update would add this one.`
+          : !vp.hash && d.hash ? ` #${d.videoId} keeps its stored privacy hash.` : '').join('');
+        setStatus('DUPLICATE_EXISTING', `Vimeo video ${vp.id} already exists in Video Master (${duplicates.map((d) => `#${d.videoId} "${d.title}"`).join(', ')}). Skip it, or choose Update to change the existing video.${hashNotes}`);
+      }
     }
 
     const seqN = Number(input.sequence);
@@ -311,6 +325,7 @@ export async function commitImport(
             providerVideoId: row.vimeo.id!,
             vimeoVideoId: row.vimeo.id!,
             videoUrl: row.vimeo.canonicalUrl!,
+            sourceUrl: row.input.url,
             courseId: pv.scope.courseId,
             subjectId: pv.scope.subjectId,
             chapterId: pv.scope.chapterId,
@@ -336,6 +351,10 @@ export async function commitImport(
         if (!req.expectedUpdatedAt || req.expectedUpdatedAt !== target.updatedAt) { fail(`Video #${target.videoId} changed after the preview. Run the preview again before updating it.`); continue; }
         const next = { title: base.title, topicId: row.match.topicId, description: row.input.description || target.description };
         const changes: Record<string, { from: unknown; to: unknown }> = {};
+        // Playback link: changed only when the row carries a privacy hash that differs from the stored one
+        // (an existing hash is never removed by a row without one).
+        const hashChange = !!row.vimeo.hash && row.vimeo.hash !== target.hash;
+        if (hashChange) changes.playbackUrl = { from: target.embedUrl, to: row.vimeo.embedUrl };
         if (next.title !== target.title) changes.title = { from: target.title, to: next.title };
         if (Number(next.topicId) !== Number(target.topicId)) changes.topic = { from: target.topicName, to: row.match.topicName };
         if (next.description !== target.description) changes.description = { from: target.description, to: next.description };
@@ -344,6 +363,7 @@ export async function commitImport(
           const res = await updateVideo(target.videoId, {
             title: next.title, courseId: pv.scope.courseId, subjectId: pv.scope.subjectId, chapterId: pv.scope.chapterId,
             topicId: next.topicId!, description: next.description,
+            ...(hashChange ? { videoUrl: row.vimeo.canonicalUrl!, sourceUrl: row.input.url } : {}),
           } as any, adminLabel);
           if (res.success) results.push({ ...base, result: 'UPDATED', videoId: target.videoId, message: `Updated video #${target.videoId}.`, changes });
           else fail(res.error || 'Video could not be updated.');

@@ -46,6 +46,9 @@ async function POST_handler(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Video Provider ID or Vimeo ID is required.' }, { status: 400 });
     }
 
+    // Keep a submitted Vimeo LINK (it may carry the unlisted-video privacy hash) before reducing it to the id.
+    if (provider === 'VIMEO' && !/^\d+$/.test(providerVideoId) && !body.sourceUrl) body.sourceUrl = providerVideoId;
+
     // Auto-extract canonical ID if URL was provided
     providerVideoId = extractProviderVideoId(provider, providerVideoId);
     body.providerVideoId = providerVideoId;

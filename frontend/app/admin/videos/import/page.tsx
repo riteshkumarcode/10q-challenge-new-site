@@ -27,7 +27,7 @@ interface Row {
 }
 interface PreviewRow {
   rowNo: number;
-  vimeo: { ok: boolean; id: string | null; hash: string | null; canonicalUrl: string | null; error: string | null };
+  vimeo: { ok: boolean; id: string | null; hash: string | null; canonicalUrl: string | null; embedUrl: string | null; error: string | null };
   match: { topicId: number | null; topicName: string | null; method: string | null; candidates: Array<{ id: number; topicName: string }>; inactive: boolean };
   hierarchy: { courseTitle: string; subjectName: string; chapterName: string };
   duplicates: Array<{ videoId: number; title: string; topicId: number | null; topicName: string | null; chapter: string; description: string; status: string; updatedAt: string }>;
@@ -368,7 +368,12 @@ export default function VideoBulkImportPage() {
                       </td>
                       <td className="py-2 px-2">
                         <input className={`${cell} font-mono`} value={r.url} onChange={(e) => patch(r.key, { url: e.target.value })} />
-                        {p?.vimeo.ok && <p className="text-[10px] text-slate-500 mt-0.5">Vimeo id {p.vimeo.id}{p.vimeo.hash ? ` (unlisted hash ${p.vimeo.hash})` : ''}</p>}
+                        {p?.vimeo.ok && (
+                          <p className="text-[10px] text-slate-500 mt-0.5 break-all">
+                            Vimeo id {p.vimeo.id}{p.vimeo.hash ? ` · privacy hash ${p.vimeo.hash} (unlisted link)` : ' · no privacy hash (works only if the video is public)'}
+                            <br />Plays as: <span className="font-mono">{p.vimeo.embedUrl}</span>
+                          </p>
+                        )}
                       </td>
                       <td className="py-2 px-2 text-slate-600">
                         {p ? `${p.hierarchy.courseTitle} › ${p.hierarchy.subjectName} › ${p.hierarchy.chapterName}` : '—'}

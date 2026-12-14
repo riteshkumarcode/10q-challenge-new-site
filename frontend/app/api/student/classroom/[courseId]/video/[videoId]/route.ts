@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveVimeoPlayback } from '@/lib/video/vimeo';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { consumeRateLimit } from '@/lib/auth/rateLimiter';
 import { LearningProgressService } from '@/lib/learning/progress-service';
@@ -141,6 +142,7 @@ export async function GET(
   }
 
   // 10. Deliver sanitized playback configuration (never exposing server secrets or private keys)
+  const vimeoSource = String(video.provider || 'VIMEO').toUpperCase() === 'VIMEO' ? resolveVimeoPlayback(video as any) : null;
   return NextResponse.json({
     success: true,
     data: {
@@ -162,9 +164,11 @@ export async function GET(
       lastActivityAt,
       playbackConfig: {
         provider: (video.provider ? video.provider.toLowerCase() : 'vimeo'),
-        vimeoVideoId: video.vimeoVideoId,
+        vimeoVideoId: vimeoSource?.id || video.vimeoVideoId,
         providerVideoId: video.providerVideoId || video.vimeoVideoId,
         videoUrl: video.videoUrl,
+        // Official Vimeo embed-player URL resolved for every record, old or new (privacy hash kept).
+        ...(vimeoSource ? { embedUrl: vimeoSource.embedUrl, vimeoHash: vimeoSource.hash, playbackProblem: vimeoSource.ok ? null : 'INVALID_URL' } : {}),
         responsive: true,
         speed: true,
         color: '3F328A',
