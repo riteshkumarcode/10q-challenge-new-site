@@ -165,7 +165,7 @@ export function RelatedBlogsPicker({ value, onChange }: { value: number[]; onCha
                 <div className="flex-1 min-w-0">
                   <div className="text-xs font-bold text-slate-800 truncate">{b ? b.title : `Blog #${id}`}</div>
                   <div className="text-[11px] text-slate-500 truncate">
-                    {b ? `/blog/${b.slug}` : loadState === 'loading' ? 'Loading…' : 'This blog no longer exists'}
+                    {b ? `/blog-detail/${b.slug}` : loadState === 'loading' ? 'Loading…' : 'This blog no longer exists'}
                     {b && !published && <span className="ml-2 font-bold text-amber-700">{b.status} — not shown on the site until published</span>}
                   </div>
                 </div>

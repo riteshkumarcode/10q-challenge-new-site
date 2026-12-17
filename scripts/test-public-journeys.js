@@ -111,7 +111,7 @@ const inr = (n) => `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigi
     check(Array.isArray(items) && items.length === 1 && String(items[0].courseId) === String(course.id), 'cart holds exactly that course');
 
     console.log('5-7. Exam, test series and blog navigation');
-    for (const [list, prefix] of [['/exams', '/exam/'], ['/test-series', '/test-series/'], ['/blog', '/blog/']]) {
+    for (const [list, prefix] of [['/exams', '/exam/'], ['/test-series', '/test-series/'], ['/blog', '/blog-detail/']]) {
       exceptions.length = 0;
       await go(list);
       const href = await ev(`(() => { const a = [...document.querySelectorAll('a[href^="${prefix}"]')].map((x) => x.getAttribute('href')).find((h) => h.length > ${prefix.length} && !/\\/(category|author)\\//.test(h)); return a || null; })()`);

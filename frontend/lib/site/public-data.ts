@@ -27,6 +27,7 @@ import { readPlatformSettings } from '@/lib/db/settings';
 import { PricingEngine } from '@/lib/commerce/pricing';
 import { isPubliclyListed, isStandalonePurchasable, linkedCourseId, saleModelOf } from '@/lib/commerce/test-series-rules';
 import { sanitizeHtml } from '@/lib/content/security';
+import { publicCoursePath } from './legacy-pages';
 import { slugify } from './format';
 
 export { SITE_URL, SITE_NAME, absoluteUrl, slugify, formatDate, formatINR } from './format';
@@ -118,6 +119,8 @@ export interface PublicPrice {
 export interface PublicCourse {
   id: number;
   slug: string;
+  /** Canonical public URL path (a preserved legacy /course-detail/<slug> URL when one is mapped). */
+  path: string;
   title: string;
   shortDescription: string | null;
   descriptionHtml: string | null;
@@ -218,6 +221,7 @@ function toPublicCourse(c: CourseRecord & Record<string, any>): PublicCourse {
   return {
     id: Number(c.id),
     slug: String(c.slug),
+    path: publicCoursePath({ id: c.id, slug: String(c.slug) }),
     title: String(c.title),
     shortDescription,
     descriptionHtml,
@@ -310,6 +314,9 @@ export interface PublicExam {
   strategy: string | null;
   importantDates: Array<{ label: string; date: string }>;
   faqs: Array<{ question: string; answer: string }>;
+  /** Exam Master SEO fields (null when not set). */
+  metaTitle: string | null;
+  metaDescription: string | null;
 }
 
 function toPublicExam(e: ExamRecord & Record<string, any>): PublicExam {
@@ -330,6 +337,8 @@ function toPublicExam(e: ExamRecord & Record<string, any>): PublicExam {
     strategy: nonEmpty(e.preparationStrategy ?? e.strategy),
     importantDates: dates,
     faqs: faqList(e.faqs),
+    metaTitle: nonEmpty(e.metaTitle),
+    metaDescription: nonEmpty(e.metaDescription),
   };
 }
 
@@ -383,7 +392,7 @@ export interface PublicTestSeries {
   price: number | null;
   isFree: boolean;
   /** Course-linked series: included with this course (bought through the course, never separately). */
-  includedInCourse: { id: number; title: string; slug: string | null } | null;
+  includedInCourse: { id: number; title: string; slug: string | null; path: string | null } | null;
   /** Independent paid series that can be bought on its own right now. */
   purchasable: boolean;
 }
@@ -407,7 +416,12 @@ function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>): PublicTe
     // Course name for display; the link is given only when the course itself is publicly available.
     const c = getCourseBySlugOrId(String(courseId), { includeInactive: true }) as any;
     const pub = getCourseBySlugOrId(String(courseId), false) as any;
-    includedInCourse = { id: courseId, title: String(c?.title || `Course #${courseId}`), slug: pub?.slug ? String(pub.slug) : null };
+    includedInCourse = {
+      id: courseId,
+      title: String(c?.title || `Course #${courseId}`),
+      slug: pub?.slug ? String(pub.slug) : null,
+      path: pub?.slug ? publicCoursePath({ id: courseId, slug: String(pub.slug) }) : null,
+    };
   }
   const saleModel = saleModelOf(t);
   const price = courseId ? null : saleModel === 'FREE' ? 0 : Number.isFinite(Number(t.price)) ? Number(t.price) : null;
@@ -515,7 +529,7 @@ function toPublicBlog(b: any): PublicBlog {
     publishedAt: String(b.publishedAt || b.createdAt || ''),
     updatedAt: String(b.updatedAt || b.createdAt || ''),
     readingMinutes: Math.max(1, Math.round(words / 200)),
-    seoTitle: nonEmpty(b.seo?.metaTitle) || nonEmpty(b.seo?.title),
+    seoTitle: nonEmpty(b.seo?.metaTitle) || nonEmpty(b.seo?.seoTitle) || nonEmpty(b.seo?.title),
     seoDescription: nonEmpty(b.seo?.metaDescription) || nonEmpty(b.seo?.description),
     toc,
   };

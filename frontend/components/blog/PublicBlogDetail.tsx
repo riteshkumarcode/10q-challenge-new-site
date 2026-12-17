@@ -281,7 +281,7 @@ export default function PublicBlogDetail({ slug, previewToken, article, related 
     },
     mainEntityOfPage: {
       '@type': 'WebPage',
-      '@id': `https://10qchallenge.tech/blog/${blog.slug}`,
+      '@id': `https://10qchallenge.tech/blog-detail/${blog.slug}`,
     },
   };
 
@@ -305,7 +305,7 @@ export default function PublicBlogDetail({ slug, previewToken, article, related 
         '@type': 'ListItem',
         position: 3,
         name: blog.title,
-        item: `https://10qchallenge.tech/blog/${blog.slug}`,
+        item: `https://10qchallenge.tech/blog-detail/${blog.slug}`,
       },
     ],
   };
@@ -696,7 +696,7 @@ export default function PublicBlogDetail({ slug, previewToken, article, related 
                 {relatedBlogs.map((rel) => (
                   <Link
                     key={rel.id}
-                    href={`/blog/${rel.slug}`}
+                    href={`/blog-detail/${rel.slug}`}
                     className="group bg-slate-900 border border-slate-800 hover:border-amber-400 rounded-3xl overflow-hidden shadow-lg transition-all flex flex-col justify-between"
                   >
                     <div>

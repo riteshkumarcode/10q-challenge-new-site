@@ -12,7 +12,7 @@ export function LegacyBlogCard({ blog, headingLevel = 'h3' }) {
   return (
     <div className="bg-white rounded-2xl overflow-hidden border border-slate-200/90 hover:border-amber-400 shadow-md hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 flex flex-col justify-between group h-full">
       <div>
-        <Link to={`/blog/${blog.slug}`} className="block relative h-48 overflow-hidden bg-slate-100" aria-label={blog.title} tabIndex={-1}>
+        <Link to={`/blog-detail/${blog.slug}`} className="block relative h-48 overflow-hidden bg-slate-100" aria-label={blog.title} tabIndex={-1}>
           <img
             src={blog.coverImage || FALLBACK_IMAGE}
             alt=""
@@ -41,7 +41,7 @@ export function LegacyBlogCard({ blog, headingLevel = 'h3' }) {
           </div>
 
           <Heading className="text-lg font-bold text-slate-900 group-hover:text-amber-600 transition-colors line-clamp-2 leading-snug">
-            <Link to={`/blog/${blog.slug}`}>{blog.title}</Link>
+            <Link to={`/blog-detail/${blog.slug}`}>{blog.title}</Link>
           </Heading>
 
           {blog.excerpt && <p className="text-xs text-slate-600 line-clamp-3 leading-relaxed">{blog.excerpt}</p>}
@@ -57,7 +57,7 @@ export function LegacyBlogCard({ blog, headingLevel = 'h3' }) {
           )
         ) : <span />}
 
-        <Link to={`/blog/${blog.slug}`} className="inline-flex items-center space-x-1 text-xs font-bold text-amber-600 hover:text-amber-700 transition-colors">
+        <Link to={`/blog-detail/${blog.slug}`} className="inline-flex items-center space-x-1 text-xs font-bold text-amber-600 hover:text-amber-700 transition-colors">
           <span>Read More</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </Link>

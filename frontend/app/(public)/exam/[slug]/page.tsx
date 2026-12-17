@@ -2,6 +2,10 @@ import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import Exam from '@/src/views/Exam';
 import { getPublicExam, coursesForExam, listPublicTestSeries, absoluteUrl, SITE_NAME } from '@/lib/site/public-data';
+import { listLegacyInfoPages } from '@/lib/site/legacy-pages';
+import { LEGACY_EXAM_SEO } from '@/lib/site/legacy-seo';
+import Link from 'next/link';
+import { LegacyProgrammes } from '@/components/site/LegacyProgrammes';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,12 +25,15 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const found = getPublicExam(slug);
   if (!found) return { title: 'Exam not found', robots: { index: false } };
   const { exam } = found;
-  const description = exam.description || `${exam.name} preparation: courses, mock tests and guidance from 10Q Challenge.`;
+  // Exam Master SEO first, then the legacy website's own title/description for this exam page.
+  const legacy = LEGACY_EXAM_SEO[exam.slug];
+  const title = exam.metaTitle || legacy?.title || `${exam.name} Preparation | ${SITE_NAME}`;
+  const description = exam.metaDescription || legacy?.description || exam.description || `${exam.name} preparation: courses, mock tests and guidance from 10Q Challenge.`;
   return {
-    title: { absolute: `${exam.name} Preparation | ${SITE_NAME}` },
+    title: { absolute: title },
     description,
     alternates: { canonical: `/exam/${exam.slug}` },
-    openGraph: { url: absoluteUrl(`/exam/${exam.slug}`), title: `${exam.name} Preparation`, description },
+    openGraph: { url: absoluteUrl(`/exam/${exam.slug}`), title, description },
   };
 }
 
@@ -38,12 +45,21 @@ export default async function ExamPage({ params }: Props) {
   const { exam } = found;
 
   return (
-    <Exam
-      exam={exam}
-      courses={coursesForExam(exam)}
-      testSeries={listPublicTestSeries({ exam: exam.name })}
-      official={OFFICIAL_SITES[exam.slug] || null}
-      mentorshipHref={`/mentorship/${exam.slug}`}
-    />
+    <>
+      <Exam
+        exam={exam}
+        courses={coursesForExam(exam)}
+        testSeries={listPublicTestSeries({ exam: exam.name })}
+        official={OFFICIAL_SITES[exam.slug] || null}
+        mentorshipHref={`/mentorship/${exam.slug}`}
+      />
+      <LegacyProgrammes pages={listLegacyInfoPages({ examSlug: exam.slug })} examName={exam.name} />
+      <nav aria-label={`More ${exam.name} pages`} className="bg-slate-50 border-t border-slate-200">
+        <ul className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-wrap gap-x-6 gap-y-2 text-sm font-bold">
+          <li><Link href={`/testseries/${exam.slug}`} className="text-amber-700 hover:text-amber-800">{exam.name} test series &amp; mock tests</Link></li>
+          <li><Link href={`/mentorship/${exam.slug}`} className="text-amber-700 hover:text-amber-800">{exam.name} mentorship</Link></li>
+        </ul>
+      </nav>
+    </>
   );
 }

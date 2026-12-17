@@ -224,7 +224,7 @@ function normalizeBlogRecord(item: any): BlogRecord {
     seo: item.seo || {
       seoTitle: item.title,
       metaDescription: item.excerpt,
-      canonicalUrl: `https://10qchallenge.tech/blog/${item.slug}`,
+      canonicalUrl: `https://10qchallenge.tech/blog-detail/${item.slug}`,
       robotsIndex: true,
       robotsFollow: true,
     },
@@ -253,7 +253,7 @@ export function readBlogsFromDb(): BlogRecord[] {
               seo: item.seo || {
                 seoTitle: item.title,
                 metaDescription: item.excerpt,
-                canonicalUrl: `https://10qchallenge.tech/blog/${item.slug}`,
+                canonicalUrl: `https://10qchallenge.tech/blog-detail/${item.slug}`,
                 robotsIndex: true,
                 robotsFollow: true,
               },
@@ -434,7 +434,7 @@ export async function createBlog(
     seo: {
       seoTitle: data.seo?.seoTitle?.trim() || data.title.trim(),
       metaDescription: data.seo?.metaDescription?.trim() || data.excerpt?.trim() || data.title.trim(),
-      canonicalUrl: data.seo?.canonicalUrl?.trim() || `https://10qchallenge.tech/blog/${cleanSlug}`,
+      canonicalUrl: data.seo?.canonicalUrl?.trim() || `https://10qchallenge.tech/blog-detail/${cleanSlug}`,
       focusKeyword: data.seo?.focusKeyword?.trim() || undefined,
       secondaryKeywords: data.seo?.secondaryKeywords || [],
       robotsIndex: data.seo?.robotsIndex !== false,
@@ -800,7 +800,7 @@ export function generateBlogSitemapXml(): string {
   for (const b of blogs) {
     if (b.seo?.robotsIndex === false) continue;
     xml += `  <url>\n`;
-    xml += `    <loc>${baseUrl}/blog/${b.slug}</loc>\n`;
+    xml += `    <loc>${baseUrl}/blog-detail/${b.slug}</loc>\n`;
     xml += `    <lastmod>${new Date(b.updatedAt || b.publishedAt || b.createdAt).toISOString()}</lastmod>\n`;
     xml += `    <changefreq>weekly</changefreq>\n`;
     xml += `    <priority>0.7</priority>\n`;
@@ -828,8 +828,8 @@ export function generateBlogRssXml(): string {
   for (const b of blogs) {
     rss += `  <item>\n`;
     rss += `    <title><![CDATA[${b.title}]]></title>\n`;
-    rss += `    <link>${baseUrl}/blog/${b.slug}</link>\n`;
-    rss += `    <guid isPermaLink="true">${baseUrl}/blog/${b.slug}</guid>\n`;
+    rss += `    <link>${baseUrl}/blog-detail/${b.slug}</link>\n`;
+    rss += `    <guid isPermaLink="true">${baseUrl}/blog-detail/${b.slug}</guid>\n`;
     rss += `    <pubDate>${new Date(b.publishedAt || b.createdAt).toUTCString()}</pubDate>\n`;
     rss += `    <description><![CDATA[${b.excerpt}]]></description>\n`;
     rss += `    <category>${b.category}</category>\n`;

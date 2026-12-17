@@ -51,7 +51,7 @@ export function buildLlmsTxt(): string {
   if (courses.length) {
     for (const c of courses) {
       const price = c.price ? ` (${inr(c.price.netPayable)})` : '';
-      out.push(`- [${clean(c.title)}](${absoluteUrl(`/courses/${c.slug}`)})${price}${c.shortDescription ? `: ${short(c.shortDescription)}` : ''}`);
+      out.push(`- [${clean(c.title)}](${absoluteUrl(c.path)})${price}${c.shortDescription ? `: ${short(c.shortDescription)}` : ''}`);
     }
   } else {
     out.push('- No course is open for enrolment at the moment. New courses are listed on the Courses page when they open.');
@@ -71,7 +71,7 @@ export function buildLlmsTxt(): string {
 
   if (blogs.length) {
     out.push('## Articles', '');
-    for (const b of blogs) out.push(`- [${clean(b.title)}](${absoluteUrl(`/blog/${b.slug}`)})${b.excerpt ? `: ${short(b.excerpt)}` : ''}`);
+    for (const b of blogs) out.push(`- [${clean(b.title)}](${absoluteUrl(`/blog-detail/${b.slug}`)})${b.excerpt ? `: ${short(b.excerpt)}` : ''}`);
     out.push('');
   }
 

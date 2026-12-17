@@ -185,6 +185,8 @@ export const ALL_JSON_STORES = [
   'video-import-history.json',
   // Video Master Vimeo embed-check results (optional: missing means "not checked yet").
   'vimeo-checks.json',
+  // Pages preserved from the legacy website (optional: missing means "none imported").
+  'legacy-course-pages.json',
   ...MUTABLE_STUDENT_JSON_STORES,
 ] as const;
 

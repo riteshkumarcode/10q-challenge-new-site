@@ -59,9 +59,9 @@ export default function LegacyTestSeriesCard({ series, headingLevel = 'h3' }) {
       </div>
 
       <div className="mt-8 grid grid-cols-2 gap-3">
-        {series.includedInCourse && series.includedInCourse.slug ? (
+        {series.includedInCourse && series.includedInCourse.path ? (
           <Link
-            to={`/courses/${series.includedInCourse.slug}`}
+            to={series.includedInCourse.path}
             className="py-3.5 bg-amber-400 hover:bg-amber-500 text-slate-950 font-extrabold text-center rounded-xl transition-all shadow-md block cursor-pointer text-sm"
           >
             View Course

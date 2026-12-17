@@ -3,6 +3,8 @@ import { notFound, permanentRedirect } from 'next/navigation';
 import Mentorship from '@/src/views/Mentorship';
 import { whatsappHref } from '@/src/components/WhatsAppButton';
 import { getPublicExam, listPublicCourses, listPublicExams, getSiteContact, absoluteUrl, SITE_NAME } from '@/lib/site/public-data';
+import { listLegacyInfoPages } from '@/lib/site/legacy-pages';
+import { LegacyProgrammes } from '@/components/site/LegacyProgrammes';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +29,10 @@ export default async function ExamMentorshipPage({ params }: Props) {
   if (!found.canonical) permanentRedirect(`/mentorship/${found.exam.slug}`);
   const { exam } = found;
   const contact = getSiteContact();
+  // Mentorship programmes the legacy /mentorship/<exam> page listed (information pages).
+  const legacyMentorship = listLegacyInfoPages({ examSlug: exam.slug }).filter((p) => p.showInMentorship);
   return (
+    <>
     <Mentorship
       courses={listPublicCourses({ mentorship: true, exam: exam.name })}
       exams={listPublicExams().map((e) => ({ slug: e.slug, name: e.name }))}
@@ -37,5 +42,7 @@ export default async function ExamMentorshipPage({ params }: Props) {
         `/contact?topic=${encodeURIComponent(`Mentorship - ${exam.name}`)}`
       }
     />
+      <LegacyProgrammes pages={legacyMentorship} examName={exam.name} heading={`${exam.name} mentorship programmes`} />
+    </>
   );
 }

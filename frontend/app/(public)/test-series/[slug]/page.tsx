@@ -96,9 +96,9 @@ export default async function TestSeriesDetailPage({ params }: Props) {
                       This test series is part of <strong>{t.includedInCourse.title}</strong>. Students enrolled in that course get it
                       automatically in their student dashboard; it is not sold separately.
                     </p>
-                    {t.includedInCourse.slug && (
+                    {t.includedInCourse.path && (
                       <Link
-                        href={`/courses/${t.includedInCourse.slug}`}
+                        href={t.includedInCourse.path}
                         className="w-full py-4 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-base rounded-2xl shadow-lg transition-all flex items-center justify-center gap-2"
                       >
                         <span>View the course</span>

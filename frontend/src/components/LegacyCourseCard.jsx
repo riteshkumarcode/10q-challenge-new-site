@@ -10,7 +10,8 @@ import { useCart } from '@/contexts/CartContext';
 import { formatINR } from '@/lib/site/format';
 
 export function courseHref(course) {
-  return `/courses/${course.slug || course.id}`;
+  // Canonical public path (a preserved legacy /course-detail/<slug> URL when mapped).
+  return course.path || `/courses/${course.slug || course.id}`;
 }
 
 /**

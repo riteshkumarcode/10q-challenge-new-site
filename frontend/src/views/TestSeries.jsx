@@ -6,7 +6,7 @@ import LegacyTestSeriesCard from '../components/LegacyTestSeriesCard';
 
 /** Original "Online CBT Mock Test Series" page, rendered from published test series. */
 /** @param {Record<string, any>} props */
-export default function TestSeries({ series = [] }) {
+export default function TestSeries({ series = [], heading = null }) {
   return (
     <main className="min-h-screen bg-white text-slate-900 pt-24 pb-16">
       {/* Hero Header */}
@@ -16,7 +16,7 @@ export default function TestSeries({ series = [] }) {
             CBT Test Engine
           </span>
           <h1 className="text-3xl sm:text-5xl font-black text-slate-900 tracking-tight">
-            Turn Your Preparation Into Practice.
+            {heading || 'Turn Your Preparation Into Practice.'}
           </h1>
           <p className="text-slate-600 text-base sm:text-lg mt-3 font-normal">
             Practice with exam-oriented tests and question sets to identify knowledge gaps, improve accuracy and build confidence before examination day.

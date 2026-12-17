@@ -86,13 +86,32 @@ const nextConfig: NextConfig = {
         permanent: true,
       },
       // Public-website route consolidation (obsolete duplicates → canonical URLs).
-      { source: "/course-all", destination: "/courses", permanent: true },
+      { source: "/course-all", destination: "/courses", statusCode: 301 },
       { source: "/course/:slug", destination: "/courses/:slug", permanent: true },
-      { source: "/course-detail/:slug", destination: "/courses/:slug", permanent: true },
+      // Legacy website (10qchallenge.in) URLs are SERVED at their original paths:
+      // /course-detail/<slug>, /blog-detail/<slug>, /exam|/testseries|/mentorship/<exam>.
+      // Only addresses with no page of their own are permanently redirected (301) below.
       { source: "/testseries", destination: "/test-series", permanent: true },
-      { source: "/testseries/:slug", destination: "/test-series", permanent: true },
       { source: "/mentorship-detail/:slug", destination: "/mentorship/:slug", permanent: true },
-      { source: "/blog-detail/:slug", destination: "/blog/:slug", permanent: true },
+      // Old exam slug for Manipal (the new exam slug is manipal-met).
+      { source: "/exam/MET", destination: "/exam/manipal-met", statusCode: 301 },
+      { source: "/testseries/MET", destination: "/testseries/manipal-met", statusCode: 301 },
+      { source: "/mentorship/MET", destination: "/mentorship/manipal-met", statusCode: 301 },
+      // Old sitemap entries (generic pages on the old site).
+      { source: "/exam/jee2026", destination: "/exam/jee", statusCode: 301 },
+      { source: "/exam/viteee2026", destination: "/exam/viteee", statusCode: 301 },
+      { source: "/exam/index.html", destination: "/exams", statusCode: 301 },
+      // Pages of the earlier ASP.NET site still referenced externally (Wayback Machine, 2022-2025).
+      { source: "/aboutUs.aspx", destination: "/about", statusCode: 301 },
+      { source: "/contact.aspx", destination: "/contact", statusCode: 301 },
+      { source: "/FAQs.aspx", destination: "/#faq", statusCode: 301 },
+      { source: "/PrivacyPolicy.aspx", destination: "/privacy", statusCode: 301 },
+      { source: "/Courses.aspx", destination: "/courses", statusCode: 301 },
+      { source: "/courses.aspx", destination: "/courses", statusCode: 301 },
+      { source: "/CourseDetails.aspx", destination: "/courses", statusCode: 301 },
+      { source: "/Login.aspx", destination: "/login", statusCode: 301 },
+      { source: "/Register.aspx", destination: "/register", statusCode: 301 },
+      { source: "/student/courses.aspx", destination: "/student/courses", statusCode: 301 },
       {
         source: "/student-index",
         destination: "/student/dashboard",

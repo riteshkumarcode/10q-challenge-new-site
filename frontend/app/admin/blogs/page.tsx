@@ -263,7 +263,7 @@ export default function AdminBlogsPage() {
       seoTitle: blog.seo?.seoTitle || blog.title,
       metaDescription: blog.seo?.metaDescription || blog.excerpt,
       focusKeyword: blog.seo?.focusKeyword || '',
-      canonicalUrl: blog.seo?.canonicalUrl || `https://10qchallenge.tech/blog/${blog.slug}`,
+      canonicalUrl: blog.seo?.canonicalUrl || `https://10qchallenge.tech/blog-detail/${blog.slug}`,
       robotsIndex: blog.seo?.robotsIndex !== false,
       robotsFollow: blog.seo?.robotsFollow !== false,
       ogTitle: blog.seo?.ogTitle || blog.title,
@@ -315,7 +315,7 @@ export default function AdminBlogsPage() {
           seoTitle: formData.seoTitle.trim() || formData.title.trim(),
           metaDescription: formData.metaDescription.trim() || formData.excerpt.trim(),
           focusKeyword: formData.focusKeyword.trim() || undefined,
-          canonicalUrl: formData.canonicalUrl.trim() || `https://10qchallenge.tech/blog/${formData.slug}`,
+          canonicalUrl: formData.canonicalUrl.trim() || `https://10qchallenge.tech/blog-detail/${formData.slug}`,
           robotsIndex: formData.robotsIndex,
           robotsFollow: formData.robotsFollow,
           ogTitle: formData.ogTitle.trim() || formData.title.trim(),
@@ -772,7 +772,7 @@ export default function AdminBlogsPage() {
                           {/* Preview Action */}
                           {b.status === 'Published' ? (
                             <Link
-                              href={`/blog/${b.slug}`}
+                              href={`/blog-detail/${b.slug}`}
                               target="_blank"
                               className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
                               title="View Public Article"

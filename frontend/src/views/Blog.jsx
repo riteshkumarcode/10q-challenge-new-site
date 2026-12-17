@@ -20,10 +20,12 @@ export default function Blog({
   intro = null,
   showCategoryFilter = true,
   initialSearch = '',
+  initialPage = 1,
+  basePath = null,
 }) {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState(initialSearch);
-  const [currentPage, setCurrentPage] = useState(1);
+  const [currentPage, setCurrentPage] = useState(initialPage);
   const pageSize = 9;
 
   const filteredBlogs = useMemo(() => {
@@ -43,6 +45,9 @@ export default function Blog({
   const totalPages = Math.ceil(totalBlogs / pageSize) || 1;
   const startIndex = (currentPage - 1) * pageSize;
   const currentBlogs = filteredBlogs.slice(startIndex, startIndex + pageSize);
+  // Unfiltered listing pages are real URLs (?page=N) so every article is reachable by a crawlable link.
+  const linkMode = Boolean(basePath) && selectedCategory === 'all' && !searchQuery.trim();
+  const pageUrl = (n) => (n <= 1 ? basePath : `${basePath}?page=${n}`);
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900 pt-24 pb-16">
@@ -129,7 +134,7 @@ export default function Blog({
                   className="bg-white rounded-3xl overflow-hidden border border-slate-200 hover:border-amber-400 shadow-md hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 flex flex-col justify-between group"
                 >
                   <div>
-                    <Link to={`/blog/${blog.slug}`} className="block relative h-52 overflow-hidden bg-slate-100" tabIndex={-1} aria-hidden="true">
+                    <Link to={`/blog-detail/${blog.slug}`} className="block relative h-52 overflow-hidden bg-slate-100" tabIndex={-1} aria-hidden="true">
                       <img
                         src={blog.coverImage || FALLBACK_IMAGE}
                         alt=""
@@ -154,7 +159,7 @@ export default function Blog({
                       )}
 
                       <h2 className="text-lg font-extrabold text-slate-900 group-hover:text-amber-600 transition-colors line-clamp-2 leading-snug">
-                        <Link to={`/blog/${blog.slug}`}>{blog.title}</Link>
+                        <Link to={`/blog-detail/${blog.slug}`}>{blog.title}</Link>
                       </h2>
 
                       {blog.excerpt && <p className="text-xs text-slate-600 line-clamp-3 leading-relaxed">{blog.excerpt}</p>}
@@ -170,7 +175,7 @@ export default function Blog({
                       )
                     ) : <span />}
 
-                    <Link to={`/blog/${blog.slug}`} className="inline-flex items-center space-x-1 text-xs font-bold text-amber-600 hover:text-amber-700 transition-colors">
+                    <Link to={`/blog-detail/${blog.slug}`} className="inline-flex items-center space-x-1 text-xs font-bold text-amber-600 hover:text-amber-700 transition-colors">
                       <span>Read Article</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
@@ -199,6 +204,11 @@ export default function Blog({
           {/* Pagination Controls */}
           {totalPages > 1 && (
             <nav aria-label="Blog pages" className="flex items-center justify-center space-x-2 pt-6">
+              {linkMode && currentPage > 1 ? (
+                <a href={pageUrl(currentPage - 1)} rel="prev" className="p-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition-all" aria-label="Previous Page">
+                  <ChevronLeft className="w-5 h-5" />
+                </a>
+              ) : (
               <button
                 type="button"
                 disabled={currentPage === 1}
@@ -208,6 +218,7 @@ export default function Blog({
               >
                 <ChevronLeft className="w-5 h-5" />
               </button>
+              )}
               {Array.from({ length: totalPages }, (_, i) => i + 1)
                 .filter((p) => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 2)
                 .map((pageNum, idx, arr) => {
@@ -216,6 +227,19 @@ export default function Blog({
                   return (
                     <React.Fragment key={pageNum}>
                       {showDots && <span className="px-2 text-slate-400">...</span>}
+                      {linkMode ? (
+                        <a
+                          href={pageUrl(pageNum)}
+                          aria-current={currentPage === pageNum ? 'page' : undefined}
+                          className={`inline-flex items-center justify-center w-10 h-10 rounded-xl font-bold text-sm transition-all ${
+                            currentPage === pageNum
+                              ? 'bg-amber-400 text-slate-950 shadow-md scale-105'
+                              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {pageNum}
+                        </a>
+                      ) : (
                       <button
                         type="button"
                         onClick={() => setCurrentPage(pageNum)}
@@ -228,9 +252,15 @@ export default function Blog({
                       >
                         {pageNum}
                       </button>
+                      )}
                     </React.Fragment>
                   );
                 })}
+              {linkMode && currentPage < totalPages ? (
+                <a href={pageUrl(currentPage + 1)} rel="next" className="p-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition-all" aria-label="Next Page">
+                  <ChevronRight className="w-5 h-5" />
+                </a>
+              ) : (
               <button
                 type="button"
                 disabled={currentPage === totalPages}
@@ -240,6 +270,7 @@ export default function Blog({
               >
                 <ChevronRight className="w-5 h-5" />
               </button>
+              )}
             </nav>
           )}
 

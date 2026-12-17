@@ -2,6 +2,7 @@ import type { MetadataRoute } from 'next';
 import {
   listPublicCourses, listPublicExams, listPublicTestSeries, listPublishedBlogs, listBlogCategories, listBlogAuthors, absoluteUrl,
 } from '@/lib/site/public-data';
+import { listLegacyInfoPages } from '@/lib/site/legacy-pages';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,11 +34,14 @@ export default function sitemap(): MetadataRoute.Sitemap {
   const exams = listPublicExams();
   return [
     ...staticPages.map((p) => ({ url: absoluteUrl(p.path), lastModified: now, changeFrequency: p.freq, priority: p.priority })),
-    ...listPublicCourses().map((c) => ({ url: absoluteUrl(`/courses/${c.slug}`), lastModified: now, changeFrequency: 'weekly' as const, priority: 0.9 })),
+    ...listPublicCourses().map((c) => ({ url: absoluteUrl(c.path), lastModified: now, changeFrequency: 'weekly' as const, priority: 0.9 })),
     ...exams.map((e) => ({ url: absoluteUrl(`/exam/${e.slug}`), lastModified: now, changeFrequency: 'weekly' as const, priority: 0.8 })),
     ...exams.map((e) => ({ url: absoluteUrl(`/mentorship/${e.slug}`), lastModified: now, changeFrequency: 'monthly' as const, priority: 0.5 })),
+    ...exams.map((e) => ({ url: absoluteUrl(`/testseries/${e.slug}`), lastModified: now, changeFrequency: 'weekly' as const, priority: 0.6 })),
+    // Preserved legacy course pages (information pages; mapped ones are listed above via course.path).
+    ...listLegacyInfoPages().map((p) => ({ url: absoluteUrl(`/course-detail/${p.slug}`), lastModified: now, changeFrequency: 'monthly' as const, priority: p.closed ? 0.3 : 0.7 })),
     ...listPublicTestSeries().map((t) => ({ url: absoluteUrl(`/test-series/${t.slug}`), lastModified: now, changeFrequency: 'weekly' as const, priority: 0.6 })),
-    ...listPublishedBlogs().map((b) => ({ url: absoluteUrl(`/blog/${b.slug}`), lastModified: toDate(b.updatedAt || b.publishedAt), changeFrequency: 'monthly' as const, priority: 0.7 })),
+    ...listPublishedBlogs().map((b) => ({ url: absoluteUrl(`/blog-detail/${b.slug}`), lastModified: toDate(b.updatedAt || b.publishedAt), changeFrequency: 'monthly' as const, priority: 0.7 })),
     ...listBlogCategories().map((c) => ({ url: absoluteUrl(`/blog/category/${c.slug}`), lastModified: now, changeFrequency: 'weekly' as const, priority: 0.4 })),
     ...listBlogAuthors().map((a) => ({ url: absoluteUrl(`/blog/author/${a.slug}`), lastModified: now, changeFrequency: 'monthly' as const, priority: 0.3 })),
   ];

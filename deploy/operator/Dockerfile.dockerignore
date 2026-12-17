@@ -25,3 +25,4 @@ migrations/drafts/**
 !scripts/init-content-store.js
 !scripts/check-payu-readiness.js
 !scripts/migrate-question-test-series.js
+!scripts/legacy-site-import.js

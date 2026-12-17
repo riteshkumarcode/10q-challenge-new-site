@@ -443,7 +443,7 @@ export default function BlogDetail() {
                 {trendingBlogs.map((item) => (
                   <Link
                     key={item.id}
-                    to={`/blog/${item.slug}`}
+                    to={`/blog-detail/${item.slug}`}
                     className="flex items-start space-x-3 group cursor-pointer"
                   >
                     <div className="w-16 h-16 rounded-xl overflow-hidden bg-slate-100 shrink-0 border border-slate-200">
@@ -521,7 +521,7 @@ export default function BlogDetail() {
               >
                 <div>
                   <Link
-                    to={`/blog/${rel.slug}`}
+                    to={`/blog-detail/${rel.slug}`}
                     className="block relative h-48 overflow-hidden bg-slate-100 cursor-pointer"
                   >
                     <img
@@ -542,7 +542,7 @@ export default function BlogDetail() {
                       <span>{rel.readTime || '5 min read'}</span>
                     </div>
 
-                    <Link to={`/blog/${rel.slug}`}>
+                    <Link to={`/blog-detail/${rel.slug}`}>
                       <h3 className="text-base font-black text-slate-900 group-hover:text-amber-600 transition-colors line-clamp-2 leading-snug cursor-pointer">
                         {rel.title}
                       </h3>
@@ -563,7 +563,7 @@ export default function BlogDetail() {
                   </div>
 
                   <Link
-                    to={`/blog/${rel.slug}`}
+                    to={`/blog-detail/${rel.slug}`}
                     className="inline-flex items-center space-x-1 text-xs font-black text-amber-700 hover:text-amber-800 transition-colors"
                   >
                     <span>Read Guide</span>

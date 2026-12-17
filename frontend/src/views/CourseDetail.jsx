@@ -394,7 +394,7 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
                 return (
                   <li key={b.id}>
                     <article className="h-full flex flex-col bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden hover:shadow-md transition-shadow">
-                      <Link to={`/blog/${b.slug}`} className="block aspect-[16/9] bg-gradient-to-br from-[#2b1f63] to-[#1c1340] overflow-hidden" tabIndex={-1} aria-hidden="true">
+                      <Link to={`/blog-detail/${b.slug}`} className="block aspect-[16/9] bg-gradient-to-br from-[#2b1f63] to-[#1c1340] overflow-hidden" tabIndex={-1} aria-hidden="true">
                         {b.coverImage ? (
                           // Plain <img> like the rest of the public site: cover images may be external URLs
                           // (no next/image remote config). Fixed 16:9 box + width/height prevent layout shift.
@@ -409,10 +409,10 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
                       <div className="flex-1 flex flex-col p-6 gap-3">
                         {date && <time dateTime={b.publishedAt} className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{date}</time>}
                         <h3 className="text-lg font-black text-slate-900 leading-snug">
-                          <Link to={`/blog/${b.slug}`} className="hover:text-amber-700 transition-colors">{b.title}</Link>
+                          <Link to={`/blog-detail/${b.slug}`} className="hover:text-amber-700 transition-colors">{b.title}</Link>
                         </h3>
                         {b.excerpt && <p className="text-sm text-slate-600 leading-relaxed line-clamp-3">{b.excerpt}</p>}
-                        <Link to={`/blog/${b.slug}`} className="mt-auto inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 hover:text-amber-800" aria-label={`Read more: ${b.title}`}>
+                        <Link to={`/blog-detail/${b.slug}`} className="mt-auto inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 hover:text-amber-800" aria-label={`Read more: ${b.title}`}>
                           <span>Read More</span>
                           <ArrowRight className="w-4 h-4" />
                         </Link>

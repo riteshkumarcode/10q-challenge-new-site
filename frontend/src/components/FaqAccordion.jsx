@@ -11,7 +11,7 @@ export default function FaqAccordion() {
   };
 
   return (
-    <section className="py-20 bg-white text-slate-900 relative border-b border-slate-200 overflow-hidden">
+    <section id="faq" className="py-20 bg-white text-slate-900 relative border-b border-slate-200 overflow-hidden">
       
       {/* Background shape overlays */}
       <img src="/site/assets/img/bg/bg-21.svg" alt="" className="hidden lg:block absolute top-10 left-5 w-72 opacity-30 pointer-events-none" />

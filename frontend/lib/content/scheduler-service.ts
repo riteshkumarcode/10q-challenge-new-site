@@ -177,7 +177,7 @@ export class SchedulerService {
         authorName: article.author,
         categoryId: null,
         categorySlug: article.category.toLowerCase().replace(/\s+/g, '-'),
-        canonicalUrl: seoObj.canonicalUrl || `https://10qchallenge.tech/blog/${article.slug}`,
+        canonicalUrl: seoObj.canonicalUrl || `https://10qchallenge.tech/blog-detail/${article.slug}`,
         tagsCount: Array.isArray(article.tags) ? article.tags.length : 0,
         wordCount: words,
         readTimeMinutes: readMinutes,
@@ -238,7 +238,7 @@ export class SchedulerService {
       }
 
       // Step 8: Insert revalidation outbox event
-      const targetPaths = ['/blog', `/blog/${article.slug}`, `/blog-detail/${article.slug}`];
+      const targetPaths = ['/blog', `/blog-detail/${article.slug}`];
       await tx.query(
         `INSERT INTO content.revalidation_events (
           blog_id, event_type, slug, target_paths, status

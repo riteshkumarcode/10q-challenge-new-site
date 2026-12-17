@@ -23,7 +23,7 @@ export default function CoursesPage() {
           data={{
             '@context': 'https://schema.org',
             '@type': 'ItemList',
-            itemListElement: courses.map((c, i) => ({ '@type': 'ListItem', position: i + 1, url: absoluteUrl(`/courses/${c.slug}`), name: c.title })),
+            itemListElement: courses.map((c, i) => ({ '@type': 'ListItem', position: i + 1, url: absoluteUrl(c.path), name: c.title })),
           }}
         />
       )}

@@ -2,6 +2,10 @@ import React from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { ShieldCheck, Sparkles, GraduationCap } from 'lucide-react';
+import type { Metadata } from 'next';
+
+// Account pages are not search results (the legacy site indexed /login and /register).
+export const metadata: Metadata = { robots: { index: false, follow: true } };
 
 export default function AuthLayout({
   children,
