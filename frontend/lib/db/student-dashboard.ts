@@ -15,6 +15,7 @@ import { getStudentCoursesData } from './student-courses';
 import { LearningProgressService } from '@/lib/learning/progress-service';
 import { readVideosFromDb } from './videos';
 import { readDocumentsFromDb } from './documents';
+import { placementsForCourse, parsePlacementKey } from '../library/placements';
 import { readQuestionsFromDb } from './questions';
 import { readSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
@@ -333,6 +334,12 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
   };
 
   const enrolledCourseProgressList: DashboardCourseProgressItem[] = [];
+  const assignedKeyCache = new Map<string, string[]>();
+  const assignedKeys = (kind: 'VIDEO' | 'DOCUMENT', courseId: number): string[] => {
+    const k = `${kind}:${courseId}`;
+    if (!assignedKeyCache.has(k)) assignedKeyCache.set(k, placementsForCourse(kind, courseId).filter((p) => p.assignmentId).map((p) => p.key));
+    return assignedKeyCache.get(k)!;
+  };
 
   let totalAllTopics = 0;
   let completedAllTopics = 0;
@@ -358,6 +365,9 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
 
     const courseVideos = allVideos.filter((v) => getCourseIdForVideo(v) === courseIdNum);
     const courseDocuments = allDocuments.filter((d) => getCourseIdForDocument(d) === courseIdNum);
+    // Reusable library: additional placements of shared resources count once per placement.
+    const assignedV = assignedKeys('VIDEO', courseIdNum);
+    const assignedD = assignedKeys('DOCUMENT', courseIdNum);
 
     const progressPct = progressSummary ? progressSummary.courseCompletionPercentage : 0;
     const totalTopics = progressSummary ? progressSummary.totalTopics : 0;
@@ -387,9 +397,9 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
       completedChapters,
       totalTopics,
       completedTopics,
-      totalVideos: courseVideos.length,
+      totalVideos: courseVideos.length + assignedV.length,
       completedVideos: 0, // Populated via content progress below
-      totalDocuments: courseDocuments.length,
+      totalDocuments: courseDocuments.length + assignedD.length,
       completedDocuments: 0, // Populated via content progress below
       lastActivityAt: lastActivity,
       continueUrl: `/student/courses/${courseIdNum}`,
@@ -443,11 +453,13 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
       .map((r) => String(r.content_identifier))
   );
 
+  const allAssignedVideoKeys = eligibleCourseIds.flatMap((cid) => assignedKeys('VIDEO', cid));
+  const allAssignedDocKeys = eligibleCourseIds.flatMap((cid) => assignedKeys('DOCUMENT', cid));
   const completedVideosCount = eligibleVideos.filter((v) =>
     completedVideoIds.has(String(v.id)) || completedVideoIds.has(String(v.vimeoVideoId))
-  ).length;
+  ).length + allAssignedVideoKeys.filter((k) => completedVideoIds.has(k)).length;
 
-  const totalVideosCount = eligibleVideos.length;
+  const totalVideosCount = eligibleVideos.length + allAssignedVideoKeys.length;
   const remainingVideosCount = Math.max(0, totalVideosCount - completedVideosCount);
   const videoCompletionPercentage =
     totalVideosCount > 0 ? Number(((completedVideosCount / totalVideosCount) * 100).toFixed(1)) : 0;
@@ -460,8 +472,9 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
       .map((r) => String(r.content_identifier))
   );
 
-  const completedDocsCount = eligibleDocs.filter((d) => completedDocIds.has(String(d.id))).length;
-  const totalDocsCount = eligibleDocs.length;
+  const completedDocsCount = eligibleDocs.filter((d) => completedDocIds.has(String(d.id))).length
+    + allAssignedDocKeys.filter((k) => completedDocIds.has(k)).length;
+  const totalDocsCount = eligibleDocs.length + allAssignedDocKeys.length;
   const remainingDocsCount = Math.max(0, totalDocsCount - completedDocsCount);
   const docCompletionPercentage =
     totalDocsCount > 0 ? Number(((completedDocsCount / totalDocsCount) * 100).toFixed(1)) : 0;
@@ -471,10 +484,11 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
     const cVideos = allVideos.filter((v) => getCourseIdForVideo(v) === courseItem.courseId);
     courseItem.completedVideos = cVideos.filter((v) =>
       completedVideoIds.has(String(v.id)) || completedVideoIds.has(String(v.vimeoVideoId))
-    ).length;
+    ).length + assignedKeys('VIDEO', courseItem.courseId).filter((k) => completedVideoIds.has(k)).length;
 
     const cDocs = allDocuments.filter((d) => getCourseIdForDocument(d) === courseItem.courseId);
-    courseItem.completedDocuments = cDocs.filter((d) => completedDocIds.has(String(d.id))).length;
+    courseItem.completedDocuments = cDocs.filter((d) => completedDocIds.has(String(d.id))).length
+      + assignedKeys('DOCUMENT', courseItem.courseId).filter((k) => completedDocIds.has(k)).length;
   }
 
   // Recent video & document activity
@@ -482,7 +496,9 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
     .filter((r) => r.content_type === 'VIDEO')
     .slice(0, 5)
     .map((r) => {
-      const v = allVideos.find((vid) => String(vid.id) === r.content_identifier || String(vid.vimeoVideoId) === r.content_identifier);
+      const ak = parsePlacementKey(r.content_identifier);
+      const v = allVideos.find((vid) => String(vid.id) === r.content_identifier || String(vid.vimeoVideoId) === r.content_identifier)
+        || (ak && ak.assignmentId ? allVideos.find((vid) => Number(vid.id) === ak.resourceId) : undefined);
       const course = enrolledCourseProgressList.find((c) => c.courseId === Number(r.course_id));
       return {
         id: v ? Number(v.id) : 0,
@@ -498,7 +514,9 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
     .filter((r) => r.content_type === 'PDF')
     .slice(0, 5)
     .map((r) => {
-      const d = allDocuments.find((doc) => String(doc.id) === r.content_identifier);
+      const dk = parsePlacementKey(r.content_identifier);
+      const d = allDocuments.find((doc) => String(doc.id) === r.content_identifier)
+        || (dk && dk.assignmentId ? readDocumentsFromDb().find((doc) => Number(doc.id) === dk.resourceId && doc.status === 'Published') : undefined);
       const course = enrolledCourseProgressList.find((c) => c.courseId === Number(r.course_id));
       return {
         id: d ? Number(d.id) : 0,

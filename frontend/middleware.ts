@@ -4,6 +4,7 @@ import { verifyJwt, AUTH_COOKIE_NAME } from './lib/auth/jwt';
 export const config = {
   matcher: [
     '/admin/:path*',
+    '/preview/:path*',
     '/student/:path*',
   ],
 };
@@ -22,8 +23,8 @@ export async function middleware(req: NextRequest) {
   const isAuthenticated = Boolean(payload);
   const isAdmin = payload?.role === 'ADMIN';
 
-  // 1. Guard Admin Routes (/admin/*)
-  if (pathname.startsWith('/admin')) {
+  // 1. Guard Admin Routes (/admin/*) and admin content previews (/preview/*)
+  if (pathname.startsWith('/admin') || pathname.startsWith('/preview/')) {
     if (!isAuthenticated || !isAdmin) {
       const loginUrl = new URL('/login', req.url);
       loginUrl.searchParams.set('redirect', pathname);

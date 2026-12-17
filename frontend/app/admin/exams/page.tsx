@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
+import { CharCount, SEO_LIMITS } from '@/components/admin/seo/SeoTools';
 
 interface ExamCategory {
   id: number;
@@ -632,7 +633,7 @@ export default function AdminExamsPage() {
                 </span>
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-0.5">Meta Title</label>
+                    <label className="flex items-center justify-between text-[11px] font-medium text-slate-600 mb-0.5"><span>Meta Title</span><CharCount value={formData.metaTitle || ''} {...SEO_LIMITS.title} /></label>
                     <input
                       type="text"
                       placeholder="e.g. BITSAT 2026 Preparation | 10Q Challenge"
@@ -642,7 +643,7 @@ export default function AdminExamsPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-600 mb-0.5">Meta Description</label>
+                    <label className="flex items-center justify-between text-[11px] font-medium text-slate-600 mb-0.5"><span>Meta Description</span><CharCount value={formData.metaDescription || ''} {...SEO_LIMITS.description} /></label>
                     <input
                       type="text"
                       placeholder="e.g. Master BITSAT with top BITSian mentors..."

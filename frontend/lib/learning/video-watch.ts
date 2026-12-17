@@ -45,7 +45,7 @@ export async function recordWatchReport(params: { userId: number; courseId: numb
   const ids = videoProgressIdentifiers(params.video);
   const started = (await db.query(`SELECT status FROM learning.student_content_progress WHERE user_id = $1 AND content_type = 'VIDEO' AND content_identifier = ANY($2::text[]) LIMIT 1`, [params.userId, ids])).rows[0];
   if (!started) return { ok: false, status: 409, code: 'VIDEO_NOT_STARTED', error: 'Open the video in the classroom first.' };
-  const key = ledgerKey(params.userId, params.video.id);
+  const key = ledgerKey(params.userId, params.video.__progressKey || params.video.id);
   return db.transaction(async (tx) => {
     let row = (await tx.query(`SELECT id, metadata FROM learning.student_learning_events WHERE idempotency_key = $1 FOR UPDATE`, [key])).rows[0];
     let ledger = row ? parseLedger(row.metadata) || emptyLedger() : emptyLedger();
@@ -56,7 +56,7 @@ export async function recordWatchReport(params: { userId: number; courseId: numb
         `INSERT INTO learning.student_learning_events (user_id, course_id, event_type, content_type, content_identifier, event_at, idempotency_key, metadata, student_uuid)
          VALUES ($1, $2, 'VIDEO_STARTED', 'VIDEO', $3, NOW(), $4, $5::jsonb, $6)
          ON CONFLICT (idempotency_key) DO NOTHING`,
-        [params.userId, params.courseId, String(params.video.id), key, JSON.stringify(step.ledger), resolveStudentUuid(params.userId)]
+        [params.userId, params.courseId, String(params.video.__progressKey || params.video.id), key, JSON.stringify(step.ledger), resolveStudentUuid(params.userId)]
       );
       persisted = true;
     } else if (step.changed) {
@@ -70,5 +70,5 @@ export async function recordWatchReport(params: { userId: number; courseId: numb
 }
 
 export async function evaluateVideoCompletion(userId: number, video: any, durationSeconds: number) {
-  return evaluateCompletion(await getWatchLedger(userId, video.id), durationSeconds, videoCompletionPolicy());
+  return evaluateCompletion(await getWatchLedger(userId, video.__progressKey || video.id), durationSeconds, videoCompletionPolicy());
 }

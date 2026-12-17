@@ -39,6 +39,7 @@ import {
   ArchiveRestore,
   FileSpreadsheet,
   Scale,
+  Library,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -139,10 +140,22 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
         icon: Video
       },
       {
+        id: 'Video Library',
+        name: 'Video Library',
+        href: '/admin/videos/library',
+        icon: Library
+      },
+      {
         id: 'Document Master',
         name: 'Document Master',
         href: '/admin/documents',
         icon: FileText
+      },
+      {
+        id: 'Document Library',
+        name: 'Document Library',
+        href: '/admin/documents/library',
+        icon: Library
       },
       {
         id: 'PDF Library',
@@ -311,7 +324,9 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
     if (href === '/admin/dashboard') {
       return pathname === '/admin/dashboard' || pathname === '/admin';
     }
-    return pathname.startsWith(href);
+    if (!pathname.startsWith(href)) return false;
+    // A more specific item (e.g. /admin/videos/library) wins over its parent (/admin/videos).
+    return !ADMIN_NAV_GROUPS.some((g) => g.items.some((i) => i.href !== href && i.href.startsWith(href + '/') && pathname.startsWith(i.href)));
   };
 
   const sidebarContent = (

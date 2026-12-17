@@ -4,7 +4,22 @@ import { Link } from '@/src/compat/router';
 import {
   Star, Clock, BookOpen, ShieldCheck,
   ArrowRight, MessageCircle, Sparkles, Check, Share2, Flame, Layers, UserCheck, Newspaper,
+  Video, FileCheck, Calendar, BarChart3, Trophy, Smartphone, Quote, ChevronDown, GraduationCap, ClipboardList,
 } from 'lucide-react';
+
+/** Icons offered for Course Page CMS feature cards (lib/db/course-pages.ts FEATURE_ICONS). */
+const FEATURE_ICON = {
+  check: Check, video: Video, book: BookOpen, test: FileCheck, doubt: MessageCircle, mentor: GraduationCap,
+  calendar: Calendar, chart: BarChart3, trophy: Trophy, mobile: Smartphone, shield: ShieldCheck, star: Star,
+};
+
+const HERO_BG = {
+  default: 'bg-gradient-to-b from-[#2b1f63] via-[#241952] to-[#1c1340] border-purple-900/40',
+  navy: 'bg-gradient-to-b from-[#0f2a5c] via-[#0c2250] to-[#081a3d] border-blue-900/40',
+  emerald: 'bg-gradient-to-b from-[#064e3b] via-[#053f30] to-[#032e23] border-emerald-900/40',
+  slate: 'bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950 border-slate-800',
+  image: 'bg-slate-950 border-slate-800',
+};
 import LegacyCourseCard, { CourseImage, priceView, useEnrollCourse } from '../components/LegacyCourseCard';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -38,7 +53,7 @@ function SectionHeading({ id, eyebrow, title, tone = 'amber' }) {
  * Related Courses → Related Blogs. Sections without real data are omitted, never filled with defaults.
  */
 /** @param {Record<string, any>} props */
-export default function CourseDetail({ course, curriculum = null, related = [], relatedBlogs = [], examHref = null, askHref }) {
+export default function CourseDetail({ course, page = null, curriculum = null, related = [], relatedBlogs = [], examHref = null, askHref }) {
   const [activeTab, setActiveTab] = useState('overview');
   const [isCopied, setIsCopied] = useState(false);
   const { enroll, busyId } = useEnrollCourse();
@@ -62,14 +77,30 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
     curriculum && curriculum.topicsCount > 0 && { icon: Layers, label: 'Topics', value: plural(curriculum.topicsCount, 'topic') },
   ].filter(Boolean);
 
-  const inclusions = Array.isArray(course.batchInclusions) ? course.batchInclusions : [];
+  // Course Page CMS (published sections). page === null → the original layout, unchanged.
+  const hero = page?.hero || {};
+  const inclusions = page?.inclusions || (Array.isArray(course.batchInclusions) ? course.batchInclusions : []);
+  const highlights = page?.highlights || [];
+  const features = page?.features || [];
+  const faqs = page?.faqs || [];
+  const testimonials = page?.testimonials || [];
+  const relatedExams = page?.relatedExams || [];
+  const relatedTestSeries = page?.relatedTestSeries || [];
+  const showCurriculum = Boolean(page && (page.curriculum.title || page.curriculum.introHtml || (page.curriculum.showCounts && curriculum)));
+  const ctaIsExternal = /^https?:/.test(hero.ctaHref || '');
+  const heroBg = HERO_BG[hero.background] || HERO_BG.default;
+  const heroImage = hero.desktopImage || hero.mobileImage;
 
   const tabs = [
     course.descriptionHtml && { id: 'overview', label: 'About' },
+    features.length > 0 && { id: 'features', label: 'Features' },
+    showCurriculum && { id: 'curriculum', label: 'Curriculum' },
     course.additionalDetailsHtml && { id: 'batch-details', label: 'Batch Details' },
     inclusions.length > 0 && { id: 'included', label: "What's Included" },
     course.mentor && { id: 'mentor', label: 'Instructors & Mentors' },
-    related.length > 0 && { id: 'related', label: 'Related Courses' },
+    testimonials.length > 0 && { id: 'testimonials', label: 'Student Reviews' },
+    faqs.length > 0 && { id: 'faq', label: 'FAQs' },
+    (related.length > 0 || relatedTestSeries.length > 0 || relatedExams.length > 0) && { id: 'related', label: 'Related Courses' },
     relatedBlogs.length > 0 && { id: 'related-blogs', label: 'Related Blogs' },
   ].filter(Boolean);
 
@@ -77,7 +108,14 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
     <article className="min-h-screen bg-slate-50 text-slate-900 pt-20 pb-20 selection:bg-amber-400 selection:text-slate-950">
 
       {/* 1. Course Header / Hero Section */}
-      <header className="relative bg-gradient-to-b from-[#2b1f63] via-[#241952] to-[#1c1340] text-white pt-10 pb-20 border-b border-purple-900/40 overflow-hidden">
+      <header className={`relative ${heroBg} text-white pt-10 pb-20 border-b overflow-hidden`}>
+        {hero.background === 'image' && hero.desktopImage && (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={hero.desktopImage} alt="" className="absolute inset-0 w-full h-full object-cover opacity-40" />
+            <div className="absolute inset-0 bg-gradient-to-b from-slate-950/70 via-slate-950/60 to-slate-950/90" />
+          </>
+        )}
         <div className="absolute top-0 right-0 w-96 h-96 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-10 left-10 w-96 h-96 bg-purple-500/15 rounded-full blur-3xl pointer-events-none" />
 
@@ -127,13 +165,28 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
 
               {/* Course Main Heading */}
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white leading-tight tracking-tight">
-                {course.title}
+                {hero.heading || course.title}
               </h1>
 
-              {course.shortDescription && (
+              {(hero.subheading || course.shortDescription) && (
                 <p className="text-slate-200 text-base sm:text-lg leading-relaxed font-normal">
-                  {course.shortDescription}
+                  {hero.subheading || course.shortDescription}
                 </p>
+              )}
+
+              {hero.descriptionHtml && (
+                <div className="text-slate-200/90 text-sm sm:text-base leading-relaxed space-y-3 [&_a]:text-amber-300 [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_strong]:text-white break-words" dangerouslySetInnerHTML={{ __html: hero.descriptionHtml }} />
+              )}
+
+              {hero.ctaHref && (
+                <a
+                  href={hero.ctaHref}
+                  {...(ctaIsExternal ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                  className="inline-flex items-center gap-2 rounded-2xl bg-amber-400 px-6 py-3 text-sm font-black text-slate-950 shadow-lg transition-colors hover:bg-amber-500"
+                >
+                  <span>{hero.ctaText || 'Learn more'}</span>
+                  <ArrowRight className="w-4 h-4" />
+                </a>
               )}
 
               {/* Stats Row (admin-entered values only) */}
@@ -197,7 +250,15 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
 
                 {/* Media Box */}
                 <div className="relative h-52 sm:h-56 rounded-2xl overflow-hidden bg-slate-950 shadow-md">
-                  <CourseImage course={course} className="w-full h-full object-cover" />
+                  {heroImage && hero.background !== 'image' ? (
+                    <picture>
+                      {hero.mobileImage && hero.desktopImage && <source media="(max-width: 639px)" srcSet={hero.mobileImage} />}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={heroImage} alt={hero.imageAlt || course.imageAlt || course.title} className="w-full h-full object-cover" />
+                    </picture>
+                  ) : (
+                    <CourseImage course={course} className="w-full h-full object-cover" />
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent" />
                   {course.exam && (
                     <span className="absolute top-3 right-3 bg-amber-400 text-slate-950 font-black text-[10px] px-2.5 py-0.5 rounded-md uppercase shadow">
@@ -238,7 +299,7 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
                       disabled={busyId === course.id}
                       className="w-full py-4 bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-base rounded-2xl shadow-lg transition-all hover:scale-[1.02] active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70"
                     >
-                      <span>{busyId === course.id ? 'Opening checkout…' : 'Enroll Now & Start Learning'}</span>
+                      <span>{busyId === course.id ? 'Opening checkout…' : (!hero.ctaHref && hero.ctaText) || 'Enroll Now & Start Learning'}</span>
                       <ArrowRight className="w-5 h-5" />
                     </button>
                   )}
@@ -306,11 +367,73 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
       {/* 3. Main Content Container */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-16">
 
+        {/* CMS: HIGHLIGHTS */}
+        {highlights.length > 0 && (
+          <section aria-label="Course highlights">
+            <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {highlights.map((h, i) => (
+                <li key={i} className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+                  <span className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mb-3" aria-hidden="true">
+                    <Sparkles className="w-4 h-4" />
+                  </span>
+                  {h.title && <h2 className="text-sm font-black text-slate-900">{h.title}</h2>}
+                  {h.text && <p className="mt-1 text-sm text-slate-600 leading-relaxed break-words">{h.text}</p>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {/* SECTION 1: ABOUT COURSE (long description) */}
         {course.descriptionHtml && (
           <section id="overview" aria-labelledby="overview-title" className="bg-white rounded-3xl p-7 sm:p-10 border border-slate-200 shadow-sm space-y-8">
             <SectionHeading id="overview-title" eyebrow="Course Overview" title={`About ${course.title}`} />
             <div className={RICH_TEXT} dangerouslySetInnerHTML={{ __html: course.descriptionHtml }} />
+          </section>
+        )}
+
+        {/* CMS: FEATURES */}
+        {features.length > 0 && (
+          <section id="features" aria-labelledby="features-title" className="bg-white rounded-3xl p-7 sm:p-10 border border-slate-200 shadow-sm space-y-6">
+            <SectionHeading id="features-title" eyebrow="Course Features" title="What You Get" />
+            <ul className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pt-2">
+              {features.map((ft, i) => {
+                const Icon = FEATURE_ICON[ft.icon] || Check;
+                return (
+                  <li key={i} className="flex items-start gap-3 p-5 bg-slate-50 rounded-2xl border border-slate-200/80">
+                    <span className="w-9 h-9 rounded-xl bg-[#2b1f63] text-amber-400 flex items-center justify-center shrink-0" aria-hidden="true">
+                      <Icon className="w-4 h-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-black text-slate-900">{ft.title}</h3>
+                      {ft.text && <p className="mt-1 text-sm text-slate-600 leading-relaxed break-words">{ft.text}</p>}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        {/* CMS: CURRICULUM (intro text + Course Master counts; the curriculum itself is managed in Course Master) */}
+        {showCurriculum && (
+          <section id="curriculum" aria-labelledby="curriculum-title" className="bg-white rounded-3xl p-7 sm:p-10 border border-slate-200 shadow-sm space-y-6">
+            <SectionHeading id="curriculum-title" eyebrow="Curriculum" title={page.curriculum.title || 'Course Curriculum'} />
+            {page.curriculum.introHtml && <div className={RICH_TEXT} dangerouslySetInnerHTML={{ __html: page.curriculum.introHtml }} />}
+            {page.curriculum.showCounts && curriculum && (
+              <ul className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {[
+                  { icon: BookOpen, label: 'Subjects', value: curriculum.subjectsCount },
+                  { icon: ClipboardList, label: 'Chapters', value: curriculum.chaptersCount },
+                  { icon: Layers, label: 'Topics', value: curriculum.topicsCount },
+                ].filter((m) => m.value > 0).map((m) => (
+                  <li key={m.label} className="flex items-center gap-3 p-4 bg-slate-50 rounded-2xl border border-slate-200/80">
+                    <m.icon className="w-5 h-5 text-amber-600" aria-hidden="true" />
+                    <span className="text-sm font-bold text-slate-700"><span className="text-lg font-black text-slate-900">{m.value}</span> {m.label}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         )}
 
@@ -357,6 +480,82 @@ export default function CourseDetail({ course, curriculum = null, related = [], 
                 <p className="text-xs sm:text-sm font-bold text-amber-700">Mentor for {course.title}</p>
               </div>
             </div>
+          </section>
+        )}
+
+        {/* CMS: TESTIMONIALS (published only) */}
+        {testimonials.length > 0 && (
+          <section id="testimonials" aria-labelledby="testimonials-title" className="space-y-6">
+            <SectionHeading id="testimonials-title" eyebrow="Student Voices" title="What Our Students Say" tone="emerald" />
+            <ul className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {testimonials.map((t, i) => (
+                <li key={i}>
+                  <figure className="h-full flex flex-col gap-4 bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
+                    <Quote className="w-6 h-6 text-amber-500" aria-hidden="true" />
+                    {t.rating && (
+                      <p className="flex items-center gap-1 text-sm font-black text-slate-900" aria-label={`Rated ${t.rating} out of 5`}>
+                        <Star className="w-4 h-4 fill-amber-400 text-amber-400" aria-hidden="true" />{t.rating}/5
+                      </p>
+                    )}
+                    <blockquote className="text-sm text-slate-700 leading-relaxed break-words flex-1">{t.quote}</blockquote>
+                    <figcaption className="text-xs">
+                      <span className="block font-black text-slate-900">{t.name}</span>
+                      {t.context && <span className="text-slate-500">{t.context}</span>}
+                    </figcaption>
+                  </figure>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {/* CMS: FAQs (FAQPage structured data is emitted for the same list) */}
+        {faqs.length > 0 && (
+          <section id="faq" aria-labelledby="faq-title" className="bg-white rounded-3xl p-7 sm:p-10 border border-slate-200 shadow-sm space-y-6">
+            <SectionHeading id="faq-title" eyebrow="FAQs" title="Frequently Asked Questions" />
+            <div className="divide-y divide-slate-200 border-y border-slate-200">
+              {faqs.map((f, i) => (
+                <details key={i} className="group py-4">
+                  <summary className="flex cursor-pointer list-none items-start justify-between gap-4 text-sm sm:text-base font-bold text-slate-900">
+                    <span>{f.question}</span>
+                    <ChevronDown className="w-5 h-5 shrink-0 text-slate-500 transition-transform group-open:rotate-180" aria-hidden="true" />
+                  </summary>
+                  <p className="mt-3 text-sm text-slate-600 leading-relaxed whitespace-pre-line break-words">{f.answer}</p>
+                </details>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* CMS: RELATED EXAMS & TEST SERIES (validated: public exams, listed Test Series) */}
+        {(relatedExams.length > 0 || relatedTestSeries.length > 0) && (
+          <section id={related.length > 0 ? undefined : 'related'} aria-labelledby="related-extra-title" className="space-y-6">
+            <SectionHeading id="related-extra-title" eyebrow="Keep Preparing" title="Related Exams & Test Series" />
+            {relatedExams.length > 0 && (
+              <ul className="flex flex-wrap gap-2">
+                {relatedExams.map((e) => (
+                  <li key={e.slug}>
+                    <Link to={`/exam/${e.slug}`} className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-white px-4 py-2 text-xs font-bold text-[#2b1f63] hover:border-amber-400">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />{e.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {relatedTestSeries.length > 0 && (
+              <ul className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {relatedTestSeries.map((t) => (
+                  <li key={t.id} className="flex flex-col gap-2 bg-white rounded-3xl border border-slate-200 p-6 shadow-sm">
+                    {t.examTag && <span className="text-[11px] font-black uppercase tracking-wider text-amber-700">{t.examTag}</span>}
+                    <h3 className="text-base font-black text-slate-900">{t.title}</h3>
+                    {t.description && <p className="text-sm text-slate-600 line-clamp-3">{t.description}</p>}
+                    <Link to={`/test-series/${t.slug}`} className="mt-auto inline-flex items-center gap-1.5 text-xs font-bold text-amber-700 hover:text-amber-800">
+                      <span>View Test Series</span><ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         )}
 

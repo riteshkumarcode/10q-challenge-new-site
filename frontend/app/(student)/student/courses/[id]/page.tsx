@@ -46,6 +46,11 @@ import { DoubtModal } from '@/components/student/DoubtModal';
 import { NoteModal } from '@/components/student/NoteModal';
 import { CourseTestSeriesPanel } from '@/components/student/CourseTestSeriesPanel';
 
+/** Placement key of a classroom video / document (reusable library: one resource, many placements). */
+const itemKey = (x: { id: number; key?: string } | null | undefined): string => (x ? x.key || String(x.id) : '');
+const assignmentQuery = (x: { assignmentId?: number | null } | null | undefined): string =>
+  x && x.assignmentId ? `?assignment=${x.assignmentId}` : '';
+
 interface ClassroomPageProps {
   params: Promise<{ id?: string; courseId?: string }>;
 }
@@ -125,8 +130,8 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
   const [isNoteModalOpen, setIsNoteModalOpen] = useState(false);
   const [noteModalContext, setNoteModalContext] = useState<any>(null);
   const [mutatingTopicId, setMutatingTopicId] = useState<number | null>(null);
-  const [mutatingVideoId, setMutatingVideoId] = useState<number | null>(null);
-  const [mutatingDocId, setMutatingDocId] = useState<number | null>(null);
+  const [mutatingVideoId, setMutatingVideoId] = useState<string | null>(null);
+  const [mutatingDocId, setMutatingDocId] = useState<string | null>(null);
   const [actionSuccessMessage, setActionSuccessMessage] = useState<string | null>(null);
   const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
 
@@ -169,7 +174,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
         }
         for (const vid of chap.videos || []) {
           list.push({
-            id: `VIDEO-${vid.id}`,
+            id: `VIDEO-${itemKey(vid)}`,
             type: 'VIDEO',
             subjectId: sub.subjectId,
             subjectName: sub.subjectName,
@@ -181,7 +186,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
         }
         for (const doc of chap.documents || []) {
           list.push({
-            id: `DOCUMENT-${doc.id}`,
+            id: `DOCUMENT-${itemKey(doc)}`,
             type: 'DOCUMENT',
             subjectId: sub.subjectId,
             subjectName: sub.subjectName,
@@ -205,12 +210,12 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
     }
     if (contentType === 'VIDEO' && activeVideo) {
       return flatLessons.findIndex(
-        (l) => l.type === 'VIDEO' && (l.item as SanitizedClassroomVideo).id === activeVideo.id
+        (l) => l.type === 'VIDEO' && itemKey(l.item as SanitizedClassroomVideo) === itemKey(activeVideo)
       );
     }
     if (contentType === 'DOCUMENT' && activeDocument) {
       return flatLessons.findIndex(
-        (l) => l.type === 'DOCUMENT' && (l.item as SanitizedClassroomDocument).id === activeDocument.id
+        (l) => l.type === 'DOCUMENT' && itemKey(l.item as SanitizedClassroomDocument) === itemKey(activeDocument)
       );
     }
     return -1;
@@ -515,7 +520,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
 
     async function fetchVideoConfig() {
       try {
-        const res = await fetch(`/api/student/classroom/${courseId}/video/${activeVideo!.id}`, {
+        const res = await fetch(`/api/student/classroom/${courseId}/video/${activeVideo!.id}${assignmentQuery(activeVideo)}`, {
           cache: 'no-store',
         });
 
@@ -655,9 +660,9 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
 
   // Mark Video Watched using authenticated API
   // Phase 3.18: throttled position reports (every ~10 s of playback) to the server watch ledger.
-  const lastWatchReportRef = React.useRef<{ videoId: number; at: number } | null>(null);
-  const completionRefusedRef = React.useRef<Record<number, number>>({});
-  const reportWatchPosition = (videoId: number, positionSeconds: number) => {
+  const lastWatchReportRef = React.useRef<{ videoId: string; at: number } | null>(null);
+  const completionRefusedRef = React.useRef<Record<string, number>>({});
+  const reportWatchPosition = (videoId: string, positionSeconds: number) => {
     if (!courseId || !Number.isFinite(positionSeconds)) return;
     const now = Date.now();
     const last = lastWatchReportRef.current;
@@ -670,10 +675,10 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
     }).catch(() => { /* offline: the next report resynchronises */ });
   };
 
-  const handleMarkVideoComplete = async (videoId: number) => {
+  const handleMarkVideoComplete = async (videoId: string) => {
     if (!curriculum || mutatingVideoId !== null) return;
 
-    const isAlreadyCompleted = activeVideo?.id === videoId && activeVideo.status === 'COMPLETED';
+    const isAlreadyCompleted = itemKey(activeVideo) === videoId && activeVideo?.status === 'COMPLETED';
     if (isAlreadyCompleted) return;
     const refusedAt = completionRefusedRef.current[videoId];
     if (refusedAt && Date.now() - refusedAt < 30000) return;
@@ -700,7 +705,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
       if (res.ok && data.success) {
         setActionSuccessMessage('Video marked as watched! Progress recorded.');
 
-        if (activeVideo && activeVideo.id === videoId) {
+        if (activeVideo && itemKey(activeVideo) === videoId) {
           setActiveVideo({
             ...activeVideo,
             status: 'COMPLETED',
@@ -724,9 +729,9 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
   };
 
   // Mark Document Completed using authenticated API
-  const handleMarkDocumentCompleted = async (docId: number) => {
+  const handleMarkDocumentCompleted = async (docId: string) => {
     if (!courseId || mutatingDocId !== null) return;
-    const isAlreadyCompleted = activeDocument?.id === docId && (activeDocument as any).status === 'COMPLETED';
+    const isAlreadyCompleted = itemKey(activeDocument) === docId && (activeDocument as any)?.status === 'COMPLETED';
     if (isAlreadyCompleted) return;
 
     setMutatingDocId(docId);
@@ -750,7 +755,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
       const data = await res.json();
       if (res.ok && data.success) {
         setActionSuccessMessage('Study material marked as completed! Progress updated.');
-        if (activeDocument && activeDocument.id === docId) {
+        if (activeDocument && itemKey(activeDocument) === docId) {
           setActiveDocument({
             ...activeDocument,
             status: 'COMPLETED',
@@ -1269,13 +1274,13 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                   onProgress={(percent, currentTime) => {
                     // Phase 3.18: report the player position (throttled); the server credits only
                     // natural forward playback and decides when the video counts as watched.
-                    reportWatchPosition(activeVideo.id, currentTime);
+                    reportWatchPosition(itemKey(activeVideo), currentTime);
                     if (percent >= 90 && activeVideo.status !== 'COMPLETED') {
-                      handleMarkVideoComplete(activeVideo.id);
+                      handleMarkVideoComplete(itemKey(activeVideo));
                     }
                   }}
                   onEnded={() => {
-                    handleMarkVideoComplete(activeVideo.id);
+                    handleMarkVideoComplete(itemKey(activeVideo));
                   }}
                 />
               ) : (
@@ -1335,15 +1340,15 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                     </button>
 
                     <button
-                      onClick={() => handleMarkVideoComplete(activeVideo.id)}
-                      disabled={activeVideo.status === 'COMPLETED' || mutatingVideoId === activeVideo.id}
+                      onClick={() => handleMarkVideoComplete(itemKey(activeVideo))}
+                      disabled={activeVideo.status === 'COMPLETED' || mutatingVideoId === itemKey(activeVideo)}
                       className={`px-5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
                         activeVideo.status === 'COMPLETED'
                           ? 'bg-[#E8FAF0] text-[#16A34A] border border-[#C5F3D8] cursor-default'
                           : 'bg-[#3F328A] hover:bg-[#2D246B] text-white shadow-xs'
                       }`}
                     >
-                      {mutatingVideoId === activeVideo.id ? (
+                      {mutatingVideoId === itemKey(activeVideo) ? (
                         <>
                           <Loader2 size={14} className="animate-spin" />
                           <span>Saving...</span>
@@ -1419,7 +1424,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                 category={activeDocument.category}
                 fileSizeBytes={activeDocument.fileSizeBytes}
                 pageCount={activeDocument.pageCount}
-                streamUrl={`/api/student/classroom/${courseId}/document/${activeDocument.id}`}
+                streamUrl={`/api/student/classroom/${courseId}/document/${activeDocument.id}${assignmentQuery(activeDocument)}`}
                 allowDownload={activeDocument.allowDownload !== false}
                 studentName="Enrolled Student"
                 courseTitle={curriculum?.courseTitle || '10Q Challenge LMS'}
@@ -1457,8 +1462,8 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                     <span>Study Note</span>
                   </button>
                   <button
-                    onClick={() => handleMarkDocumentCompleted(activeDocument.id)}
-                    disabled={mutatingDocId === activeDocument.id}
+                    onClick={() => handleMarkDocumentCompleted(itemKey(activeDocument))}
+                    disabled={mutatingDocId === itemKey(activeDocument)}
                     className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-xs transition-colors flex items-center gap-1.5 disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-4 h-4" />
@@ -1596,12 +1601,12 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                         {/* 2. Video Lectures */}
                         {chapVideos.map((vid) => {
                           const isSelected =
-                            contentType === 'VIDEO' && activeVideo?.id === vid.id;
+                            contentType === 'VIDEO' && itemKey(activeVideo) === itemKey(vid);
                           const isDone = vid.status === 'COMPLETED';
 
                           return (
                             <button
-                              key={`v-${vid.id}`}
+                              key={`v-${itemKey(vid)}`}
                               onClick={() => handleSelectVideo(vid, chapter)}
                               className={`w-full p-2.5 rounded-xl text-left transition-all flex items-center justify-between text-xs font-semibold ${
                                 isSelected
@@ -1639,12 +1644,12 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                         {/* 3. Curated Documents */}
                         {chapDocs.map((doc) => {
                           const isSelected =
-                            contentType === 'DOCUMENT' && activeDocument?.id === doc.id;
+                            contentType === 'DOCUMENT' && itemKey(activeDocument) === itemKey(doc);
                           const isDone = (doc as any).status === 'COMPLETED';
 
                           return (
                             <button
-                              key={`d-${doc.id}`}
+                              key={`d-${itemKey(doc)}`}
                               onClick={() => handleSelectDocument(doc, chapter)}
                               className={`w-full p-2.5 rounded-xl text-left transition-all flex items-center justify-between text-xs font-semibold ${
                                 isSelected

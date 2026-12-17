@@ -38,7 +38,7 @@ export { SITE_URL, SITE_NAME, absoluteUrl, slugify, formatDate, formatINR } from
  * persistent upload store served by /uploads/courses/[filename]). Missing files → null,
  * so pages show a designed placeholder instead of a broken image.
  */
-function servableImage(v: unknown): string | null {
+export function servableImage(v: unknown): string | null {
   const url = nonEmpty(v);
   if (!url) return null;
   if (/^https?:\/\//i.test(url)) return url;
@@ -626,4 +626,17 @@ export function relatedBlogs(blog: PublicBlog, limit = 3): PublicBlog[] {
   const others = listPublishedBlogs().filter((b) => b.id !== blog.id);
   const same = others.filter((b) => b.categorySlug && b.categorySlug === blog.categorySlug);
   return [...same, ...others.filter((b) => !same.includes(b))].slice(0, limit);
+}
+
+/**
+ * Admin preview only (Course Page CMS): the public view model of a course by id, including an
+ * inactive or archived course. Never used by public routes.
+ */
+export function getCourseForAdminPreview(courseId: number): PublicCourse | null {
+  try {
+    const c = getCourseBySlugOrId(String(courseId), { includeInactive: true } as any);
+    return c ? toPublicCourse(c as any) : null;
+  } catch {
+    return null;
+  }
 }

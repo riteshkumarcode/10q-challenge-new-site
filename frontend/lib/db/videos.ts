@@ -3,6 +3,7 @@ import path from 'path';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 import { parseVimeoUrl, resolveVimeoPlayback, vimeoWatchUrl } from '../video/vimeo';
+import { readAssignments } from '../library/assignment-store';
 
 export interface VideoRecord {
   id: number;
@@ -730,6 +731,18 @@ export async function deleteVideo(
         success: false,
         error: `Cannot delete canonical lecture video #${id} (Protected System Fixture). You may set its status to "Archived" instead.`,
       };
+    }
+
+    // Reusable library: a video that is (or was) assigned to other courses / topics is never deleted;
+    // archive it instead so assignments and historical student progress keep a valid reference.
+    let libraryRows = 0;
+    try {
+      libraryRows = readAssignments('VIDEO').filter((r) => Number(r.resourceId) === Number(id)).length;
+    } catch {
+      return { success: false, error: 'The library assignment store could not be read; deletion refused.' };
+    }
+    if (libraryRows > 0) {
+      return { success: false, error: `Cannot delete this video: it has ${libraryRows} library assignment record(s). Remove its assignments and archive it instead.` };
     }
 
     // Dependency check: student learning progress

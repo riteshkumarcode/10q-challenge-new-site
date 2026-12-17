@@ -23,6 +23,7 @@ import {
   AlertCircle,
   RefreshCw,
   MoreVertical,
+  LayoutTemplate,
 } from 'lucide-react';
 import { apiClient } from '@/lib/apiClient';
 import { CourseRecord } from '@/lib/db/courses';
@@ -487,6 +488,15 @@ export const CourseMasterCatalogue: React.FC<CourseMasterCatalogueProps> = ({
                             <Edit className="w-3.5 h-3.5" />
                           </Link>
 
+                          <Link
+                            href={`/admin/courses/${c.id}/page-editor`}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-[#1455C0] hover:bg-blue-50"
+                            title="Edit Course Page (public page sections & SEO)"
+                            aria-label="Edit course page"
+                          >
+                            <LayoutTemplate className="w-3.5 h-3.5" />
+                          </Link>
+
                           <button
                             type="button"
                             onClick={() => handleDelete(c)}
@@ -582,6 +592,13 @@ export const CourseMasterCatalogue: React.FC<CourseMasterCatalogueProps> = ({
                     >
                       <Edit className="w-3 h-3 text-blue-600" />
                       <span>Edit</span>
+                    </Link>
+                    <Link
+                      href={`/admin/courses/${c.id}/page-editor`}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1"
+                    >
+                      <LayoutTemplate className="w-3 h-3 text-emerald-600" />
+                      <span>Page</span>
                     </Link>
                     <Link
                       href={`/admin/assignments?courseId=${c.id}`}

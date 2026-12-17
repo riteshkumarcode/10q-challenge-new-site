@@ -163,6 +163,10 @@ export interface StudentOverallSummary {
 
 export interface SanitizedClassroomVideo {
   id: number;
+  /** Placement key (lib/library/placements.ts): "<id>" or "<id>@a<assignmentId>"; used for playback and progress. */
+  key: string;
+  /** Library assignment id when this item comes from a reusable-library assignment. */
+  assignmentId?: number | null;
   title: string;
   vimeoVideoId: string;
   durationMinutes: number;
@@ -175,6 +179,10 @@ export interface SanitizedClassroomVideo {
 
 export interface SanitizedClassroomDocument {
   id: number;
+  /** Placement key (lib/library/placements.ts): "<id>" or "<id>@a<assignmentId>"; used for playback and progress. */
+  key: string;
+  /** Library assignment id when this item comes from a reusable-library assignment. */
+  assignmentId?: number | null;
   title: string;
   category?: string;
   allowDownload?: boolean;

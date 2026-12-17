@@ -25,7 +25,10 @@ export async function GET(
     return NextResponse.json({ success: false, error: 'Too many requests. Please slow down.' }, { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } });
   }
 
-  const access = await checkVideoAttachmentAccess(auth.user, courseId, videoId);
+  const rawAssignment = new URL(req.url).searchParams.get('assignment');
+  const assignmentId = rawAssignment ? parsePositiveId(rawAssignment) : null;
+  if (rawAssignment !== null && !assignmentId) return NextResponse.json({ success: false, error: 'Invalid assignment id.' }, { status: 400 });
+  const access = await checkVideoAttachmentAccess(auth.user, courseId, videoId, assignmentId);
   if (!access.ok) return access.response;
   const item = attachmentsForTarget('VIDEO', videoId).find((a) => a.id === docId);
   if (!item) return NextResponse.json({ success: false, error: 'This PDF is not available for this video.' }, { status: 404 });

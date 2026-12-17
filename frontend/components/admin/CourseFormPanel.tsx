@@ -25,6 +25,7 @@ import { PrimaryButton, SecondaryButton } from './ui/Buttons';
 import { RichTextEditor } from './ui/RichTextEditor';
 import { BatchInclusionsEditor, RelatedBlogsPicker } from './CourseContentEditors';
 import { apiClient } from '@/lib/apiClient';
+import { CharCount, SEO_LIMITS } from './seo/SeoTools';
 
 export interface CourseFormData {
   id?: number | null;
@@ -410,6 +411,11 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
             >
               {mode === 'create' ? 'Add New Course' : `Edit Course #${form.id || ''}`}
             </span>
+            {mode !== 'create' && form.id ? (
+              <Link href={`/admin/courses/${form.id}/page-editor`} className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border border-[#1455C0] text-[#1455C0] hover:bg-blue-50">
+                Course page editor →
+              </Link>
+            ) : null}
           </div>
           <div className="flex items-center gap-1.5 text-xs text-[#6B7890] mt-1">
             <Link href="/admin/dashboard" className="hover:text-[#1455C0] flex items-center gap-1">
@@ -937,6 +943,7 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
                 placeholder="BITSAT 2026 Master Crash Course | 10Q Challenge"
                 className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1455C0]"
               />
+              <div className="text-right"><CharCount value={form.metaTitle || ''} {...SEO_LIMITS.title} /></div>
             </FormField>
 
             <FormField label="Meta Description (Search Snippet Description)">
@@ -947,6 +954,7 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
                 placeholder="Crack BITSAT 2026 with toppers guidance, shortcut techniques, formula books, and CBT mocks."
                 className="w-full px-3 py-2 text-xs border border-[#CBD5E1] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1455C0]"
               />
+              <div className="text-right"><CharCount value={form.metaDescription || ''} {...SEO_LIMITS.description} /></div>
             </FormField>
 
             {/* Live Search Snippet Card */}

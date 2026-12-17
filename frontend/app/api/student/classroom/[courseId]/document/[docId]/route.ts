@@ -8,6 +8,7 @@ import { LearningProgressService } from '@/lib/learning/progress-service';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { getDocumentById } from '@/lib/db/documents';
 import { resolvePrivatePdfFile } from '@/lib/documents/storage';
+import { placementKey, resolvePlacement } from '@/lib/library/placements';
 
 export const dynamic = 'force-dynamic';
 
@@ -100,6 +101,17 @@ export async function GET(
   // R10: bind by Chapter Master ID. A document with a chapterId is matched ONLY by that id; the
   // legacy name match is used only for documents without a chapterId and only when the name is
   // unambiguous (two chapters with the same name in different courses can no longer cross-grant).
+  // Reusable library: ?assignment=<id> selects an assignment placement of this document; it must be
+  // an active assignment of THIS document in THIS course (enrolment was checked for this course).
+  const rawAssignment = new URL(req.url).searchParams.get('assignment');
+  const assignmentId = rawAssignment ? Number(rawAssignment) : null;
+  if (rawAssignment !== null && !(Number.isInteger(assignmentId) && (assignmentId as number) > 0)) {
+    return NextResponse.json({ success: false, error: 'Invalid assignment id.' }, { status: 400 });
+  }
+  const viaAssignment = assignmentId ? resolvePlacement('DOCUMENT', placementKey(docId, assignmentId), courseId) : null;
+  if (viaAssignment && !viaAssignment.ok) {
+    return NextResponse.json({ success: false, error: `Hierarchy mismatch: Document does not belong to Course #${courseId}.` }, { status: 403 });
+  }
   const chapters = AcademicHierarchyValidator.getChapters();
   const docChapterId = Number((doc as any).chapterId);
   let matchingChapter: any;
@@ -113,7 +125,7 @@ export async function GET(
   const docCourseId = Number((doc as any).courseId);
   const courseConflict = Number.isInteger(docCourseId) && docCourseId > 0 && docCourseId !== courseId;
 
-  if (!matchingChapter || Number(matchingChapter.courseId) !== courseId || courseConflict) {
+  if (!viaAssignment && (!matchingChapter || Number(matchingChapter.courseId) !== courseId || courseConflict)) {
     return NextResponse.json(
       {
         success: false,

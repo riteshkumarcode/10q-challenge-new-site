@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { readAssignments } from '../library/assignment-store';
 import path from 'path';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { deletePrivatePdfFile, CANONICAL_PROTECTED_FIXTURES } from '@/lib/documents/storage';
@@ -553,6 +554,18 @@ export async function deleteDocument(
     if (index === -1) return { success: false, error: `Document with ID ${id} not found.` };
 
     const doc = all[index];
+
+    // Reusable library: a document that is (or was) assigned to other courses / topics is never deleted;
+    // archive it instead so assignments and historical student progress keep a valid reference.
+    let libraryRows = 0;
+    try {
+      libraryRows = readAssignments('DOCUMENT').filter((r) => Number(r.resourceId) === Number(id)).length;
+    } catch {
+      return { success: false, error: 'The library assignment store could not be read; deletion refused.' };
+    }
+    if (libraryRows > 0) {
+      return { success: false, error: `Cannot delete this document: it has ${libraryRows} library assignment record(s). Remove its assignments and archive it instead.` };
+    }
 
     // Reference check (always): a PDF still assigned to videos / test series is never deleted —
     // its assignments must be removed first (PDF Library).

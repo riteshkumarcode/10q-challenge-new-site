@@ -16,6 +16,7 @@
 import { AcademicHierarchyValidator } from './validation';
 import { readVideosFromDb } from '../db/videos';
 import { getDocumentById } from '../db/documents';
+import { parsePlacementKey, resolvePlacement } from '../library/placements';
 
 export const MIN_WATCH_FRACTION = 0.8;
 export const MIN_WATCH_SECONDS = 30;
@@ -43,6 +44,8 @@ export function findVideo(identifier: string | number): any | null {
 
 /** Every identifier under which progress for this video may be stored. */
 export function videoProgressIdentifiers(video: any): string[] {
+  // Assignment placement (reusable library): its own key only, so progress never merges across courses.
+  if (video && video.__progressKey) return [String(video.__progressKey)];
   return [...new Set([String(video.id), video.vimeoVideoId, video.providerVideoId].filter(Boolean).map(String))];
 }
 
@@ -51,6 +54,14 @@ export type BindingCheck =
   | { ok: false; status: number; code: 'CONTENT_NOT_FOUND' | 'CONTENT_NOT_IN_COURSE'; error: string };
 
 export function checkContentInCourse(contentType: 'VIDEO' | 'PDF', identifier: string, courseId: number): BindingCheck {
+  const key = parsePlacementKey(identifier);
+  if (key && key.assignmentId) {
+    const r = resolvePlacement(contentType === 'VIDEO' ? 'VIDEO' : 'DOCUMENT', identifier, Number(courseId));
+    if (!r.ok) return { ok: false, status: r.status, code: r.code, error: r.error };
+    const res = r.placement.resource;
+    const minutes = Number(res.durationMinutes || 0);
+    return { ok: true, item: { ...res, __progressKey: r.placement.key }, durationSeconds: Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes * 60) : 0 };
+  }
   const item = contentType === 'VIDEO' ? findVideo(identifier) : getDocumentById(Number(identifier));
   if (!item || (item.status && item.status !== 'Published')) {
     return { ok: false, status: 404, code: 'CONTENT_NOT_FOUND', error: `${contentType === 'VIDEO' ? 'Video' : 'Document'} #${identifier} not found or unavailable.` };

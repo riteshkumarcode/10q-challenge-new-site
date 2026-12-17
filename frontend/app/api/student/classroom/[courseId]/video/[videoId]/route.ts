@@ -8,6 +8,7 @@ import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { readVideosFromDb } from '@/lib/db/videos';
 import { getCommerceDb } from '@/lib/commerce/db';
 import { publicAttachmentList } from '@/lib/db/pdf-library';
+import { placementKey, placementProgressIdentifiers, resolvePlacement } from '@/lib/library/placements';
 
 export const dynamic = 'force-dynamic';
 
@@ -94,9 +95,23 @@ export async function GET(
     );
   }
 
+  // Reusable library: ?assignment=<id> selects an assignment placement of this video. It must be an
+  // active assignment of THIS video in THIS course (the enrolment check above is per course).
+  const rawAssignment = new URL(req.url).searchParams.get('assignment');
+  const assignmentId = rawAssignment ? Number(rawAssignment) : null;
+  if (rawAssignment !== null && !(Number.isInteger(assignmentId) && (assignmentId as number) > 0)) {
+    return NextResponse.json({ success: false, error: 'Invalid assignment id.' }, { status: 400 });
+  }
+  const placement = assignmentId ? resolvePlacement('VIDEO', placementKey(videoId, assignmentId), courseId) : null;
+  if (placement && !placement.ok) {
+    return NextResponse.json({ success: false, error: `Hierarchy mismatch: Video does not belong to Course #${courseId}.` }, { status: 403 });
+  }
+  const progressKey = placement && placement.ok ? placement.placement.key : String(video.id);
+  const progressIds = placement && placement.ok ? placementProgressIdentifiers(placement.placement) : [String(videoId), String(video.vimeoVideoId || '')];
+
   // 8. Validate that video strictly belongs to the requested course's academic hierarchy
   // R10: Chapter Master id first; unique-name fallback only (lib/learning/content-binding.ts).
-  if (resolveContentCourseId(video) !== courseId) {
+  if (!placement && resolveContentCourseId(video) !== courseId) {
     return NextResponse.json(
       {
         success: false,
@@ -115,8 +130,8 @@ export async function GET(
     const progRes = await db.query(
       `SELECT status, last_activity_at, completed_at
        FROM learning.student_content_progress
-       WHERE user_id = $1 AND content_type = 'VIDEO' AND (content_identifier = $2 OR content_identifier = $3);`,
-      [authenticatedUserId, String(videoId), String(video.vimeoVideoId || '')]
+       WHERE user_id = $1 AND content_type = 'VIDEO' AND content_identifier = ANY($2::text[]);`,
+      [authenticatedUserId, progressIds.filter(Boolean)]
     );
     if (progRes.rows.length > 0) {
       const p = progRes.rows[0];
@@ -133,7 +148,7 @@ export async function GET(
   if (videoStatus === 'NOT_STARTED') {
     try {
       await LearningProgressService.recordContentProgress({
-        userId: authenticatedUserId, courseId, contentType: 'VIDEO' as any, contentIdentifier: String(video.id), status: 'IN_PROGRESS' as any,
+        userId: authenticatedUserId, courseId, contentType: 'VIDEO' as any, contentIdentifier: progressKey, status: 'IN_PROGRESS' as any,
       });
       videoStatus = 'IN_PROGRESS';
     } catch (err) {
@@ -147,6 +162,8 @@ export async function GET(
     success: true,
     data: {
       videoId: Number(video.id),
+      key: progressKey,
+      assignmentId: assignmentId || null,
       title: video.title,
       courseId,
       subject: video.subject,
@@ -157,7 +174,7 @@ export async function GET(
       // PDFs assigned to this video (PDF Library); streamed only through the access-checked route.
       attachments: publicAttachmentList('VIDEO', Number(video.id)).map((a) => ({
         ...a,
-        streamUrl: `/api/student/classroom/${courseId}/video/${video.id}/pdf/${a.id}`,
+        streamUrl: `/api/student/classroom/${courseId}/video/${video.id}/pdf/${a.id}${assignmentId ? `?assignment=${assignmentId}` : ''}`,
       })),
       status: videoStatus,
       completedAt,

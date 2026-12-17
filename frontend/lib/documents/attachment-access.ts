@@ -16,6 +16,7 @@ import { LearningProgressService } from '@/lib/learning/progress-service';
 import { resolveContentCourseId } from '@/lib/learning/content-binding';
 import { AcademicHierarchyValidator } from '@/lib/learning/validation';
 import { readVideosFromDb } from '@/lib/db/videos';
+import { placementKey, resolvePlacement } from '@/lib/library/placements';
 import { getTestSeriesById } from '@/lib/db/test-series';
 import { getActiveAttemptForStudent } from '@/lib/db/test-attempts';
 import { decideTestStartAccess } from '@/lib/commerce/products';
@@ -33,7 +34,8 @@ export function parsePositiveId(raw: string): number | null {
 export async function checkVideoAttachmentAccess(
   user: any,
   courseId: number,
-  videoId: number
+  videoId: number,
+  assignmentId: number | null = null
 ): Promise<{ ok: true; isStaff: boolean } | Denied> {
   if (!AcademicHierarchyValidator.getCourses().some((c: any) => Number(c.id) === courseId)) return deny(404, `Course #${courseId} does not exist.`);
   const staff = isStaff(user, 'VIDEOS');
@@ -42,7 +44,10 @@ export async function checkVideoAttachmentAccess(
   }
   const video = readVideosFromDb().find((v) => Number(v.id) === videoId);
   if (!video || (!staff && video.status !== 'Published')) return deny(404, `Video #${videoId} not found or unavailable.`);
-  if (resolveContentCourseId(video) !== courseId) return deny(403, `Video does not belong to Course #${courseId}.`);
+  if (assignmentId) {
+    // Reusable library: the video reached through one of its assignment placements in this course.
+    if (!resolvePlacement('VIDEO', placementKey(videoId, assignmentId), courseId).ok) return deny(403, `Video does not belong to Course #${courseId}.`);
+  } else if (resolveContentCourseId(video) !== courseId) return deny(403, `Video does not belong to Course #${courseId}.`);
   return { ok: true, isStaff: staff };
 }
 

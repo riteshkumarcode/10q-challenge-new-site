@@ -1,42 +1,23 @@
 import type { Metadata } from 'next';
 import CourseDetail from '@/src/views/CourseDetail';
 import { whatsappHref } from '@/src/components/WhatsAppButton';
-import {
-  getPublicCurriculum, getCourseRelatedBlogs, relatedCoursesFor, listPublicExams, getSiteContact, absoluteUrl, SITE_NAME,
-  type PublicCourse,
-} from '@/lib/site/public-data';
+import { listPublicExams, getSiteContact, absoluteUrl, SITE_NAME, type PublicCourse } from '@/lib/site/public-data';
+import { publishedCoursePageProps, courseMetadataFor, type CoursePageProps } from '@/lib/site/course-page-view';
+import { getPublishedCoursePage } from '@/lib/db/course-pages';
 import { JsonLd } from '@/components/site/JsonLd';
 
 // Public page of an LMS course. Rendered at its canonical path (course.path): /courses/<slug>, or
 // the preserved legacy URL /course-detail/<old-slug> when that URL is mapped to the course.
 
 export function coursePageMetadata(course: PublicCourse): Metadata {
-  const title = course.metaTitle || course.title;
-  const description = course.metaDescription || course.shortDescription || `${course.title} — course details, syllabus and pricing.`;
-  return {
-    title: { absolute: `${title} | ${SITE_NAME}` },
-    description,
-    alternates: { canonical: course.path },
-    openGraph: {
-      type: 'website',
-      url: absoluteUrl(course.path),
-      title,
-      description,
-      images: course.bannerImage || course.image ? [{ url: (course.bannerImage || course.image)!, alt: course.imageAlt }] : undefined,
-    },
-    twitter: { card: 'summary_large_image', title, description },
-  };
+  // Published Course Page CMS SEO overrides; every empty field keeps the existing course SEO.
+  return courseMetadataFor(course, getPublishedCoursePage(course.id)?.seo ?? null);
 }
 
-export function CoursePage({ course }: { course: PublicCourse }) {
+export function CoursePage({ course, preview }: { course: PublicCourse; preview?: CoursePageProps }) {
   // Only the counts are sent to the page (hero metrics); the chapter/topic breakdown is not shown publicly.
-  const tree = getPublicCurriculum(course.id);
-  const curriculum = tree
-    ? { subjectsCount: tree.subjectsCount, chaptersCount: tree.chaptersCount, topicsCount: tree.topicsCount }
-    : null;
-  // Other active courses open for enrolment, same exam first (archived/inactive/closed excluded).
-  const related = relatedCoursesFor(course, 3);
-  const relatedBlogs = getCourseRelatedBlogs(course.id);
+  // Related courses: chosen in the Course Page CMS, else other active courses open for enrolment.
+  const { curriculum, related, relatedBlogs, page, seo } = preview || publishedCoursePageProps(course);
   const exam = course.exam
     ? listPublicExams().find((e) => e.name.toLowerCase() === course.exam!.toLowerCase() || e.slug === course.exam!.toLowerCase())
     : undefined;
@@ -45,12 +26,12 @@ export function CoursePage({ course }: { course: PublicCourse }) {
     whatsappHref(contact.phone, `Hi 10Q Challenge! I have a question about the course: ${course.title}`) ||
     `/contact?topic=${encodeURIComponent(course.title)}`;
 
-  const url = absoluteUrl(course.path);
+  const url = absoluteUrl(seo?.canonical || course.path);
   const courseJsonLd: Record<string, unknown> = {
     '@context': 'https://schema.org',
     '@type': 'Course',
     name: course.title,
-    description: course.metaDescription || course.shortDescription || course.title,
+    description: seo?.description || course.metaDescription || course.shortDescription || course.title,
     url,
     provider: { '@type': 'Organization', name: SITE_NAME, sameAs: absoluteUrl('/') },
     ...(course.image ? { image: absoluteUrl(course.image) } : {}),
@@ -59,11 +40,22 @@ export function CoursePage({ course }: { course: PublicCourse }) {
       : {}),
   };
 
+  // FAQ structured data only for FAQs actually shown on the page (Course Page CMS, published).
+  const faqJsonLd = page && page.faqs.length && seo?.faqSchema !== false
+    ? {
+        '@context': 'https://schema.org',
+        '@type': 'FAQPage',
+        mainEntity: page.faqs.map((f) => ({ '@type': 'Question', name: f.question, acceptedAnswer: { '@type': 'Answer', text: f.answer } })),
+      }
+    : null;
+
   return (
     <>
       <JsonLd data={courseJsonLd} />
+      {faqJsonLd && <JsonLd data={faqJsonLd} />}
       <CourseDetail
         course={course}
+        page={page}
         curriculum={curriculum}
         related={related}
         relatedBlogs={relatedBlogs}

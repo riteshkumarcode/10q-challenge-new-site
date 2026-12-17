@@ -7,6 +7,9 @@
 import fs from 'fs';
 import path from 'path';
 import { storeFilePaths } from '../storage/runtime-store';
+import { activeAssignments } from '../library/assignment-store';
+
+const ASSIGNMENT_KEY = /^(\d{1,9})@a(\d{1,9})$/;
 
 interface CanonicalCourse {
   id: number;
@@ -187,6 +190,14 @@ export class AcademicHierarchyValidator {
     }
 
     const trimmedId = contentIdentifier.trim();
+    const am = trimmedId.match(ASSIGNMENT_KEY);
+    if (am && (contentType === 'VIDEO' || contentType === 'PDF')) {
+      const a = activeAssignments(contentType === 'VIDEO' ? 'VIDEO' : 'DOCUMENT').find((x) => Number(x.id) === Number(am[2]));
+      if (!a || Number(a.resourceId) !== Number(am[1])) {
+        throw new Error(`${contentType === 'VIDEO' ? 'Video' : 'Document'} identifier "${trimmedId}" does not exist.`);
+      }
+      return true;
+    }
     if (contentType === 'VIDEO') {
       const allVideos = loadJson<any>('videos.json');
       const exists =
@@ -237,6 +248,23 @@ export class AcademicHierarchyValidator {
 
     const trimmedId = contentIdentifier.trim();
     const chapters = this.getChapters();
+
+    // Reusable library: an assignment placement "<resourceId>@a<assignmentId>" (lib/library/placements.ts).
+    // Its own key is the progress identifier, so progress is scoped to that course / topic placement.
+    const am = trimmedId.match(ASSIGNMENT_KEY);
+    if (am && (contentType === 'VIDEO' || contentType === 'PDF')) {
+      const label = contentType === 'VIDEO' ? 'Video' : 'Document';
+      const a = activeAssignments(contentType === 'VIDEO' ? 'VIDEO' : 'DOCUMENT').find((x) => Number(x.id) === Number(am[2]));
+      const res = loadJson<any>(contentType === 'VIDEO' ? 'videos.json' : 'documents.json').find((r) => String(r.id) === am[1]);
+      if (!a || !res || Number(a.resourceId) !== Number(am[1])) {
+        throw new Error(`${label} identifier "${trimmedId}" does not exist.`);
+      }
+      const ch = chapters.find((c) => Number(c.id) === Number(a.chapterId));
+      if (!ch || Number(ch.courseId) !== Number(a.courseId) || Number(a.courseId) !== numericCourseId) {
+        throw new Error(`Hierarchy mismatch: ${label} placement "${trimmedId}" does not belong to Course #${numericCourseId}.`);
+      }
+      return { courseId: numericCourseId, subjectId: Number(ch.subjectId) || null, chapterId: Number(ch.id), contentIdentifier: trimmedId, title: res.title };
+    }
 
     if (contentType === 'VIDEO') {
       const allVideos = loadJson<any>('videos.json');
