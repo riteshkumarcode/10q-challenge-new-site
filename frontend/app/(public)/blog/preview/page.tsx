@@ -1,26 +1,30 @@
-'use client';
+import type { Metadata } from 'next';
+import { verifyPreviewToken } from '@/lib/db/blogs';
+import { listPublishedBlogs, toPublicBlog } from '@/lib/site/public-data';
+import { buildBlogArticleView } from '@/lib/site/blog-view';
+import BlogArticle from '@/components/blog/BlogArticle';
 
-import React, { Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
-import PublicBlogDetail from '@/components/blog/PublicBlogDetail';
+// Private article preview (time-limited token from the admin CMS). Rendered by the same pipeline
+// as the public article page; never indexed.
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Article preview', robots: { index: false, follow: false } };
 
-function BlogPreviewContent() {
-  const searchParams = useSearchParams();
-  const token = searchParams.get('token') || undefined;
+type Props = { searchParams: Promise<{ token?: string | string[] }> };
 
-  return <PublicBlogDetail previewToken={token} />;
-}
-
-export default function BlogPreviewPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center">
-          <div className="w-8 h-8 border-4 border-amber-400 border-t-transparent rounded-full animate-spin" />
+export default async function BlogPreviewPage({ searchParams }: Props) {
+  const raw = (await searchParams).token;
+  const token = Array.isArray(raw) ? raw[0] : raw;
+  const record = token ? await verifyPreviewToken(token) : null;
+  if (!record) {
+    return (
+      <main className="min-h-[60vh] bg-slate-50 pt-32 pb-20 px-5">
+        <div className="mx-auto max-w-lg rounded-xl border border-slate-200 bg-white p-8 text-center">
+          <h1 className="text-xl font-bold text-slate-900">Preview link not valid</h1>
+          <p className="mt-3 text-slate-600">This preview link is missing, invalid or has expired. Generate a new preview from the admin CMS.</p>
         </div>
-      }
-    >
-      <BlogPreviewContent />
-    </Suspense>
-  );
+      </main>
+    );
+  }
+  const view = buildBlogArticleView(toPublicBlog(record), listPublishedBlogs());
+  return <BlogArticle view={view} preview />;
 }

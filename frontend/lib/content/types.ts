@@ -78,6 +78,26 @@ export interface BlogRedirect {
   createdAt?: string;
 }
 
+/** Editorial callout shown at the end of a chosen H2 section (plain text). */
+export type BlogCalloutType = 'info' | 'warning' | 'tip' | 'exam-update' | 'highlight';
+export interface BlogCallout { type: BlogCalloutType; title?: string; text: string; afterHeadingId: string }
+export interface BlogPersonProfile { name: string; designation?: string; bio?: string; image?: string }
+
+/**
+ * Optional, admin-entered editorial data (additive; absent on migrated articles). Nothing here is
+ * generated: every value is shown only when an administrator has entered it.
+ */
+export interface BlogEditorial {
+  keyTakeaways?: string[];
+  author?: BlogPersonProfile;
+  reviewer?: BlogPersonProfile;
+  /** Overrides the displayed / structured-data publication date (YYYY-MM-DD or ISO). */
+  publishedAtOverride?: string;
+  /** Explicit editorial content-update date; the only source of the visible "Updated" date. */
+  contentUpdatedAt?: string;
+  callouts?: BlogCallout[];
+}
+
 export interface BlogRecord {
   id: number;
   title: string;
@@ -98,6 +118,7 @@ export interface BlogRecord {
   viewsCount: number;
   seo: BlogSEO;
   revisions?: BlogRevision[];
+  editorial?: BlogEditorial;
   // Fencing / Concurrency
   claimToken?: string | null;
   claimingWorkerId?: string | null;

@@ -42,6 +42,8 @@ import {
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
+import BlogEditorialPanel, { emptyEditorial, editorialFromRecord, editorialToPayload, type EditorialForm } from '@/components/admin/blogs/BlogEditorialPanel';
+import BlogLivePreview from '@/components/admin/blogs/BlogLivePreview';
 import {
   BlogRecord,
   BlogStatus,
@@ -70,7 +72,9 @@ export default function AdminBlogsPage() {
 
   // Editor Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'content' | 'seo' | 'revisions'>('content');
+  const [activeTab, setActiveTab] = useState<'content' | 'editorial' | 'seo' | 'revisions'>('content');
+  const [editorialForm, setEditorialForm] = useState<EditorialForm>(emptyEditorial());
+  const [contentSections, setContentSections] = useState<Array<{ id: string; text: string }> | null>(null);
   const [editingBlog, setEditingBlog] = useState<BlogRecord | null>(null);
   const [isManualSlug, setIsManualSlug] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
@@ -79,8 +83,8 @@ export default function AdminBlogsPage() {
     slug: '',
     excerpt: '',
     content: '',
-    author: 'Ritesh (BITS Pilani Alumni)',
-    authorId: 'auth-ritesh',
+    author: '',
+    authorId: '',
     category: 'BITSAT',
     readTime: '5 min read',
     coverImage: '/site/assets/img/blog/blog-1.jpg',
@@ -213,8 +217,8 @@ export default function AdminBlogsPage() {
       slug: '',
       excerpt: '',
       content: '',
-      author: authors[0]?.name || 'Ritesh (BITS Pilani Alumni)',
-      authorId: authors[0]?.id || 'auth-ritesh',
+      author: '',
+      authorId: '',
       category: categories[0]?.name || 'BITSAT',
       readTime: '5 min read',
       coverImage: mediaItems[0]?.url || '/site/assets/img/blog/blog-1.jpg',
@@ -234,6 +238,8 @@ export default function AdminBlogsPage() {
       ogImage: mediaItems[0]?.url || '/site/assets/img/blog/blog-1.jpg',
       twitterCard: 'summary_large_image',
     });
+    setEditorialForm(emptyEditorial());
+    setContentSections(null);
     setIsModalOpen(true);
   };
 
@@ -254,7 +260,8 @@ export default function AdminBlogsPage() {
       authorId: blog.authorId || '',
       category: blog.category,
       readTime: blog.readTime,
-      coverImage: blog.coverImage || '/site/assets/img/blog/blog-1.jpg',
+      // Never substitute a placeholder: saving must not give an article a cover it did not have.
+      coverImage: blog.coverImage || '',
       coverImageAlt: blog.coverImageAlt || '',
       coverImageCaption: blog.coverImageCaption || '',
       tags: blog.tags.join(', '),
@@ -271,6 +278,8 @@ export default function AdminBlogsPage() {
       ogImage: blog.seo?.ogImage || blog.coverImage || '',
       twitterCard: blog.seo?.twitterCard || 'summary_large_image',
     });
+    setEditorialForm(editorialFromRecord(blog.editorial));
+    setContentSections(null);
     setIsModalOpen(true);
   };
 
@@ -300,7 +309,8 @@ export default function AdminBlogsPage() {
         title: formData.title.trim(),
         slug: formData.slug.trim(),
         excerpt: formData.excerpt.trim() || formData.title.trim(),
-        content: formData.content.trim(),
+        // Unchanged content is sent byte-for-byte (no whitespace normalisation of stored articles).
+        content: editingBlog && formData.content === editingBlog.content ? editingBlog.content : formData.content.trim(),
         author: formData.author.trim(),
         authorId: formData.authorId || undefined,
         category: formData.category.trim(),
@@ -323,6 +333,9 @@ export default function AdminBlogsPage() {
           ogImage: formData.ogImage || formData.coverImage,
           twitterCard: formData.twitterCard,
         },
+        // Editorial fields (validated server-side). Omitted for a new article with nothing entered;
+        // null on update clears them (a record that had none stays unchanged).
+        ...(editingBlog || editorialToPayload(editorialForm) ? { editorial: editorialToPayload(editorialForm) } : {}),
       };
 
       let res: Response;
@@ -478,6 +491,45 @@ export default function AdminBlogsPage() {
   }, [mediaItems, mediaSearch]);
 
   // SEO Score Calculator for current form
+  // Unsaved editor fields for the live preview (rendered by the public article pipeline).
+  const previewFields = useMemo(
+    () => ({
+      id: editingBlog?.id,
+      title: formData.title,
+      slug: formData.slug,
+      excerpt: formData.excerpt,
+      content: formData.content,
+      author: formData.author,
+      category: formData.category,
+      tags: formData.tags.split(',').map((t) => t.trim()).filter(Boolean),
+      coverImage: formData.coverImage,
+      coverImageAlt: formData.coverImageAlt,
+      coverImageCaption: formData.coverImageCaption,
+      editorial: editorialToPayload(editorialForm),
+    }),
+    [editingBlog, formData, editorialForm]
+  );
+
+  // H2 sections of the current content (with the public heading ids) for callout placement.
+  useEffect(() => {
+    if (!isModalOpen || activeTab !== 'editorial') return;
+    let cancelled = false;
+    const t = setTimeout(async () => {
+      try {
+        const res = await apiClient('/api/admin/blogs/render-preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: formData.content, title: formData.title }),
+        });
+        const json = await res.json();
+        if (!cancelled && json.success) setContentSections(json.sections || []);
+      } catch {
+        if (!cancelled) setContentSections([]);
+      }
+    }, 400);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [isModalOpen, activeTab, formData.content, formData.title]);
+
   const currentSeoScore = useMemo(() => {
     let score = 0;
     if (formData.title.length >= 20 && formData.title.length <= 70) score += 20;
@@ -890,6 +942,14 @@ export default function AdminBlogsPage() {
                   Content Editor
                 </button>
                 <button
+                  onClick={() => setActiveTab('editorial')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    activeTab === 'editorial' ? 'bg-amber-400 text-slate-950' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  Editorial
+                </button>
+                <button
                   onClick={() => setActiveTab('seo')}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
                     activeTab === 'seo' ? 'bg-amber-400 text-slate-950' : 'text-slate-400 hover:text-slate-200'
@@ -1016,6 +1076,7 @@ export default function AdminBlogsPage() {
                         }}
                         className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-300 focus:outline-none focus:border-amber-400"
                       >
+                        <option value="">10Q Challenge Editorial Team (default)</option>
                         {authors.map((a) => (
                           <option key={a.id} value={a.name}>
                             {a.name} ({a.role})
@@ -1209,15 +1270,7 @@ export default function AdminBlogsPage() {
                     </div>
 
                     {previewMode ? (
-                      <div className="bg-slate-950 border border-slate-800 rounded-2xl p-6 min-h-[300px] text-slate-200 prose prose-invert max-w-none text-xs leading-relaxed space-y-4">
-                        <div className="border-b border-slate-800 pb-4 mb-4">
-                          <span className="text-[10px] font-black uppercase text-amber-400 tracking-wider">
-                            Live Content Preview
-                          </span>
-                          <h2 className="text-xl font-black text-slate-100 mt-1">{formData.title || 'Untitled Article'}</h2>
-                        </div>
-                        <div className="whitespace-pre-wrap">{formData.content}</div>
-                      </div>
+                      <BlogLivePreview fields={previewFields} />
                     ) : (
                       <textarea
                         rows={14}
@@ -1242,6 +1295,14 @@ export default function AdminBlogsPage() {
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2 text-xs text-slate-300 focus:outline-none focus:border-amber-400"
                     />
                   </div>
+                </div>
+              )}
+
+              {/* TAB: EDITORIAL (key takeaways, author profile, dates, callouts) */}
+              {activeTab === 'editorial' && (
+                <div className="space-y-5">
+                  <BlogEditorialPanel value={editorialForm} onChange={setEditorialForm} sections={contentSections} />
+                  <BlogLivePreview fields={previewFields} />
                 </div>
               )}
 

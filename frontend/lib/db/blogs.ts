@@ -12,6 +12,7 @@ import {
   BlogDashboardMetrics,
 } from '@/lib/content/types';
 import { PreviewTokenService } from '@/lib/content/preview-token-service';
+import { sanitizeEditorial } from '@/lib/content/blog-editorial';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
 export const CANONICAL_CATEGORIES: BlogCategory[] = [
@@ -379,6 +380,10 @@ export async function createBlog(
   if (!data.title?.trim()) return { success: false, error: 'Article title is required.' };
   if (!data.content?.trim()) return { success: false, error: 'Article content is required.' };
 
+  // Optional editorial fields (key takeaways, author profile, dates, callouts): validated server-side.
+  const ed = sanitizeEditorial((data as any).editorial);
+  if (ed.issues.length) return { success: false, error: ed.issues.map((i) => i.message).join(' ') };
+
   const all = readBlogsFromDb();
   const newId = all.length > 0 ? Math.max(...all.map((b) => Number(b.id) || 0)) + 1 : 1;
   const now = new Date().toISOString();
@@ -419,7 +424,8 @@ export async function createBlog(
     slug: cleanSlug,
     excerpt: data.excerpt?.trim() || data.title.trim(),
     content: data.content.trim(),
-    author: data.author?.trim() || user,
+    // Empty = shown as the 10Q Challenge Editorial Team. Never the administrator's account label.
+    author: data.author?.trim() || '',
     authorId: data.authorId || undefined,
     category: data.category?.trim() || 'General',
     readTime: data.readTime?.trim() || calculatedReadTime,
@@ -445,6 +451,7 @@ export async function createBlog(
       twitterCard: data.seo?.twitterCard || 'summary_large_image',
     },
     revisions: [initialRevision],
+    ...(ed.editorial ? { editorial: ed.editorial } : {}),
     createdAt: now,
     updatedAt: now,
     updatedBy: user,
@@ -467,6 +474,14 @@ export async function updateBlog(
 
   const existing = all[index];
   const now = new Date().toISOString();
+
+  // Editorial fields: only touched when the request carries them (other updates keep them as they are).
+  let editorialPatch: { editorial?: BlogRecord['editorial'] } = {};
+  if (Object.prototype.hasOwnProperty.call(data, 'editorial')) {
+    const ed = sanitizeEditorial((data as any).editorial);
+    if (ed.issues.length) return { success: false, error: ed.issues.map((i) => i.message).join(' ') };
+    editorialPatch = { editorial: ed.editorial };
+  }
 
   // Slug check and 301 redirect generation
   let newSlug = existing.slug;
@@ -528,6 +543,7 @@ export async function updateBlog(
       ...(data.seo || {}),
     },
     revisions: updatedRevisions,
+    ...editorialPatch,
     updatedAt: now,
     updatedBy: user,
   };

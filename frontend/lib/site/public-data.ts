@@ -487,6 +487,10 @@ export interface PublicBlog {
   seoTitle: string | null;
   seoDescription: string | null;
   toc: Array<{ id: string; text: string; level: 2 | 3 }>;
+  /** Admin-entered editorial fields (absent on migrated articles). */
+  editorial: import('@/lib/content/types').BlogEditorial | null;
+  coverImageAlt: string | null;
+  coverImageCaption: string | null;
 }
 
 function stripTags(html: string): string {
@@ -508,7 +512,8 @@ function withHeadingIds(html: string): { html: string; toc: PublicBlog['toc'] } 
   return { html: out, toc };
 }
 
-function toPublicBlog(b: any): PublicBlog {
+/** Public view model of a blog record (also used, unpublished, by the private preview). */
+export function toPublicBlog(b: any): PublicBlog {
   const safe = sanitizeHtml(String(b.content || ''));
   const { html, toc } = withHeadingIds(safe);
   const words = stripTags(safe).split(' ').filter(Boolean).length;
@@ -532,6 +537,9 @@ function toPublicBlog(b: any): PublicBlog {
     seoTitle: nonEmpty(b.seo?.metaTitle) || nonEmpty(b.seo?.seoTitle) || nonEmpty(b.seo?.title),
     seoDescription: nonEmpty(b.seo?.metaDescription) || nonEmpty(b.seo?.description),
     toc,
+    editorial: b.editorial && typeof b.editorial === 'object' ? b.editorial : null,
+    coverImageAlt: nonEmpty(b.coverImageAlt),
+    coverImageCaption: nonEmpty(b.coverImageCaption),
   };
 }
 
@@ -547,10 +555,10 @@ export function listPublishedBlogs(): PublicBlog[] {
 }
 
 /** Card-only fields (no article body) for listings rendered by client components. */
-export type PublicBlogSummary = Omit<PublicBlog, 'contentHtml' | 'toc'>;
+export type PublicBlogSummary = Omit<PublicBlog, 'contentHtml' | 'toc' | 'editorial'>;
 export function blogSummary(b: PublicBlog): PublicBlogSummary {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { contentHtml, toc, ...rest } = b;
+  const { contentHtml, toc, editorial, ...rest } = b;
   return rest;
 }
 
