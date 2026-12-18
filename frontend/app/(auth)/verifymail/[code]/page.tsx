@@ -37,7 +37,7 @@ export default function VerifyMailPage({ params }: VerifyMailProps) {
   }, [code]);
 
   return (
-    <div className="w-full max-w-md bg-white rounded-3xl p-8 sm:p-10 border border-[#E7E3F5] shadow-xl text-center space-y-6">
+    <div className="w-full text-center space-y-6">
       {state.phase === 'checking' && (
         <>
           <div className="w-16 h-16 rounded-full bg-[#F6F4FF] text-[#3F328A] flex items-center justify-center mx-auto">

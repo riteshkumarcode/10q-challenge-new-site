@@ -1,7 +1,13 @@
-'use client';
 import React from 'react';
-import Register from '@/src/views/Register';
+import type { Metadata } from 'next';
+import RegisterForm from '@/components/auth/RegisterForm';
 
-export default function RegisterPage() {
-  return <Register />;
+export const metadata: Metadata = { title: 'Create Your Student Account' };
+
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+const one = (v: string | string[] | undefined) => (typeof v === 'string' ? v : null);
+
+export default async function RegisterPage({ searchParams }: Props) {
+  const sp = await searchParams;
+  return <RegisterForm redirectParam={one(sp.redirect)} />;
 }

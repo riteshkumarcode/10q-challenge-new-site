@@ -6,6 +6,7 @@ import { checkNewPassword } from '@/lib/auth/password-policy';
 import { createAuthSession, setAuthCookies } from '@/lib/auth/session';
 import { checkRateLimit, recordFailedAttempt, clearRateLimit, consumeRateLimit } from '@/lib/auth/rateLimiter';
 import { validateOrigin } from '@/lib/auth/serverAuth';
+import { checkMobileNumber, normalizeTargetExam, DEFAULT_TARGET_EXAM, NAME_MIN, NAME_MAX } from '@/lib/auth/registration-fields';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,15 +27,44 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Invalid JSON request payload.' }, { status: 400 });
     }
 
-    const { fullName, email, mobileNumber, password, targetExam } = body || {};
+    const { fullName, email, mobileNumber, password, confirmPassword, targetExam } = body || {};
 
     // Validate fields
-    if (!fullName || typeof fullName !== 'string' || fullName.trim().length < 2) {
+    if (!fullName || typeof fullName !== 'string' || fullName.trim().length < NAME_MIN) {
       return NextResponse.json({ success: false, error: 'Full name must be at least 2 characters.' }, { status: 400 });
+    }
+    if (fullName.trim().length > NAME_MAX) {
+      return NextResponse.json({ success: false, error: 'Full name cannot exceed 100 characters.' }, { status: 400 });
     }
 
     if (!email || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json({ success: false, error: 'A valid email address is required.' }, { status: 400 });
+    }
+
+    // Mobile number: checked whenever it is sent (the registration form always sends it). Clients that
+    // never sent one keep working and the account is created without a number, as before.
+    let storedMobile: string | null = null;
+    if (mobileNumber !== undefined && mobileNumber !== null && mobileNumber !== '') {
+      const mobile = checkMobileNumber(mobileNumber);
+      if (!mobile.valid) {
+        return NextResponse.json({ success: false, error: mobile.reason, field: 'mobileNumber' }, { status: 400 });
+      }
+      storedMobile = mobile.value;
+    }
+
+    // Target exam: one of the five offered values (the profile API accepts the same five).
+    let storedExam = DEFAULT_TARGET_EXAM;
+    if (targetExam !== undefined && targetExam !== null && targetExam !== '') {
+      const exam = normalizeTargetExam(targetExam);
+      if (!exam) {
+        return NextResponse.json({ success: false, error: 'Choose one of the listed target exams.', field: 'targetExam' }, { status: 400 });
+      }
+      storedExam = exam;
+    }
+
+    // Confirm password: when the client sends it, it must match (the form always sends it).
+    if (confirmPassword !== undefined && confirmPassword !== password) {
+      return NextResponse.json({ success: false, error: 'The two passwords do not match.', field: 'confirmPassword' }, { status: 400 });
     }
 
     // Phase 4.4: strength + private reuse blocklist (fails closed in production when unconfigured).
@@ -86,10 +116,10 @@ export async function POST(req: NextRequest) {
     const newUser = AuthDb.createUser({
       fullName: fullName.trim(),
       email: normalizedEmail,
-      mobileNumber: mobileNumber?.trim() || null,
+      mobileNumber: storedMobile,
       passwordHash,
       role: 'STUDENT',
-      targetExam: targetExam || 'BITSAT',
+      targetExam: storedExam,
       isActive: true,
     });
 

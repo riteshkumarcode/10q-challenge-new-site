@@ -9,6 +9,7 @@ interface RegisterPayload {
   email: string;
   mobileNumber?: string;
   password?: string;
+  confirmPassword?: string;
   targetExam?: string;
 }
 
