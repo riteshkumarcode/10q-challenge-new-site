@@ -96,7 +96,7 @@ function verifyScrypt(pw, stored) {
     // Phase 4.2 fixture update: sync-build now packages the registered migrations and refuses to
     // finish without them, so the sandbox repository carries the real migration files (drafts too,
     // which must NOT be shipped). No assertion of this test was changed.
-    for (const d of ['commerce', 'learning', 'content', 'drafts']) for (const f of fs.readdirSync(path.join(repoRoot, 'migrations', d))) w(`migrations/${d}/${f}`, fs.readFileSync(path.join(repoRoot, 'migrations', d, f), 'utf8'));
+    for (const d of ['commerce', 'learning', 'content', 'drafts']) if (fs.existsSync(path.join(repoRoot, 'migrations', d))) for (const f of fs.readdirSync(path.join(repoRoot, 'migrations', d))) w(`migrations/${d}/${f}`, fs.readFileSync(path.join(repoRoot, 'migrations', d, f), 'utf8'));
     const before = [realA, realB, realPg].map(sha);
     const r = spawnSync(process.execPath, [path.join(repoRoot, 'scripts', 'sync-build.js')], { cwd: sb, encoding: 'utf8' });
     assert(r.status === 0, `sync-build exit ${r.status}: ${r.stderr || r.stdout}`);
