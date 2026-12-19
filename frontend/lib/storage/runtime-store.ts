@@ -189,6 +189,10 @@ export const ALL_JSON_STORES = [
   'legacy-course-pages.json',
   // Reusable library: additional placements of videos / documents (optional: missing means none).
   'video-assignments.json', 'document-assignments.json',
+  // Academic libraries: reuse placements of Chapter / Topic masters (optional: missing means none).
+  'chapter-placements.json', 'topic-placements.json',
+  // Central admin drafts (optional: missing means no drafts).
+  'admin-drafts.json',
   // Course page CMS: drafts, published sections and revisions (optional: missing means none).
   'course-pages.json',
   ...MUTABLE_STUDENT_JSON_STORES,

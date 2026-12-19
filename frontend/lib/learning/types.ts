@@ -167,6 +167,9 @@ export interface SanitizedClassroomVideo {
   key: string;
   /** Library assignment id when this item comes from a reusable-library assignment. */
   assignmentId?: number | null;
+  /** Topic placement this item belongs to inside its chapter (null: chapter-level or above). */
+  topicId?: number | null;
+  topicName?: string | null;
   title: string;
   vimeoVideoId: string;
   durationMinutes: number;
@@ -183,6 +186,9 @@ export interface SanitizedClassroomDocument {
   key: string;
   /** Library assignment id when this item comes from a reusable-library assignment. */
   assignmentId?: number | null;
+  /** Topic placement this item belongs to inside its chapter (null: chapter-level or above). */
+  topicId?: number | null;
+  topicName?: string | null;
   title: string;
   category?: string;
   allowDownload?: boolean;
@@ -198,7 +204,10 @@ export interface SanitizedClassroomDocument {
 }
 
 export interface ClassroomChapter {
+  /** > 0: a chapter; 0: course-level resources block; < 0: subject-level resources block (-subjectId). */
   chapterId: number;
+  /** 'RESOURCES': a course- or subject-level resources block (no topics, not counted as a chapter). */
+  kind?: 'RESOURCES';
   chapterName: string;
   chapterCode?: string;
   slug?: string;
@@ -215,7 +224,9 @@ export interface ClassroomChapter {
 }
 
 export interface ClassroomSubject {
+  /** 0: the "Course resources" group (course-level placements). */
   subjectId: number;
+  kind?: 'RESOURCES';
   subjectName: string;
   subjectCode?: string;
   slug?: string;

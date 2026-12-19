@@ -172,7 +172,7 @@ const UUID_TABLES = ['commerce.orders', 'commerce.enrollments', 'commerce.invoic
   console.log('\n0. Migration 10_student_uuid');
   await test('registry records 11 versions, 10_student_uuid then 11_owner_test_enrollment', async () => {
     const v = (await all('SELECT version FROM commerce.schema_migrations ORDER BY version')).map((r) => r.version);
-    assert(v.length === 11 && v[9] === '10_student_uuid' && v[10] === '11_owner_test_enrollment', JSON.stringify(v));
+    assert(v.length === 12 && v[9] === '10_student_uuid' && v[10] === '11_owner_test_enrollment' && v[11] === '12_topic_progress_context', JSON.stringify(v));
   });
   await test('student_uuid (uuid, nullable) exists on all 11 student-owned tables; inherit trigger installed on 3', async () => {
     for (const t of UUID_TABLES) {
@@ -185,7 +185,7 @@ const UUID_TABLES = ['commerce.orders', 'commerce.enrollments', 'commerce.invoic
   });
   await test('re-opening the database does not re-apply anything (idempotent registry)', async () => {
     const before = (await one('SELECT COUNT(*)::int c FROM commerce.schema_migrations')).c;
-    assert(before === 11, String(before));
+    assert(before === 12, String(before));
   });
 
   console.log('\n1. Identity resolution');

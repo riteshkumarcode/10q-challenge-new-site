@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { storeFilePaths } from '../storage/runtime-store';
 import { activeAssignments } from '../library/assignment-store';
+import { chapterPlacementIn, chapterPlacementsForCourse, topicPlacementIn, topicPlacementsForCourse, topicPlacementsForChapter, projectChapter, projectTopic } from '../academic/placements';
 
 const ASSIGNMENT_KEY = /^(\d{1,9})@a(\d{1,9})$/;
 
@@ -107,6 +108,24 @@ export class AcademicHierarchyValidator {
   }
 
   /**
+   * Chapters placed in a course (origin + reuse placements), projected to the legacy shape with the
+   * placement's courseId / subjectId / displayOrder, in context order.
+   */
+  static getChaptersForCourse(courseId: number): CanonicalChapter[] {
+    return chapterPlacementsForCourse(Number(courseId)).map(projectChapter);
+  }
+
+  /** Topics placed in a course (origin + reuse), projected with the placement's chapter / order. */
+  static getTopicsForCourse(courseId: number): CanonicalTopic[] {
+    return topicPlacementsForCourse(Number(courseId)).map(projectTopic);
+  }
+
+  /** True when the chapter is placed in the course (home or reuse placement). */
+  static isChapterInCourse(courseId: number, chapterId: number): boolean {
+    return Boolean(chapterPlacementIn(Number(courseId), Number(chapterId)));
+  }
+
+  /**
    * Retrieves all canonical topics from Topic Master
    */
   static getTopics(): CanonicalTopic[] {
@@ -138,41 +157,40 @@ export class AcademicHierarchyValidator {
       throw new Error(`Invalid topic ID: ${topicId}`);
     }
 
-    const topics = this.getTopics();
-    const topic = topics.find((t) => Number(t.id) === numericTopicId);
+    const topic = this.getTopics().find((t) => Number(t.id) === numericTopicId);
     if (!topic) {
       throw new Error(`Topic #${numericTopicId} does not exist in canonical Topic Master.`);
     }
 
-    // Strict cross-course topic spoofing guard
-    if (Number(topic.courseId) !== numericCourseId) {
+    // Academic libraries: the topic must be PLACED in this course (its home placement or a reuse
+    // placement). Strict cross-course topic spoofing guard: any other course is refused.
+    const placement = topicPlacementIn(numericCourseId, numericTopicId);
+    if (!placement) {
       throw new Error(
         `Hierarchy mismatch: Topic #${numericTopicId} belongs to Course #${topic.courseId}, not Course #${numericCourseId}.`
       );
     }
 
-    const chapters = this.getChapters();
-    const chapter = chapters.find((c) => Number(c.id) === Number(topic.chapterId));
+    const chapter = this.getChapters().find((c) => Number(c.id) === Number(placement.chapterId));
     if (!chapter) {
-      throw new Error(`Integrity error: Chapter #${topic.chapterId} referenced by Topic #${topic.id} not found.`);
+      throw new Error(`Integrity error: Chapter #${placement.chapterId} referenced by Topic #${topic.id} not found.`);
     }
-
-    if (Number(chapter.courseId) !== numericCourseId) {
+    if (!chapterPlacementIn(numericCourseId, Number(chapter.id))) {
       throw new Error(
         `Hierarchy mismatch: Chapter #${chapter.id} belongs to Course #${chapter.courseId}, not Course #${numericCourseId}.`
       );
     }
 
     const subjects = this.getSubjects();
-    const subject = subjects.find((s) => Number(s.id) === Number(topic.subjectId));
+    const subject = subjects.find((s) => Number(s.id) === Number(placement.subjectId));
     if (!subject) {
-      throw new Error(`Integrity error: Subject #${topic.subjectId} referenced by Topic #${topic.id} not found.`);
+      throw new Error(`Integrity error: Subject #${placement.subjectId} referenced by Topic #${topic.id} not found.`);
     }
 
     return {
       courseId: numericCourseId,
-      subjectId: Number(topic.subjectId),
-      chapterId: Number(topic.chapterId),
+      subjectId: Number(placement.subjectId),
+      chapterId: Number(placement.chapterId),
       topicId: Number(topic.id),
       topicName: topic.topicName,
     };
@@ -259,11 +277,18 @@ export class AcademicHierarchyValidator {
       if (!a || !res || Number(a.resourceId) !== Number(am[1])) {
         throw new Error(`${label} identifier "${trimmedId}" does not exist.`);
       }
-      const ch = chapters.find((c) => Number(c.id) === Number(a.chapterId));
-      if (!ch || Number(ch.courseId) !== Number(a.courseId) || Number(a.courseId) !== numericCourseId) {
+      if (Number(a.courseId) !== numericCourseId) {
         throw new Error(`Hierarchy mismatch: ${label} placement "${trimmedId}" does not belong to Course #${numericCourseId}.`);
       }
-      return { courseId: numericCourseId, subjectId: Number(ch.subjectId) || null, chapterId: Number(ch.id), contentIdentifier: trimmedId, title: res.title };
+      // Course- / subject-level placements carry no chapter.
+      if (!a.chapterId) {
+        return { courseId: numericCourseId, subjectId: Number(a.subjectId) || null, chapterId: null, contentIdentifier: trimmedId, title: res.title };
+      }
+      const chp = chapterPlacementIn(numericCourseId, Number(a.chapterId));
+      if (!chp) {
+        throw new Error(`Hierarchy mismatch: ${label} placement "${trimmedId}" does not belong to Course #${numericCourseId}.`);
+      }
+      return { courseId: numericCourseId, subjectId: chp.subjectId || null, chapterId: chp.chapterId, contentIdentifier: trimmedId, title: res.title };
     }
 
     if (contentType === 'VIDEO') {
@@ -327,16 +352,16 @@ export class AcademicHierarchyValidator {
    * Retrieves all active/eligible topics for a course
    */
   static getEligibleTopicsForCourse(courseId: number): CanonicalTopic[] {
-    const topics = this.getTopics();
-    return topics.filter(
-      (t) => Number(t.courseId) === Number(courseId) && (t.isActive === undefined || t.isActive === true)
-    );
+    return this.getTopicsForCourse(courseId).filter((t) => t.isActive === undefined || t.isActive === true);
   }
 
   /**
    * Retrieves all active/eligible topics for a specific chapter
    */
-  static getEligibleTopicsForChapter(chapterId: number): CanonicalTopic[] {
+  static getEligibleTopicsForChapter(chapterId: number, courseId?: number): CanonicalTopic[] {
+    if (courseId !== undefined) {
+      return topicPlacementsForChapter(Number(courseId), Number(chapterId)).map(projectTopic).filter((t: any) => t.isActive === undefined || t.isActive === true);
+    }
     const topics = this.getTopics();
     return topics.filter(
       (t) => Number(t.chapterId) === Number(chapterId) && (t.isActive === undefined || t.isActive === true)

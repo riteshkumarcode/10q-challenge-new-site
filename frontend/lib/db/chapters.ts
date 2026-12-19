@@ -4,6 +4,7 @@ import { readCoursesFromDb } from './courses';
 import { readSubjectsFromDb, readCourseSubjectsFromDb } from './subjects';
 import { readJsonArrayUnion } from './dependency-scan';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
+import { readJsonArraySafe } from '../academic/json-store';
 
 export interface ChapterRecord {
   id: number;
@@ -19,6 +20,10 @@ export interface ChapterRecord {
   updatedAt: string;
   createdBy?: string;
   updatedBy?: string;
+  /** Academic libraries: archived masters stay in place (existing placements keep working) but cannot be newly assigned. */
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
 }
 
 // Canonical default chapters establishing initial curriculum structure
@@ -396,7 +401,7 @@ export function getAdminChapters(filters?: {
       if (Number(a.subjectId) !== Number(b.subjectId)) {
         return Number(a.subjectId) - Number(b.subjectId);
       }
-      return (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999);
+      return (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999) || String(a.chapterName || '').localeCompare(String(b.chapterName || ''), 'en', { sensitivity: 'base' }) || Number(a.id) - Number(b.id);
     });
 }
 
@@ -415,7 +420,7 @@ export function getChaptersByCourseAndSubject(courseId: number, subjectId: numbe
 
   return all
     .filter((ch) => Number(ch.courseId) === cId && Number(ch.subjectId) === sId && ch.isActive !== false)
-    .sort((a, b) => (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999));
+    .sort((a, b) => (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999) || String(a.chapterName || '').localeCompare(String(b.chapterName || ''), 'en', { sensitivity: 'base' }) || Number(a.id) - Number(b.id));
 }
 
 // Create new chapter with strict validation, mutex serialization & advisory locking
@@ -463,6 +468,9 @@ export async function createChapter(
       const subject = subjects.find((s) => Number(s.id) === subjectId);
       if (!subject) {
         return { success: false, error: `Subject with ID ${subjectId} does not exist.` };
+      }
+      if ((subject as { archived?: boolean }).archived) {
+        return { success: false, error: `Subject '${subject.subjectName}' is archived. Restore it in the Subject Library before adding chapters to it.` };
       }
 
       // 3. Verify that the subject is assigned to the selected course
@@ -555,6 +563,12 @@ export async function updateChapter(
 
       // Check course and subject relationship validity if either changed
       if (targetCourseId !== Number(existing.courseId) || targetSubjectId !== Number(existing.subjectId)) {
+        if (targetSubjectId !== Number(existing.subjectId)) {
+          const targetSubject = readSubjectsFromDb().find((s) => Number(s.id) === targetSubjectId);
+          if ((targetSubject as { archived?: boolean } | undefined)?.archived) {
+            return { success: false, error: 'The selected subject is archived. Restore it in the Subject Library first.' };
+          }
+        }
         const isAssigned = isSubjectAssignedToCourse(targetCourseId, targetSubjectId);
         if (!isAssigned) {
           return {
@@ -579,6 +593,17 @@ export async function updateChapter(
         };
       }
 
+      // Academic libraries: a chapter appears once per course. Moving the master's home into a course
+      // where the chapter is already REUSED would create a second placement there; refuse instead.
+      if (targetCourseId !== Number(existing.courseId)) {
+        const reuse = readJsonArraySafe<any>('chapter-placements.json').find(
+          (r) => !r.origin && r.status === 'ACTIVE' && Number(r.chapterId) === chapterId && Number(r.courseId) === targetCourseId
+        );
+        if (reuse) {
+          return { success: false, error: 'This chapter is already placed in the selected course as a reused chapter. Remove that placement in the course structure first.' };
+        }
+      }
+
       const updated: ChapterRecord = {
         ...existing,
         courseId: targetCourseId,
@@ -589,6 +614,11 @@ export async function updateChapter(
         description: data.description !== undefined ? String(data.description).trim() : existing.description,
         displayOrder: data.displayOrder !== undefined ? Number(data.displayOrder) || existing.displayOrder : existing.displayOrder,
         isActive: data.isActive !== undefined ? Boolean(data.isActive) : existing.isActive,
+        ...(data.archived !== undefined && Boolean(data.archived) !== Boolean(existing.archived)
+          ? Boolean(data.archived)
+            ? { archived: true, archivedAt: new Date().toISOString(), archivedBy: user }
+            : { archived: false, archivedAt: undefined, archivedBy: undefined }
+          : {}),
         updatedAt: new Date().toISOString(),
         updatedBy: user,
       };
@@ -626,6 +656,20 @@ export function getChapterDependencies(chapterId: number, chapterName: string): 
       if (rows.length > 0) {
         count += rows.length;
         details.push(`${rows.length} ${label}(s) (e.g. ${describe(rows[0])})`);
+      }
+    }
+    // Academic libraries: reuse placements and library assignments that still reference it.
+    const placed: Array<[string, string]> = [
+      ['chapter-placements.json', 'course placement'],
+      ['topic-placements.json', 'topic placement'],
+      ['video-assignments.json', 'video assignment'],
+      ['document-assignments.json', 'document assignment'],
+    ];
+    for (const [file, label] of placed) {
+      const rows = readJsonArrayUnion(file).filter((r: any) => r && !r.origin && r.status === 'ACTIVE' && Number(r.chapterId) === Number(chapterId));
+      if (rows.length > 0) {
+        count += rows.length;
+        details.push(`${rows.length} ${label}(s)`);
       }
     }
   } catch (err) {

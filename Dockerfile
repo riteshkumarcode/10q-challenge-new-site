@@ -48,6 +48,7 @@ RUN cd frontend && npm run build \
  && test -f /src/standalone/migrations/commerce/09_owner_test_enrollment.sql \
  && test -f /src/standalone/migrations/content/01_blog_cms_schema.sql \
  && test -f /src/standalone/migrations/learning/02_doubts_and_notes_schema.sql \
+ && test -f /src/standalone/migrations/learning/03_topic_progress_context.sql \
  && test ! -e /src/standalone/migrations/drafts \
  && node -e "require('/src/standalone/node_modules/pg')" \
  && echo "${NEXT_PUBLIC_APP_URL}" > /src/standalone/BUILD_APP_URL

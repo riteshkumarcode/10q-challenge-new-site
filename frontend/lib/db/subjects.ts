@@ -16,6 +16,10 @@ export interface SubjectRecord {
   updatedAt: string;
   createdBy?: string;
   updatedBy?: string;
+  /** Academic libraries: archived masters stay in place (existing placements keep working) but cannot be newly assigned. */
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
 }
 
 export interface CourseSubjectRecord {
@@ -514,7 +518,7 @@ export function getSubjectsForCourse(courseId: number): SubjectRecord[] {
 
   return relationships
     .filter((r) => Number(r.courseId) === Number(courseId))
-    .sort((a, b) => (Number(a.displayOrder) || a.id) - (Number(b.displayOrder) || b.id))
+    .sort((a, b) => (Number(a.displayOrder) || 1e9) - (Number(b.displayOrder) || 1e9) || Number(a.id) - Number(b.id))
     .map((r) => subjectMap.get(Number(r.subjectId)))
     .filter((s): s is SubjectRecord => Boolean(s));
 }
@@ -541,7 +545,7 @@ export function getPublicSubjects(): SubjectRecord[] {
   const all = readSubjectsFromDb();
   return all
     .filter((s) => s.isActive !== false)
-    .sort((a, b) => (Number(a.displayIndex) || a.id) - (Number(b.displayIndex) || b.id));
+    .sort((a, b) => (Number(a.displayIndex) || 1e9) - (Number(b.displayIndex) || 1e9) || String(a.subjectName || '').localeCompare(String(b.subjectName || ''), 'en', { sensitivity: 'base' }) || Number(a.id) - Number(b.id));
 }
 
 // Admin API Query: all subjects with associated course counts and search filter
@@ -573,7 +577,7 @@ export function getAdminSubjects(searchTerm?: string): Array<
         associatedCourses: courses,
       };
     })
-    .sort((a, b) => (Number(a.displayIndex) || a.id) - (Number(b.displayIndex) || b.id));
+    .sort((a, b) => (Number(a.displayIndex) || 1e9) - (Number(b.displayIndex) || 1e9) || String(a.subjectName || '').localeCompare(String(b.subjectName || ''), 'en', { sensitivity: 'base' }) || Number(a.id) - Number(b.id));
 }
 
 // Find single subject by ID
@@ -713,7 +717,8 @@ export async function updateSubject(
         return { success: false, error: `Subject Name '${newName}' is already in use by another subject.` };
       }
 
-      const newSlug = data.slug ? toSubjectSlug(data.slug) : toSubjectSlug(newName);
+      // A partial update (e.g. archive / restore) never regenerates the slug.
+      const newSlug = data.slug ? toSubjectSlug(data.slug) : data.subjectName !== undefined ? toSubjectSlug(newName) : existing.slug;
 
       const updated: SubjectRecord = {
         ...existing,
@@ -724,6 +729,11 @@ export async function updateSubject(
         slug: newSlug,
         description: data.description !== undefined ? data.description.trim() : existing.description,
         isActive: data.isActive !== undefined ? Boolean(data.isActive) : existing.isActive,
+        ...(data.archived !== undefined && Boolean(data.archived) !== Boolean(existing.archived)
+          ? Boolean(data.archived)
+            ? { archived: true, archivedAt: new Date().toISOString(), archivedBy: user }
+            : { archived: false, archivedAt: undefined, archivedBy: undefined }
+          : {}),
         displayIndex: data.displayIndex !== undefined ? Number(data.displayIndex) : existing.displayIndex,
         updatedBy: user,
         updatedAt: new Date().toISOString(),
@@ -785,6 +795,17 @@ export async function deleteSubject(
         return {
           success: false,
           error: `Cannot delete subject '${target.subjectName}'. It is referenced by ${depQ.length} question(s). Deactivate the subject instead.`,
+        };
+      }
+
+      // Academic libraries: reuse placements / subject-level library assignments still using it.
+      const depP = ['chapter-placements.json', 'video-assignments.json', 'document-assignments.json']
+        .flatMap((f) => readJsonArrayUnion(f))
+        .filter((r: any) => r && !r.origin && r.status === 'ACTIVE' && Number(r.subjectId) === Number(target.id));
+      if (depP.length > 0) {
+        return {
+          success: false,
+          error: `Cannot delete subject '${target.subjectName}'. It is used by ${depP.length} course placement(s) or library assignment(s). Archive the subject instead.`,
         };
       }
 
@@ -851,31 +872,38 @@ export async function assignSubjectsToCourse(
 
       const validSubjectIds = uniqueSubjectIds.filter((sid) => existingSubjectMap.has(sid));
 
-      // Read current relationships
+      // Academic libraries: DIFF-BASED update. Rows of subjects that stay keep their id, createdAt and
+      // display order (custom ordering survives a course save); new subjects are appended at the end
+      // of the course's order; only rows of subjects no longer selected are removed. Duplicate
+      // (courseId, subjectId) rows can never be created.
       const allRelationships = readCourseSubjectsFromDb();
-
-      // Remove existing relationships for THIS course
-      const remainingRelationships = allRelationships.filter((r) => Number(r.courseId) !== numCourseId);
-
-      // Generate new relationship rows
-      let maxRelId = remainingRelationships.length > 0
-        ? Math.max(...remainingRelationships.map((r) => Number(r.id) || 0))
-        : 0;
-
+      const wanted = new Set(validSubjectIds);
+      const mine = allRelationships.filter((r) => Number(r.courseId) === numCourseId);
+      const others = allRelationships.filter((r) => Number(r.courseId) !== numCourseId);
+      const kept: CourseSubjectRecord[] = [];
+      const seenSubjects = new Set<number>();
+      for (const r of mine) {
+        const sid = Number(r.subjectId);
+        if (wanted.has(sid) && !seenSubjects.has(sid)) {
+          kept.push(r);
+          seenSubjects.add(sid);
+        }
+      }
+      let maxRelId = allRelationships.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
+      let maxOrder = kept.reduce((m, r) => Math.max(m, Number(r.displayOrder) || 0), 0);
       const now = new Date().toISOString();
-      const newRelationships: CourseSubjectRecord[] = validSubjectIds.map((sid, idx) => ({
-        id: ++maxRelId,
-        courseId: numCourseId,
-        subjectId: sid,
-        displayOrder: idx + 1,
-        createdAt: now,
-        updatedAt: now,
-      }));
+      const added: CourseSubjectRecord[] = [];
+      for (const sid of validSubjectIds) {
+        if (seenSubjects.has(sid)) continue;
+        seenSubjects.add(sid);
+        added.push({ id: ++maxRelId, courseId: numCourseId, subjectId: sid, displayOrder: ++maxOrder, createdAt: now, updatedAt: now });
+      }
+      const removedCount = mine.length - kept.length;
+      if (added.length || removedCount) {
+        writeCourseSubjectsToDb([...others, ...kept, ...added]);
+      }
 
-      const finalRelationships = [...remainingRelationships, ...newRelationships];
-      writeCourseSubjectsToDb(finalRelationships);
-
-      return { success: true, assignedCount: newRelationships.length };
+      return { success: true, assignedCount: kept.length + added.length };
     } catch (err: any) {
       console.error('[assignSubjectsToCourse Exception]', err);
       return { success: false, assignedCount: 0, error: err?.message || 'Failed to assign subjects to course.' };

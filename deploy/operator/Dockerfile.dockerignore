@@ -26,3 +26,4 @@ migrations/drafts/**
 !scripts/check-payu-readiness.js
 !scripts/migrate-question-test-series.js
 !scripts/legacy-site-import.js
+!scripts/academic-upgrade.js

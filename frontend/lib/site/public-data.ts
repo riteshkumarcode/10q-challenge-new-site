@@ -21,7 +21,7 @@ import path from 'path';
 import { getPublicCourses, getCourseBySlugOrId, type CourseRecord } from '@/lib/db/courses';
 import { getCourseCurriculum, type CourseCurriculumStructure } from '@/lib/db/curriculum';
 import { getPublicExams, getNavigationExams, getExamBySlugOrId, type ExamRecord } from '@/lib/db/exams';
-import { readTestSeriesFromDb, type TestSeriesRecord } from '@/lib/db/test-series';
+import { readTestSeriesFromDb, sortTestSeries, type TestSeriesRecord } from '@/lib/db/test-series';
 import { readBlogsFromDb, getCategories, getAuthors } from '@/lib/db/blogs';
 import { readPlatformSettings } from '@/lib/db/settings';
 import { PricingEngine } from '@/lib/commerce/pricing';
@@ -446,7 +446,7 @@ function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>): PublicTe
 export function listPublicTestSeries(options?: { exam?: string }): PublicTestSeries[] {
   try {
     // Published AND "Show on Public Website" (hidden series never appear publicly, even by direct URL).
-    let list = readTestSeriesFromDb().filter((t) => isPubliclyListed(t)).map((t) => toPublicTestSeries(t as any));
+    let list = sortTestSeries(readTestSeriesFromDb().filter((t) => isPubliclyListed(t))).map((t) => toPublicTestSeries(t as any));
     if (options?.exam) {
       const want = options.exam.toLowerCase();
       list = list.filter((t) => {

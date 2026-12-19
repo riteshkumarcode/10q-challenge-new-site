@@ -225,11 +225,16 @@ export async function setTestSeriesQuestionOrder(
   paperId: number,
   questionIds: number[],
   extra: { markingScheme?: MarkingSchemeConfig; sections?: TestSeriesSectionConfig[] },
-  user = 'Administrator'
-): Promise<{ success: true; testSeries: TestSeriesRecord } | Fail> {
+  user = 'Administrator',
+  expectedVersion?: number
+): Promise<{ success: true; testSeries: TestSeriesRecord } | (Fail & { conflict?: true })> {
   return relationMutex.run(async () => {
     const paper = getTestSeriesById(paperId);
     if (!paper) return fail('Test paper not found.');
+    // Optimistic concurrency, checked inside the lock so two simultaneous saves cannot both pass.
+    if (expectedVersion !== undefined && paper.version !== undefined && Number(expectedVersion) !== Number(paper.version)) {
+      return { ...fail(`Conflict: This test paper was modified (current version is v${paper.version}, expected v${expectedVersion}). Please reload and retry.`), conflict: true as const };
+    }
     const next = Array.from(new Set(questionIds.map(Number))).filter((n) => Number.isInteger(n) && n > 0);
     const current = (paper.questionIds || []).map(Number);
     const removed = current.filter((x) => !next.includes(x));

@@ -141,7 +141,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
       courseTitle: curriculum?.courseTitle,
       subjectId: selectedSubjectId || undefined,
       subjectName: currentSubject?.subjectName,
-      chapterId: activeChapter?.chapterId,
+      chapterId: activeChapter && activeChapter.chapterId > 0 ? activeChapter.chapterId : undefined,
       chapterName: activeChapter?.chapterName,
       topicId: activeTopic?.topicId,
       topicName: activeTopic?.topicName,
@@ -160,6 +160,29 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
     const list: FlatLessonItem[] = [];
     for (const sub of curriculum.subjects) {
       for (const chap of sub.chapters || []) {
+        const topicIds = new Set((chap.topics || []).map((t) => t.topicId));
+        const pushVideo = (vid: SanitizedClassroomVideo) =>
+          list.push({
+            id: `VIDEO-${itemKey(vid)}`,
+            type: 'VIDEO',
+            subjectId: sub.subjectId,
+            subjectName: sub.subjectName,
+            chapterId: chap.chapterId,
+            chapterName: chap.chapterName,
+            item: vid,
+            title: vid.title,
+          });
+        const pushDoc = (doc: SanitizedClassroomDocument) =>
+          list.push({
+            id: `DOCUMENT-${itemKey(doc)}`,
+            type: 'DOCUMENT',
+            subjectId: sub.subjectId,
+            subjectName: sub.subjectName,
+            chapterId: chap.chapterId,
+            chapterName: chap.chapterName,
+            item: doc,
+            title: doc.title,
+          });
         for (const top of chap.topics || []) {
           list.push({
             id: `TOPIC-${top.topicId}`,
@@ -171,31 +194,12 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
             item: top,
             title: top.topicName,
           });
+          (chap.videos || []).filter((v) => v.topicId === top.topicId).forEach(pushVideo);
+          (chap.documents || []).filter((d) => d.topicId === top.topicId).forEach(pushDoc);
         }
-        for (const vid of chap.videos || []) {
-          list.push({
-            id: `VIDEO-${itemKey(vid)}`,
-            type: 'VIDEO',
-            subjectId: sub.subjectId,
-            subjectName: sub.subjectName,
-            chapterId: chap.chapterId,
-            chapterName: chap.chapterName,
-            item: vid,
-            title: vid.title,
-          });
-        }
-        for (const doc of chap.documents || []) {
-          list.push({
-            id: `DOCUMENT-${itemKey(doc)}`,
-            type: 'DOCUMENT',
-            subjectId: sub.subjectId,
-            subjectName: sub.subjectName,
-            chapterId: chap.chapterId,
-            chapterName: chap.chapterName,
-            item: doc,
-            title: doc.title,
-          });
-        }
+        const atChapter = (x: { topicId?: number | null }) => !x.topicId || !topicIds.has(x.topicId);
+        (chap.videos || []).filter(atChapter).forEach(pushVideo);
+        (chap.documents || []).filter(atChapter).forEach(pushDoc);
       }
     }
     return list;
@@ -441,7 +445,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
 
             // 7. Default fallback: First subject & First chapter
             if (!matchedSubject) {
-              matchedSubject = data.subjects[0];
+              matchedSubject = data.subjects.find((s) => s.kind !== 'RESOURCES') || data.subjects[0];
             }
             if (!matchedChapter && matchedSubject.chapters && matchedSubject.chapters.length > 0) {
               matchedChapter = matchedSubject.chapters[0];
@@ -1493,7 +1497,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                   {currentSubject?.subjectName}
                 </span>
                 <span className="text-xs font-bold text-[#6E6990] ml-3">
-                  {currentChapters.length} Chapters
+                  {currentChapters.filter((c) => c.kind !== 'RESOURCES').length} Chapters
                 </span>
               </div>
               <h3 className="font-black text-base text-[#17152A] mt-1">
@@ -1535,7 +1539,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                     >
                       <div className="flex items-center gap-2.5 overflow-hidden pr-2">
                         <span className="w-5 h-5 rounded-full bg-[#E7E3F5] text-[#3F328A] text-[10px] flex items-center justify-center shrink-0 font-bold">
-                          {chapIdx + 1}
+                          {chapter.kind === 'RESOURCES' ? <FileText size={11} aria-hidden="true" /> : chapIdx + 1 - currentChapters.slice(0, chapIdx).filter((c) => c.kind === 'RESOURCES').length}
                         </span>
                         <span className="truncate">{chapter.chapterName}</span>
                       </div>
@@ -1556,50 +1560,8 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                     {/* Chapter Content Items (Topics, Videos, Documents) */}
                     {isExpanded && (
                       <div className="bg-[#FAFAFD] p-3 space-y-1.5 border-t border-[#F1EFFB]">
-                        {/* 1. Topics */}
-                        {chapTopics.map((topic) => {
-                          const isSelected =
-                            contentType === 'TOPIC' && activeTopic?.topicId === topic.topicId;
-                          const isDone = topic.status === 'COMPLETED';
-
-                          return (
-                            <button
-                              key={`t-${topic.topicId}`}
-                              onClick={() => handleSelectTopic(topic, chapter)}
-                              className={`w-full p-2.5 rounded-xl text-left transition-all flex items-center justify-between text-xs font-semibold ${
-                                isSelected
-                                  ? 'bg-[#3F328A] text-white shadow-xs'
-                                  : 'hover:bg-white text-[#17152A]'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 overflow-hidden pr-2">
-                                <BookOpen
-                                  size={14}
-                                  className={isSelected ? 'text-white' : 'text-[#6E6990]'}
-                                />
-                                <span className="truncate">{topic.topicName}</span>
-                              </div>
-
-                              <span className="shrink-0">
-                                {isDone ? (
-                                  <CheckCircle2
-                                    size={14}
-                                    className={isSelected ? 'text-white' : 'text-[#16A34A]'}
-                                  />
-                                ) : (
-                                  <div
-                                    className={`w-2 h-2 rounded-full ${
-                                      isSelected ? 'bg-white/40' : 'bg-[#E7E3F5]'
-                                    }`}
-                                  />
-                                )}
-                              </span>
-                            </button>
-                          );
-                        })}
-
-                        {/* 2. Video Lectures */}
-                        {chapVideos.map((vid) => {
+{(() => {
+                          const renderVideo = (vid: SanitizedClassroomVideo) => {
                           const isSelected =
                             contentType === 'VIDEO' && itemKey(activeVideo) === itemKey(vid);
                           const isDone = vid.status === 'COMPLETED';
@@ -1639,10 +1601,8 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                               </div>
                             </button>
                           );
-                        })}
-
-                        {/* 3. Curated Documents */}
-                        {chapDocs.map((doc) => {
+                        };
+                          const renderDoc = (doc: SanitizedClassroomDocument) => {
                           const isSelected =
                             contentType === 'DOCUMENT' && itemKey(activeDocument) === itemKey(doc);
                           const isDone = (doc as any).status === 'COMPLETED';
@@ -1684,7 +1644,73 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                               </div>
                             </button>
                           );
-                        })}
+                        };
+                          const renderTopic = (topic: TopicProgressItem) => {
+                          const isSelected =
+                            contentType === 'TOPIC' && activeTopic?.topicId === topic.topicId;
+                          const isDone = topic.status === 'COMPLETED';
+
+                          return (
+                            <button
+                              key={`t-${topic.topicId}`}
+                              onClick={() => handleSelectTopic(topic, chapter)}
+                              className={`w-full p-2.5 rounded-xl text-left transition-all flex items-center justify-between text-xs font-semibold ${
+                                isSelected
+                                  ? 'bg-[#3F328A] text-white shadow-xs'
+                                  : 'hover:bg-white text-[#17152A]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 overflow-hidden pr-2">
+                                <BookOpen
+                                  size={14}
+                                  className={isSelected ? 'text-white' : 'text-[#6E6990]'}
+                                />
+                                <span className="truncate">{topic.topicName}</span>
+                              </div>
+
+                              <span className="shrink-0">
+                                {isDone ? (
+                                  <CheckCircle2
+                                    size={14}
+                                    className={isSelected ? 'text-white' : 'text-[#16A34A]'}
+                                  />
+                                ) : (
+                                  <div
+                                    className={`w-2 h-2 rounded-full ${
+                                      isSelected ? 'bg-white/40' : 'bg-[#E7E3F5]'
+                                    }`}
+                                  />
+                                )}
+                              </span>
+                            </button>
+                          );
+                        };
+                          const topicIds = new Set(chapTopics.map((t) => t.topicId));
+                          const atChapter = (x: { topicId?: number | null }) => !x.topicId || !topicIds.has(x.topicId);
+                          return (
+                            <>
+                              {/* 1. Topics, each followed by its own videos and documents */}
+                              {chapTopics.map((topic) => {
+                                const tv = chapVideos.filter((v) => v.topicId === topic.topicId);
+                                const td = chapDocs.filter((d) => d.topicId === topic.topicId);
+                                return (
+                                  <div key={`tg-${topic.topicId}`}>
+                                    {renderTopic(topic)}
+                                    {(tv.length > 0 || td.length > 0) && (
+                                      <div className="ml-4 pl-2 border-l border-[#E7E3F5] space-y-1.5 mt-1.5" data-topic-resources={topic.topicId}>
+                                        {tv.map(renderVideo)}
+                                        {td.map(renderDoc)}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                              {/* 2. Chapter-level video lectures and 3. documents */}
+                              {chapVideos.filter(atChapter).map(renderVideo)}
+                              {chapDocs.filter(atChapter).map(renderDoc)}
+                            </>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>
@@ -1703,7 +1729,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
         courseTitle={curriculum.courseTitle}
         subjectId={selectedSubjectId || undefined}
         subjectName={currentSubject?.subjectName}
-        chapterId={activeChapter?.chapterId}
+        chapterId={activeChapter && activeChapter.chapterId > 0 ? activeChapter.chapterId : undefined}
         chapterName={activeChapter?.chapterName}
         topicId={activeTopic?.topicId}
         topicName={activeTopic?.topicName}

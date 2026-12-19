@@ -334,7 +334,7 @@ export function getPublicExams(): ExamRecord[] {
   const all = readExamsFromDb();
   return all
     .filter((e) => e.isActive !== false)
-    .sort((a, b) => (Number(a.displayIndex) || a.id) - (Number(b.displayIndex) || b.id));
+    .sort((a, b) => (Number(a.displayIndex) || 1e9) - (Number(b.displayIndex) || 1e9) || String(a.examName || '').localeCompare(String(b.examName || ''), 'en', { sensitivity: 'base' }) || Number(a.id) - Number(b.id));
 }
 
 // Admin API Query: all exams with associated course counts and search filter
@@ -356,7 +356,7 @@ export function getAdminExams(searchTerm?: string): Array<ExamRecord & { associa
       ...e,
       associatedCoursesCount: countCoursesForExam(e.id, e.examName),
     }))
-    .sort((a, b) => (Number(a.displayIndex) || a.id) - (Number(b.displayIndex) || b.id));
+    .sort((a, b) => (Number(a.displayIndex) || 1e9) - (Number(b.displayIndex) || 1e9) || String(a.examName || '').localeCompare(String(b.examName || ''), 'en', { sensitivity: 'base' }) || Number(a.id) - Number(b.id));
 }
 
 // Find single exam by slug or ID (supports canonical slugs, IDs, and historical previousSlugs)

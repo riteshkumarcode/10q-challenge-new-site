@@ -17,8 +17,9 @@ interface Placement {
   courseTitle: string;
   subjectId: number | null;
   subjectName: string;
-  chapterId: number;
-  chapterName: string;
+  chapterId: number | null;
+  chapterName: string | null;
+  level?: 'COURSE' | 'SUBJECT' | 'CHAPTER' | 'TOPIC';
   topicId: number | null;
   topicName: string | null;
   displayOrder: number;
@@ -63,6 +64,7 @@ const fmtDate = (s?: string) => (s ? new Date(s).toLocaleDateString('en-IN', { d
 const vimeoEmbed = (id?: string, hash?: string | null) => (id && /^\d+$/.test(id) ? `https://player.vimeo.com/video/${id}${hash ? `?h=${encodeURIComponent(hash)}` : ''}` : null);
 
 function placementPath(p: Placement) {
+  if (!p.chapterId) return p.subjectId ? [p.courseTitle, p.subjectName, 'Subject level'].join(' › ') : [p.courseTitle, 'Course level'].join(' › ');
   return [p.courseTitle, p.subjectName, p.chapterName, p.topicName || 'Chapter level'].join(' › ');
 }
 
@@ -78,6 +80,9 @@ export function LibraryManager({ kind }: { kind: Kind }) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
   const [assignFor, setAssignFor] = useState<Item | null>(null);
+  // Bulk assignment: several selected masters -> the same destination(s), all-or-nothing.
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [assignRows, setAssignRows] = useState<DestinationRow[]>([emptyDestination()]);
   const [assignErrors, setAssignErrors] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -141,6 +146,31 @@ export function LibraryManager({ kind }: { kind: Kind }) {
       }
       flash(`"${assignFor.title}" assigned to ${json.created + json.reactivated} destination(s). One master ${noun}; no copies were made.`);
       setAssignFor(null);
+      await load();
+    } catch (e: any) {
+      setAssignErrors([e?.message || 'Network error.']);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitBulk = async () => {
+    setBusy(true);
+    setAssignErrors([]);
+    try {
+      const res = await apiClient(`/api/admin/library/${kind}/bulk-assign`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resourceIds: [...selected], destinations: assignRows.map(toPayload) }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setAssignErrors(json.errors?.length ? json.errors : [json.error || `HTTP ${res.status}`]);
+        return;
+      }
+      flash(`${selected.size} ${noun}(s) assigned: ${json.created + json.reactivated} placement(s) created. No copies were made.`);
+      setBulkOpen(false);
+      setSelected(new Set());
       await load();
     } catch (e: any) {
       setAssignErrors([e?.message || 'Network error.']);
@@ -331,6 +361,16 @@ export function LibraryManager({ kind }: { kind: Kind }) {
       {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">{notice}</div>}
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800">{error}</div>}
 
+      {selected.size > 0 && (
+        <div className="sticky top-2 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs font-bold text-indigo-900" role="region" aria-label="Bulk actions">
+          <span>{selected.size} {noun}(s) selected</span>
+          <span className="flex gap-2">
+            <button type="button" onClick={() => setSelected(new Set())} className={`${btn} border border-indigo-300 bg-white text-indigo-800`}>Clear</button>
+            <button type="button" onClick={() => { setBulkOpen(true); setAssignRows([emptyDestination()]); setAssignErrors([]); }} className={`${btn} bg-[#1455C0] text-white`}><Link2 className="h-3.5 w-3.5" aria-hidden="true" /> Assign selected</button>
+          </span>
+        </div>
+      )}
+
       {/* Filters */}
       <div className="grid grid-cols-1 gap-2 rounded-2xl border border-slate-200 bg-white p-3 sm:grid-cols-2 lg:grid-cols-7">
         <label className="relative lg:col-span-2">
@@ -372,6 +412,9 @@ export function LibraryManager({ kind }: { kind: Kind }) {
         <table className="min-w-full text-left text-xs">
           <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
             <tr>
+              <th className="px-3 py-2.5 w-8">
+                <input type="checkbox" aria-label={`Select all ${noun}s shown`} checked={items.length > 0 && items.filter((i) => i.status !== 'Archived').every((i) => selected.has(i.id))} onChange={(e) => setSelected(e.target.checked ? new Set(items.filter((i) => i.status !== 'Archived').map((i) => i.id)) : new Set())} />
+              </th>
               <th className="px-3 py-2.5 w-8" />
               <th className="px-3 py-2.5">{isVideo ? 'Video' : 'Document'}</th>
               <th className="px-3 py-2.5">{isVideo ? 'Platform / id' : 'File'}</th>
@@ -383,14 +426,17 @@ export function LibraryManager({ kind }: { kind: Kind }) {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {loading && items.length === 0 && (
-              <tr><td colSpan={7} className="px-3 py-10 text-center text-slate-500">Loading…</td></tr>
+              <tr><td colSpan={8} className="px-3 py-10 text-center text-slate-500">Loading…</td></tr>
             )}
             {!loading && items.length === 0 && (
-              <tr><td colSpan={7} className="px-3 py-10 text-center text-slate-500">No {noun}s match these filters.</td></tr>
+              <tr><td colSpan={8} className="px-3 py-10 text-center text-slate-500">No {noun}s match these filters.</td></tr>
             )}
             {items.map((it) => (
               <React.Fragment key={it.id}>
                 <tr className="align-top hover:bg-slate-50/60">
+                  <td className="px-3 py-3">
+                    <input type="checkbox" aria-label={`Select ${it.title}`} disabled={it.status === 'Archived'} checked={selected.has(it.id)} onChange={(e) => setSelected((s) => { const n = new Set(s); e.target.checked ? n.add(it.id) : n.delete(it.id); return n; })} />
+                  </td>
                   <td className="px-3 py-3">
                     <button type="button" aria-label={expanded.has(it.id) ? 'Hide placements' : 'Show placements'} aria-expanded={expanded.has(it.id)} onClick={() => toggle(it.id)} className="text-slate-500 hover:text-slate-800">
                       {expanded.has(it.id) ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
@@ -441,6 +487,7 @@ export function LibraryManager({ kind }: { kind: Kind }) {
                 {expanded.has(it.id) && (
                   <tr className="bg-slate-50/70">
                     <td />
+                    <td />
                     <td colSpan={6} className="px-3 pb-4 pt-1">
                       {it.placements.length === 0 ? (
                         <p className="py-2 text-[11px] text-slate-500">Not placed in any course yet. Use Assign to add it to courses and topics.</p>
@@ -457,7 +504,7 @@ export function LibraryManager({ kind }: { kind: Kind }) {
                               </div>
                               {p.kind === 'ASSIGNMENT' ? (
                                 <div className="flex gap-1.5">
-                                  <button type="button" onClick={() => setReassign({ item: it, p, row: { courseId: p.courseId, subjectId: p.subjectId || '', chapterId: p.chapterId, topicId: p.topicId || '', displayOrder: p.displayOrder, note: p.note || '' } })} className={`${btn} border border-slate-300 bg-white py-1 text-slate-700 hover:bg-slate-50`}>Reassign / order</button>
+                                  <button type="button" onClick={() => setReassign({ item: it, p, row: { courseId: p.courseId, subjectId: p.subjectId || '', chapterId: p.chapterId || '', topicId: p.topicId || '', displayOrder: p.displayOrder, note: p.note || '' } })} className={`${btn} border border-slate-300 bg-white py-1 text-slate-700 hover:bg-slate-50`}>Reassign / order</button>
                                   <button type="button" onClick={() => setRemoveTarget({ item: it, p })} className={`${btn} border border-red-200 bg-white py-1 text-red-700 hover:bg-red-50`}><Trash2 className="h-3 w-3" aria-hidden="true" /> Remove</button>
                                 </div>
                               ) : (
@@ -494,6 +541,20 @@ export function LibraryManager({ kind }: { kind: Kind }) {
         )}
       </Modal>
 
+      {/* Bulk assign */}
+      <Modal isOpen={bulkOpen} onClose={() => setBulkOpen(false)} size="xl" title={`Assign ${selected.size} ${noun}(s)`} description={`Every selected ${noun} is placed in every destination below, in one all-or-nothing step. Leave the order empty to add them at the end.`}>
+        <div className="space-y-4">
+          <DestinationList rows={assignRows} options={options} onChange={setAssignRows} />
+          {assignErrors.length > 0 && (
+            <ul role="alert" className="list-disc space-y-1 rounded-lg border border-red-200 bg-red-50 py-2 pl-7 pr-3 text-xs font-semibold text-red-800">{assignErrors.slice(0, 12).map((e, i) => <li key={i}>{e}</li>)}</ul>
+          )}
+          <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
+            <button type="button" onClick={() => setBulkOpen(false)} className={`${btn} border border-slate-300 bg-white text-slate-700`}>Cancel</button>
+            <button type="button" disabled={busy} onClick={submitBulk} className={`${btn} bg-[#1455C0] text-white hover:bg-[#0f4399]`}>{busy ? 'Assigning…' : `Assign ${selected.size} ${noun}(s)`}</button>
+          </div>
+        </div>
+      </Modal>
+
       {/* Reassign */}
       <Modal isOpen={!!reassign} onClose={() => setReassign(null)} size="xl" title="Reassign assignment" description="Move this assignment to another destination or change its display order. Student progress for this placement is kept.">
         {reassign && (
@@ -515,7 +576,7 @@ export function LibraryManager({ kind }: { kind: Kind }) {
       <Modal isOpen={!!removeTarget} onClose={() => setRemoveTarget(null)} size="md" title="Remove this assignment?">
         {removeTarget && (
           <div className="space-y-4 text-xs text-slate-700">
-            <p>Students of <strong>{removeTarget.p.courseTitle}</strong> will no longer see “{removeTarget.item.title}” in <strong>{removeTarget.p.chapterName}{removeTarget.p.topicName ? ` › ${removeTarget.p.topicName}` : ''}</strong>.</p>
+            <p>Students of <strong>{removeTarget.p.courseTitle}</strong> will no longer see “{removeTarget.item.title}” in <strong>{placementPath(removeTarget.p)}</strong>.</p>
             <p>The master {noun}, its file and its {removeTarget.item.assignmentCount - 1} other placement(s) are not changed. Existing student progress is kept.</p>
             <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
               <button type="button" onClick={() => setRemoveTarget(null)} className={`${btn} border border-slate-300 bg-white text-slate-700`}>Cancel</button>

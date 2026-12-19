@@ -363,7 +363,7 @@ export function getAdminDocuments(
         (d.description && d.description.toLowerCase().includes(q))
     );
   }
-  return list.sort((a, b) => (a.displayOrder || 99) - (b.displayOrder || 99));
+  return list.sort((a, b) => (a.displayOrder || 99) - (b.displayOrder || 99) || String(a.title || '').localeCompare(String(b.title || ''), 'en', { sensitivity: 'base' }) || Number(a.id) - Number(b.id));
 }
 
 export function getDocumentById(id: number): DocumentRecord | null {

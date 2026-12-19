@@ -38,6 +38,8 @@ export interface TestSeriesSectionConfig {
 
 export interface TestSeriesRecord {
   id: number;
+  /** Admin-defined list position (global ordering); unset records follow, newest first. */
+  displayOrder?: number;
   title: string;
   examTag: string; // 'BITSAT' | 'JEE Main' | 'COMEDK' | 'MET' | 'VITEEE'
   targetYear: number;
@@ -314,7 +316,13 @@ export function getAdminTestSeries(search?: string, exam?: string): TestSeriesRe
         t.description.toLowerCase().includes(q)
     );
   }
-  return list.sort((a, b) => b.id - a.id);
+  return sortTestSeries(list);
+}
+
+/** Stable list order: admin position (1, 2, ...), then records without a position, newest first. */
+export function sortTestSeries<T extends { id: number; displayOrder?: number }>(list: T[]): T[] {
+  const o = (t: T) => (Number(t.displayOrder) > 0 ? Number(t.displayOrder) : 1e9);
+  return [...list].sort((a, b) => o(a) - o(b) || Number(b.id) - Number(a.id));
 }
 
 export function getTestSeriesById(id: number): TestSeriesRecord | null {

@@ -4,6 +4,7 @@ import { getCourseBySlugOrId, readCoursesFromDb, CourseRecord } from './courses'
 import { readSubjectsFromDb, readCourseSubjectsFromDb, SubjectRecord } from './subjects';
 import { readChaptersFromDb, ChapterRecord } from './chapters';
 import { readTopicsFromDb, TopicRecord } from './topics';
+import { chapterPlacementsForCourse, topicPlacementsForCourse, projectChapter, projectTopic } from '../academic/placements';
 
 export interface CurriculumTopic {
   id: number;
@@ -79,7 +80,7 @@ export function getCourseCurriculum(courseId: number): CourseCurriculumStructure
   const joins = readCourseSubjectsFromDb();
   const assignedJoins = joins
     .filter((j) => Number(j.courseId) === numId)
-    .sort((a, b) => (Number(a.displayOrder) || a.id) - (Number(b.displayOrder) || b.id));
+    .sort((a, b) => (Number(a.displayOrder) || 1e9) - (Number(b.displayOrder) || 1e9) || Number(a.id) - Number(b.id));
 
   let assignedSubjectIds: number[] = assignedJoins.map((j) => Number(j.subjectId));
 
@@ -88,13 +89,14 @@ export function getCourseCurriculum(courseId: number): CourseCurriculumStructure
     assignedSubjectIds = course.subjectIds.map(Number).filter(Boolean);
   }
 
-  // 2. Read chapters and topics
-  const allChapters = readChaptersFromDb();
-  const allTopics = readTopicsFromDb();
+  // 2. Chapters and topics PLACED in this course (home + reuse placements, Academic libraries),
+  //    projected with the placement's subject / chapter / order and already in context order.
+  const placedChapters = chapterPlacementsForCourse(numId).map(projectChapter) as ChapterRecord[];
+  const placedTopics = topicPlacementsForCourse(numId).map(projectTopic) as TopicRecord[];
 
   const chaptersBySubjectMap = new Map<number, ChapterRecord[]>();
-  for (const ch of allChapters) {
-    if (Number(ch.courseId) === numId && ch.isActive !== false) {
+  for (const ch of placedChapters) {
+    if (ch.isActive !== false) {
       const sId = Number(ch.subjectId);
       const list = chaptersBySubjectMap.get(sId) || [];
       list.push(ch);
@@ -108,8 +110,8 @@ export function getCourseCurriculum(courseId: number): CourseCurriculumStructure
   }
 
   const topicsByChapterMap = new Map<number, TopicRecord[]>();
-  for (const top of allTopics) {
-    if (Number(top.courseId) === numId && top.isActive !== false) {
+  for (const top of placedTopics) {
+    if (top.isActive !== false) {
       const chId = Number(top.chapterId);
       const list = topicsByChapterMap.get(chId) || [];
       list.push(top);
@@ -126,17 +128,13 @@ export function getCourseCurriculum(courseId: number): CourseCurriculumStructure
     const subject = subjectMap.get(sId);
     if (!subject || subject.isActive === false) continue;
 
-    const chapters = (chaptersBySubjectMap.get(sId) || []).sort(
-      (a, b) => (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999)
-    );
+    const chapters = chaptersBySubjectMap.get(sId) || []; // context order (order, name, id)
 
     const chapterList: CurriculumChapter[] = [];
     let subjectTopicCount = 0;
 
     for (const ch of chapters) {
-      const topics = (topicsByChapterMap.get(Number(ch.id)) || []).sort(
-        (a, b) => (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999)
-      );
+      const topics = topicsByChapterMap.get(Number(ch.id)) || []; // context order
 
       subjectTopicCount += topics.length;
 

@@ -213,7 +213,7 @@ const REQUIRED_MIGRATIONS = [
   'commerce/03_orders_coupons_settlement_schema.sql', 'commerce/04_invoices_schema.sql',
   'commerce/05_enrolment_corrections.sql', 'commerce/06_entitlement_lifecycle.sql',
   'commerce/07_order_lifecycle.sql', 'commerce/08_student_uuid.sql', 'commerce/09_owner_test_enrollment.sql',
-  'learning/01_init_learning_schema.sql', 'learning/02_doubts_and_notes_schema.sql',
+  'learning/01_init_learning_schema.sql', 'learning/02_doubts_and_notes_schema.sql', 'learning/03_topic_progress_context.sql',
   'content/01_blog_cms_schema.sql', 'content/02_preview_tokens_schema.sql',
 ];
 const migrationsSrc = path.join(rootDir, 'migrations');

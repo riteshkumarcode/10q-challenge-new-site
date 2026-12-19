@@ -5,6 +5,7 @@ import { readSubjectsFromDb, readCourseSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
 import { readJsonArrayUnion } from './dependency-scan';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
+import { readJsonArraySafe } from '../academic/json-store';
 
 export interface TopicRecord {
   id: number;
@@ -21,6 +22,10 @@ export interface TopicRecord {
   updatedAt: string;
   createdBy?: string;
   updatedBy?: string;
+  /** Academic libraries: archived masters stay in place (existing placements keep working) but cannot be newly assigned. */
+  archived?: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
 }
 
 // Canonical default topics matching the academic hierarchy: Course -> Subject -> Chapter -> Topic
@@ -447,7 +452,7 @@ export function getAdminTopics(filters?: {
       if (Number(a.courseId) !== Number(b.courseId)) return Number(a.courseId) - Number(b.courseId);
       if (Number(a.subjectId) !== Number(b.subjectId)) return Number(a.subjectId) - Number(b.subjectId);
       if (Number(a.chapterId) !== Number(b.chapterId)) return Number(a.chapterId) - Number(b.chapterId);
-      return (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999);
+      return (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999) || String(a.topicName || '').localeCompare(String(b.topicName || ''), 'en', { sensitivity: 'base' }) || Number(a.id) - Number(b.id);
     });
 }
 
@@ -465,7 +470,7 @@ export function getTopicsByChapter(chapterId: number): TopicRecord[] {
 
   return all
     .filter((t) => Number(t.chapterId) === chId && t.isActive !== false)
-    .sort((a, b) => (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999));
+    .sort((a, b) => (Number(a.displayOrder) || 999) - (Number(b.displayOrder) || 999) || String(a.topicName || '').localeCompare(String(b.topicName || ''), 'en', { sensitivity: 'base' }) || Number(a.id) - Number(b.id));
 }
 
 // Create new topic with complete hierarchy validation, mutex serialization & advisory locking
@@ -538,6 +543,9 @@ export async function createTopic(
       const chapter = chapters.find((ch) => Number(ch.id) === chapterId);
       if (!chapter) {
         return { success: false, error: `Chapter with ID ${chapterId} does not exist.` };
+      }
+      if ((chapter as { archived?: boolean }).archived) {
+        return { success: false, error: `Chapter '${chapter.chapterName}' is archived. Restore it in the Chapter Library before adding topics to it.` };
       }
 
       // 5. Verify Chapter belongs to selected Course and Subject
@@ -643,6 +651,9 @@ export async function updateTopic(
         if (!ch) {
           return { success: false, error: `Target chapter with ID ${targetChapterId} does not exist.` };
         }
+        if ((ch as { archived?: boolean }).archived) {
+          return { success: false, error: 'The target chapter is archived. Restore it in the Chapter Library first.' };
+        }
         if (Number(ch.courseId) !== targetCourseId || Number(ch.subjectId) !== targetSubjectId) {
           return {
             success: false,
@@ -665,6 +676,16 @@ export async function updateTopic(
         };
       }
 
+      // Academic libraries: a topic appears once per course (see lib/academic/placements.ts).
+      if (targetCourseId !== Number(existing.courseId)) {
+        const reuse = readJsonArraySafe<any>('topic-placements.json').find(
+          (r) => !r.origin && r.status === 'ACTIVE' && Number(r.topicId) === topicId && Number(r.courseId) === targetCourseId
+        );
+        if (reuse) {
+          return { success: false, error: 'This topic is already placed in the selected course as a reused topic. Remove that placement in the course structure first.' };
+        }
+      }
+
       const updated: TopicRecord = {
         ...existing,
         courseId: targetCourseId,
@@ -676,6 +697,11 @@ export async function updateTopic(
         description: data.description !== undefined ? String(data.description).trim() : existing.description,
         displayOrder: data.displayOrder !== undefined ? Number(data.displayOrder) || existing.displayOrder : existing.displayOrder,
         isActive: data.isActive !== undefined ? Boolean(data.isActive) : existing.isActive,
+        ...(data.archived !== undefined && Boolean(data.archived) !== Boolean(existing.archived)
+          ? Boolean(data.archived)
+            ? { archived: true, archivedAt: new Date().toISOString(), archivedBy: user }
+            : { archived: false, archivedAt: undefined, archivedBy: undefined }
+          : {}),
         updatedAt: new Date().toISOString(),
         updatedBy: user,
       };
@@ -712,6 +738,19 @@ export function getTopicDependencies(topicId: number, topicName: string): {
       if (rows.length > 0) {
         count += rows.length;
         details.push(`${rows.length} ${label}(s) (e.g. ${describe(rows[0])})`);
+      }
+    }
+    // Academic libraries: reuse placements and library assignments that still reference it.
+    const placed: Array<[string, string]> = [
+      ['topic-placements.json', 'topic placement'],
+      ['video-assignments.json', 'video assignment'],
+      ['document-assignments.json', 'document assignment'],
+    ];
+    for (const [file, label] of placed) {
+      const rows = readJsonArrayUnion(file).filter((r: any) => r && !r.origin && r.status === 'ACTIVE' && Number(r.topicId) === Number(topicId));
+      if (rows.length > 0) {
+        count += rows.length;
+        details.push(`${rows.length} ${label}(s)`);
       }
     }
   } catch (err) {

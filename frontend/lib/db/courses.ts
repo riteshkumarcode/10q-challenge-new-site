@@ -387,8 +387,8 @@ export function getPublicCourses(options?: {
       const orderB = Number(b.displayIndex) || 999;
       if (orderA !== orderB) return orderA - orderB;
 
-      // Then by creation date descending
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      // Then by creation date descending, then id (deterministic)
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || Number(a.id) - Number(b.id);
     });
 }
 
@@ -397,7 +397,7 @@ export function getAdminCourses(searchTerm?: string): CourseRecord[] {
   const all = readCoursesFromDb();
 
   if (!searchTerm) {
-    return all.sort((a, b) => (Number(a.displayIndex) || 999) - (Number(b.displayIndex) || 999));
+    return all.sort((a, b) => (Number(a.displayIndex) || 999) - (Number(b.displayIndex) || 999) || String(a.title || '').localeCompare(String(b.title || ''), 'en', { sensitivity: 'base' }) || Number(a.id) - Number(b.id));
   }
 
   const query = searchTerm.toLowerCase().trim();
@@ -407,7 +407,7 @@ export function getAdminCourses(searchTerm?: string): CourseRecord[] {
       c.exam?.toLowerCase().includes(query) ||
       c.slug?.toLowerCase().includes(query)
     )
-    .sort((a, b) => (Number(a.displayIndex) || 999) - (Number(b.displayIndex) || 999));
+    .sort((a, b) => (Number(a.displayIndex) || 999) - (Number(b.displayIndex) || 999) || String(a.title || '').localeCompare(String(b.title || ''), 'en', { sensitivity: 'base' }) || Number(a.id) - Number(b.id));
 }
 
 // Find single course by slug or ID with options for student/admin access

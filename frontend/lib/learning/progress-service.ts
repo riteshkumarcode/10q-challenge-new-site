@@ -9,6 +9,7 @@ import { AcademicHierarchyValidator } from './validation';
 import { readVideosFromDb } from '../db/videos';
 import { readDocumentsFromDb } from '../db/documents';
 import { placementsForCourse } from '../library/placements';
+import { readJsonArraySafe } from '../academic/json-store';
 import {
   ProgressMutationStatus,
   LearningContentType,
@@ -139,8 +140,8 @@ export class LearningProgressService {
         `SELECT id, user_id, course_id, subject_id, chapter_id, topic_id,
                 status, started_at, completed_at, last_activity_at, created_at, updated_at
          FROM learning.student_topic_progress
-         WHERE user_id = $1 AND topic_id = $2;`,
-        [numericUserId, verifiedHierarchy.topicId]
+         WHERE user_id = $1 AND topic_id = $2 AND course_id = $3;`,
+        [numericUserId, verifiedHierarchy.topicId, verifiedHierarchy.courseId]
       );
 
       const existing = existingRes.rows[0];
@@ -158,9 +159,9 @@ export class LearningProgressService {
           const updateRes = await tx.query(
             `UPDATE learning.student_topic_progress
              SET last_activity_at = NOW(), updated_at = NOW()
-             WHERE user_id = $1 AND topic_id = $2
+             WHERE user_id = $1 AND topic_id = $2 AND course_id = $3
              RETURNING *;`,
-            [numericUserId, verifiedHierarchy.topicId]
+            [numericUserId, verifiedHierarchy.topicId, verifiedHierarchy.courseId]
           );
           const row = updateRes.rows[0];
           record = {
@@ -183,9 +184,9 @@ export class LearningProgressService {
           const updateRes = await tx.query(
             `UPDATE learning.student_topic_progress
              SET last_activity_at = NOW(), updated_at = NOW()
-             WHERE user_id = $1 AND topic_id = $2
+             WHERE user_id = $1 AND topic_id = $2 AND course_id = $3
              RETURNING *;`,
-            [numericUserId, verifiedHierarchy.topicId]
+            [numericUserId, verifiedHierarchy.topicId, verifiedHierarchy.courseId]
           );
           const row = updateRes.rows[0];
           record = {
@@ -211,9 +212,9 @@ export class LearningProgressService {
                  completed_at = CASE WHEN $2 THEN NOW() ELSE completed_at END,
                  last_activity_at = NOW(),
                  updated_at = NOW()
-             WHERE user_id = $3 AND topic_id = $4
+             WHERE user_id = $3 AND topic_id = $4 AND course_id = $5
              RETURNING *;`,
-            [status, isCompleted, numericUserId, verifiedHierarchy.topicId]
+            [status, isCompleted, numericUserId, verifiedHierarchy.topicId, verifiedHierarchy.courseId]
           );
           const row = updateRes.rows[0];
           record = {
@@ -631,8 +632,8 @@ export class LearningProgressService {
     const examTag = (course as any)?.examTag || (course as any)?.targetExam || 'General';
 
     const allSubjects = AcademicHierarchyValidator.getSubjects();
-    const allChapters = AcademicHierarchyValidator.getChapters();
-    const courseChapters = allChapters.filter((ch) => Number(ch.courseId) === numericCourseId);
+    // Academic libraries: chapters PLACED in this course (home + reuse placements), in context order.
+    const courseChapters = AcademicHierarchyValidator.getChaptersForCourse(numericCourseId);
     const courseTopics = AcademicHierarchyValidator.getEligibleTopicsForCourse(numericCourseId);
 
     // Fetch all student's topic progress records for this course from PostgreSQL 16
@@ -994,8 +995,8 @@ export class LearningProgressService {
     const description = (course as any)?.description || '';
 
     const allSubjects = AcademicHierarchyValidator.getSubjects();
-    const allChapters = AcademicHierarchyValidator.getChapters();
-    const courseChapters = allChapters.filter((ch) => Number(ch.courseId) === numericCourseId);
+    // Academic libraries: chapters PLACED in this course (home + reuse placements), in context order.
+    const courseChapters = AcademicHierarchyValidator.getChaptersForCourse(numericCourseId);
     const courseTopics = AcademicHierarchyValidator.getEligibleTopicsForCourse(numericCourseId);
 
     const allVideos = readVideosFromDb();
@@ -1003,8 +1004,17 @@ export class LearningProgressService {
     // Reusable library: additional placements of shared videos / documents in this course.
     const assignedVideoPlacements = placementsForCourse('VIDEO', numericCourseId).filter((p) => p.assignmentId);
     const assignedDocPlacements = placementsForCourse('DOCUMENT', numericCourseId).filter((p) => p.assignmentId);
-    const byOrder = <T extends { displayOrder: number }>(list: T[]) =>
-      list.map((x, i) => ({ x, i })).sort((a, b) => a.x.displayOrder - b.x.displayOrder || a.i - b.i).map((e) => e.x);
+    // Stable context order: display order, then title, then id (never file order).
+    const byOrder = <T extends { displayOrder: number; title?: string; id?: number }>(list: T[]) =>
+      [...list].sort(
+        (a, b) =>
+          (Number(a.displayOrder) || 1e9) - (Number(b.displayOrder) || 1e9) ||
+          String(a.title || '').localeCompare(String(b.title || ''), 'en', { sensitivity: 'base' }) ||
+          Number(a.id || 0) - Number(b.id || 0)
+      );
+    // Topic placements of this course, for attaching topic-level resources to their topic.
+    const topicChapterOf = new Map<number, number>(courseTopics.map((t) => [Number(t.id), Number(t.chapterId)]));
+    const topicNameOf = new Map<number, string>(courseTopics.map((t) => [Number(t.id), t.topicName]));
 
     const db = await getCommerceDb();
 
@@ -1058,8 +1068,61 @@ export class LearningProgressService {
         }
       : null;
 
-    const courseSubjectIds = Array.from(new Set(courseChapters.map((ch) => Number(ch.subjectId))));
+    // Subjects in the course's own order (course-subject relationship), then name, then id. Subjects
+    // with only subject-level resources (no chapters) are included too.
+    const subjectOrder = new Map<number, number>(
+      readJsonArraySafe<any>('course-subjects.json')
+        .filter((j) => Number(j.courseId) === numericCourseId)
+        .map((j) => [Number(j.subjectId), Number(j.displayOrder) || 1e9])
+    );
+    const subjectLevelVideos = assignedVideoPlacements.filter((p) => !p.chapterId && p.subjectId);
+    const subjectLevelDocs = assignedDocPlacements.filter((p) => !p.chapterId && p.subjectId);
+    const courseSubjectIds = Array.from(
+      new Set([
+        ...courseChapters.map((ch) => Number(ch.subjectId)),
+        ...subjectLevelVideos.map((p) => Number(p.subjectId)),
+        ...subjectLevelDocs.map((p) => Number(p.subjectId)),
+      ])
+    ).sort((a, b) => {
+      const oa = subjectOrder.get(a) ?? 1e9, ob = subjectOrder.get(b) ?? 1e9;
+      if (oa !== ob) return oa - ob;
+      const na = allSubjects.find((s) => Number(s.id) === a)?.subjectName || '';
+      const nb = allSubjects.find((s) => Number(s.id) === b)?.subjectName || '';
+      return na.localeCompare(nb, 'en', { sensitivity: 'base' }) || a - b;
+    });
     const subjects: ClassroomSubject[] = [];
+
+    // Course- / subject-level placements become a "resources" block (no topics, no chapter progress).
+    const toVideoItem = (p: (typeof assignedVideoPlacements)[number]): SanitizedClassroomVideo => {
+      const v: any = p.resource;
+      const prog = contentProgressMap.get(`VIDEO:${p.key}`);
+      const vStatus: TopicProgressStatus = prog ? (prog.status as TopicProgressStatus) : 'NOT_STARTED';
+      totalCourseVideos++;
+      if (vStatus === 'COMPLETED') completedCourseVideos++;
+      return {
+        id: Number(v.id), key: p.key, assignmentId: p.assignmentId, topicId: null, topicName: null, title: v.title, vimeoVideoId: v.vimeoVideoId,
+        durationMinutes: Number(v.durationMinutes || 0), isFreePreview: Boolean(v.isFreePreview), displayOrder: p.displayOrder, status: vStatus,
+        completedAt: prog?.completed_at ? new Date(prog.completed_at).toISOString() : null,
+        lastActivityAt: prog?.last_activity_at ? new Date(prog.last_activity_at).toISOString() : null,
+      };
+    };
+    const toDocItem = (p: (typeof assignedDocPlacements)[number]): SanitizedClassroomDocument => {
+      const d: any = p.resource;
+      const prog = contentProgressMap.get(`PDF:${p.key}`);
+      const dStatus: TopicProgressStatus = prog ? (prog.status as TopicProgressStatus) : 'NOT_STARTED';
+      totalCourseDocs++;
+      if (dStatus === 'COMPLETED') completedCourseDocs++;
+      return {
+        id: Number(d.id), key: p.key, assignmentId: p.assignmentId, topicId: null, topicName: null, title: d.title, fileType: d.fileType || 'PDF',
+        fileSizeBytes: d.fileSizeBytes, pageCount: d.pageCount, description: p.note || d.description, displayOrder: p.displayOrder, status: dStatus,
+        completedAt: prog?.completed_at ? new Date(prog.completed_at).toISOString() : null,
+        lastActivityAt: prog?.last_activity_at ? new Date(prog.last_activity_at).toISOString() : null,
+      };
+    };
+    const resourceBlock = (chapterId: number, chapterName: string, vids: SanitizedClassroomVideo[], docs: SanitizedClassroomDocument[]): ClassroomChapter => ({
+      chapterId, chapterName, kind: 'RESOURCES', displayOrder: 0, topics: [], videos: byOrder(vids), documents: byOrder(docs),
+      totalTopics: 0, completedTopics: 0, remainingTopics: 0, completionPercentage: 0, isCompleted: false,
+    });
 
     let totalCourseTopics = 0;
     let completedCourseTopics = 0;
@@ -1077,6 +1140,10 @@ export class LearningProgressService {
       let totalSubjectTopics = 0;
       let completedSubjectTopics = 0;
       let completedSubjectChapters = 0;
+
+      const subjVids = subjectLevelVideos.filter((p) => Number(p.subjectId) === subId).map(toVideoItem);
+      const subjDocs = subjectLevelDocs.filter((p) => Number(p.subjectId) === subId).map(toDocItem);
+      if (subjVids.length || subjDocs.length) chapters.push(resourceBlock(-subId, `${subjectName} resources`, subjVids, subjDocs));
 
       for (const chapter of subjectChapters) {
         const chapterTopics = courseTopics.filter((t) => Number(t.chapterId) === Number(chapter.id));
@@ -1114,8 +1181,12 @@ export class LearningProgressService {
         });
 
         // Filter and sanitize published videos matching this chapter
+        // A video's own (primary) placement lives in the chapter's HOME course only; a chapter reused in
+        // another course shows only what is assigned to it there.
+        const isHomePlacement = (chapter as any).placementOrigin !== false;
         const chapterVideos = allVideos.filter(
           (v) =>
+            isHomePlacement &&
             (v.status === 'Published' || !v.status) &&
             (v.chapter.trim().toLowerCase() === chapter.chapterName.trim().toLowerCase() ||
               (v as any).chapterId === chapter.id)
@@ -1132,10 +1203,13 @@ export class LearningProgressService {
             completedCourseVideos++;
           }
 
+          const ownTopic = Number((v as any).topicId) > 0 && topicChapterOf.get(Number((v as any).topicId)) === Number(chapter.id) ? Number((v as any).topicId) : null;
           return {
             id: Number(v.id),
             key: String(v.id),
             assignmentId: null,
+            topicId: ownTopic,
+            topicName: ownTopic ? topicNameOf.get(ownTopic) || null : null,
             title: v.title,
             vimeoVideoId: v.vimeoVideoId,
             durationMinutes: Number(v.durationMinutes || 0),
@@ -1159,6 +1233,8 @@ export class LearningProgressService {
               id: Number(v.id),
               key: p.key,
               assignmentId: p.assignmentId,
+              topicId: p.topicId,
+              topicName: p.topicId ? topicNameOf.get(p.topicId) || null : null,
               title: v.title,
               vimeoVideoId: v.vimeoVideoId,
               durationMinutes: Number(v.durationMinutes || 0),
@@ -1169,11 +1245,12 @@ export class LearningProgressService {
               lastActivityAt: prog?.last_activity_at ? new Date(prog.last_activity_at).toISOString() : null,
             };
           });
-        const chapterVideoItems = assignedVideos.length ? byOrder([...videos, ...assignedVideos]) : videos;
+        const chapterVideoItems = byOrder([...videos, ...assignedVideos]);
 
         // Filter and sanitize published documents matching this chapter
         const chapterDocs = allDocs.filter(
           (d) =>
+            isHomePlacement &&
             (d.status === 'Published' || !d.status) &&
             !d.libraryOnly && // PDF Library uploads are reachable only through their video / test series
             (d.chapter.trim().toLowerCase() === chapter.chapterName.trim().toLowerCase() ||
@@ -1191,10 +1268,13 @@ export class LearningProgressService {
             completedCourseDocs++;
           }
 
+          const ownTopic = Number((d as any).topicId) > 0 && topicChapterOf.get(Number((d as any).topicId)) === Number(chapter.id) ? Number((d as any).topicId) : null;
           return {
             id: Number(d.id),
             key: String(d.id),
             assignmentId: null,
+            topicId: ownTopic,
+            topicName: ownTopic ? topicNameOf.get(ownTopic) || null : null,
             title: d.title,
             fileType: d.fileType || 'PDF',
             fileSizeBytes: d.fileSizeBytes,
@@ -1219,6 +1299,8 @@ export class LearningProgressService {
               id: Number(d.id),
               key: p.key,
               assignmentId: p.assignmentId,
+              topicId: p.topicId,
+              topicName: p.topicId ? topicNameOf.get(p.topicId) || null : null,
               title: d.title,
               fileType: d.fileType || 'PDF',
               fileSizeBytes: d.fileSizeBytes,
@@ -1230,7 +1312,7 @@ export class LearningProgressService {
               lastActivityAt: prog?.last_activity_at ? new Date(prog.last_activity_at).toISOString() : null,
             };
           });
-        const chapterDocItems = assignedDocs.length ? byOrder([...documents, ...assignedDocs]) : documents;
+        const chapterDocItems = byOrder([...documents, ...assignedDocs]);
 
         chapters.push({
           chapterId: Number(chapter.id),
@@ -1274,7 +1356,7 @@ export class LearningProgressService {
         subjectCode: (subject as any)?.subjectCode,
         slug: subject?.slug,
         description: (subject as any)?.description,
-        displayOrder: (subject as any)?.displayIndex || 1,
+        displayOrder: subjectOrder.get(subId) ?? ((subject as any)?.displayIndex || 1),
         totalChapters: subjectChapters.length,
         completedChapters: completedSubjectChapters,
         totalTopics: totalSubjectTopics,
@@ -1282,6 +1364,16 @@ export class LearningProgressService {
         completionPercentage: subjectPercentage,
         isCompleted: isSubjectCompleted,
         chapters,
+      });
+    }
+
+    // Course-level resources: a leading "Course resources" group (subjectId 0) when any exist.
+    const courseVids = assignedVideoPlacements.filter((p) => !p.chapterId && !p.subjectId).map(toVideoItem);
+    const courseDocs = assignedDocPlacements.filter((p) => !p.chapterId && !p.subjectId).map(toDocItem);
+    if (courseVids.length || courseDocs.length) {
+      subjects.unshift({
+        subjectId: 0, subjectName: 'Course resources', kind: 'RESOURCES', displayOrder: 0, totalChapters: 0, completedChapters: 0, totalTopics: 0,
+        completedTopics: 0, completionPercentage: 0, isCompleted: false, chapters: [resourceBlock(0, 'Course resources', courseVids, courseDocs)],
       });
     }
 

@@ -17,7 +17,9 @@
 import { AcademicHierarchyValidator } from '../learning/validation';
 import { readVideosFromDb, VideoRecord } from '../db/videos';
 import { readDocumentsFromDb, DocumentRecord } from '../db/documents';
-import { activeAssignments, LibraryKind, ResourceAssignment } from './assignment-store';
+import { activeAssignments, LibraryKind, ResourceAssignment, PlacementLevel, levelOf } from './assignment-store';
+import { chapterPlacementIn, topicPlacementIn } from '../academic/placements';
+import { readJsonArraySafe } from '../academic/json-store';
 
 export interface Placement<R = any> {
   key: string;
@@ -26,8 +28,10 @@ export interface Placement<R = any> {
   assignmentId: number | null;
   courseId: number;
   subjectId: number | null;
-  chapterId: number;
+  /** null for a course- or subject-level placement. */
+  chapterId: number | null;
   topicId: number | null;
+  level: PlacementLevel;
   displayOrder: number;
   note?: string;
 }
@@ -66,17 +70,30 @@ export function primaryPlacementOf(kind: LibraryKind, r: any): Omit<Placement, '
     subjectId: Number(ch.subjectId) || null,
     chapterId: Number(ch.id),
     topicId: Number(r.topicId) > 0 ? Number(r.topicId) : null,
+    level: Number(r.topicId) > 0 ? 'TOPIC' : 'CHAPTER',
     displayOrder: Number(r.displayOrder || 1),
   };
 }
 
-/** True when an assignment still matches the Chapter Master (the chapter may have moved since). */
-function assignmentStillValid(a: ResourceAssignment): boolean {
-  const ch: any = AcademicHierarchyValidator.getChapters().find((c: any) => Number(c.id) === Number(a.chapterId));
-  if (!ch || Number(ch.courseId) !== Number(a.courseId)) return false;
+/**
+ * True when an assignment still matches the course structure (a chapter / topic may have been
+ * removed from the course since): the chapter must be placed in the course, the topic placed under
+ * that chapter in that course, a subject-level destination's subject assigned to the course.
+ */
+export function assignmentStillValid(a: Pick<ResourceAssignment, 'courseId' | 'subjectId' | 'chapterId' | 'topicId'>): boolean {
+  const courseId = Number(a.courseId);
+  if (!AcademicHierarchyValidator.getCourses().some((c: any) => Number(c.id) === courseId)) return false;
+  if (!(Number(a.chapterId) > 0)) {
+    if (!(Number(a.subjectId) > 0)) return true; // course level
+    const joins = readJsonArraySafe<any>('course-subjects.json');
+    if (joins.some((j) => Number(j.courseId) === courseId && Number(j.subjectId) === Number(a.subjectId))) return true;
+    const course: any = AcademicHierarchyValidator.getCourses().find((c: any) => Number(c.id) === courseId);
+    return Boolean(course && Array.isArray(course.subjectIds) && course.subjectIds.some((s: any) => Number(s) === Number(a.subjectId)));
+  }
+  if (!chapterPlacementIn(courseId, Number(a.chapterId))) return false;
   if (a.topicId) {
-    const t: any = AcademicHierarchyValidator.getTopics().find((x: any) => Number(x.id) === Number(a.topicId));
-    if (!t || Number(t.chapterId) !== Number(a.chapterId)) return false;
+    const t = topicPlacementIn(courseId, Number(a.topicId));
+    if (!t || t.chapterId !== Number(a.chapterId)) return false;
   }
   return true;
 }
@@ -89,8 +106,9 @@ function assignmentPlacement(kind: LibraryKind, resource: any, a: ResourceAssign
     assignmentId: a.id,
     courseId: Number(a.courseId),
     subjectId: Number(a.subjectId) || null,
-    chapterId: Number(a.chapterId),
+    chapterId: Number(a.chapterId) > 0 ? Number(a.chapterId) : null,
     topicId: a.topicId ? Number(a.topicId) : null,
+    level: levelOf(a),
     displayOrder: Number(a.displayOrder || 1),
     ...(a.note ? { note: a.note } : {}),
   };
@@ -106,9 +124,9 @@ const isPublished = (r: any) => !r?.status || r.status === 'Published';
  * Every published placement of `kind` in a course: primary placements first-class, then assignment
  * placements. Ordered by display order within the caller's grouping.
  */
-export function placementsForCourse(kind: LibraryKind, courseId: number): Placement[] {
+export function placementsForCourse(kind: LibraryKind, courseId: number, opts: { includeUnpublished?: boolean } = {}): Placement[] {
   const cid = Number(courseId);
-  const resources = readResources(kind).filter(isPublished);
+  const resources = opts.includeUnpublished ? readResources(kind) : readResources(kind).filter(isPublished);
   const byId = new Map(resources.map((r) => [Number(r.id), r]));
   const out: Placement[] = [];
   for (const r of resources) {

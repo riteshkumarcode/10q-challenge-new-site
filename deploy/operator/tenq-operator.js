@@ -25,6 +25,7 @@ const COMMANDS = {
   backup:              [S('backup/tenq-backup.js')],
   'question-series-migrate': [S('migrate-question-test-series.js')],
   'legacy-site-import': [S('legacy-site-import.js')],
+  'academic-upgrade':  [S('academic-upgrade.js')],
 };
 
 const HELP = `10Q operator container (release ${require('fs').existsSync('/opt/tenq/RELEASE_COMMIT') ? require('fs').readFileSync('/opt/tenq/RELEASE_COMMIT', 'utf8').trim() : 'unknown'})
@@ -43,6 +44,8 @@ const HELP = `10Q operator container (release ${require('fs').existsSync('/opt/t
   backup <sub> ...             tenq-backup (status | backup | verify | restore | prune | protect | init)
   question-series-migrate ...  one-time Course -> Test Series -> Question data migration (dry run by default)
   legacy-site-import ...       add the legacy website's blogs and course pages (dry run by default)
+  academic-upgrade inventory   read-only academic inventory (stores, foreign keys, placement mapping, topic progress)
+  academic-upgrade backfill .. origin placement rows for every chapter / topic (dry run by default)
 See deploy/docs/OPERATOR_CONTAINER.md.`;
 
 const [cmd, ...rest] = process.argv.slice(2);

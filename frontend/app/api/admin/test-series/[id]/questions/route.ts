@@ -288,12 +288,15 @@ async function PUT_handler(
   }
 
   // One test series per question: only reorder this paper's own questions or adopt unassigned ones.
-  const result = await setTestSeriesQuestionOrder(paperId, cleanIds, { markingScheme: updateData.markingScheme, sections: updateData.sections }, adminUser);
+  const result = await setTestSeriesQuestionOrder(
+    paperId, cleanIds, { markingScheme: updateData.markingScheme, sections: updateData.sections }, adminUser,
+    expectedVersion !== undefined && expectedVersion !== null ? Number(expectedVersion) : undefined
+  );
 
   if (!result.success) {
     return NextResponse.json(
       { success: false, error: result.error || 'Failed to update test series questions.' },
-      { status: 400 }
+      { status: 'conflict' in result && result.conflict ? 409 : 400 }
     );
   }
 

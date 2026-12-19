@@ -40,6 +40,8 @@ import {
   FileSpreadsheet,
   Scale,
   Library,
+  Network,
+  ListOrdered,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -105,10 +107,28 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
         icon: BookOpen
       },
       {
+        id: 'Course Structure',
+        name: 'Course Structure',
+        href: '/admin/courses/structure',
+        icon: Network
+      },
+      {
+        id: 'Ordering',
+        name: 'Ordering',
+        href: '/admin/courses/ordering',
+        icon: ListOrdered
+      },
+      {
         id: 'Subject Master',
         name: 'Subject Master',
         href: '/admin/subjects',
         icon: ClipboardList
+      },
+      {
+        id: 'Subject Library',
+        name: 'Subject Library',
+        href: '/admin/subjects/library',
+        icon: Library
       },
       {
         id: 'Chapter Management',
@@ -117,10 +137,22 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
         icon: BookMarked
       },
       {
+        id: 'Chapter Library',
+        name: 'Chapter Library',
+        href: '/admin/chapters/library',
+        icon: Library
+      },
+      {
         id: 'Topic Master',
         name: 'Topic Master',
         href: '/admin/topics',
         icon: Layers
+      },
+      {
+        id: 'Topic Library',
+        name: 'Topic Library',
+        href: '/admin/topics/library',
+        icon: Library
       },
       {
         id: 'Question Management',

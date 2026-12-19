@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { readTestSeriesFromDb } from '@/lib/db/test-series';
+import { readTestSeriesFromDb, sortTestSeries } from '@/lib/db/test-series';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { hasPermission } from '@/lib/auth/permissions';
 import { buildStudentTestSeriesList } from '@/lib/commerce/student-test-series';
@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
     const exam = searchParams.get('exam') || undefined;
     const category = searchParams.get('category') || undefined;
 
-    let list = readTestSeriesFromDb().filter((t) => t.status === 'Published');
+    let list = sortTestSeries(readTestSeriesFromDb().filter((t) => t.status === 'Published'));
 
     if (exam && exam !== 'ALL') {
       list = list.filter((t) => String(t.examTag || '').toLowerCase() === exam.toLowerCase());

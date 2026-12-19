@@ -267,6 +267,15 @@ export async function ensureCommerceSchema(baseClient: CommerceDbClient): Promis
             'commerce.owner_test_enrollments',
           ],
         },
+        {
+          // Academic libraries upgrade: topic progress unique per (user, course, chapter, topic) so a
+          // topic reused in several courses keeps independent progress. Additive: no row changes.
+          version: '12_topic_progress_context',
+          relPath: path.join('learning', '03_topic_progress_context.sql'),
+          requiredObjects: [
+            'learning.uq_student_topic_context',
+          ],
+        },
       ];
 
       for (const mig of migrations) {

@@ -27,9 +27,11 @@ export interface ResourceAssignment {
   id: number;
   resourceId: number;
   courseId: number;
-  subjectId: number;
-  chapterId: number;
-  /** null: the resource is placed at chapter level. */
+  /** null: course-level placement. */
+  subjectId: number | null;
+  /** null: course- or subject-level placement (Academic libraries upgrade). */
+  chapterId: number | null;
+  /** null: the resource is placed at chapter level (or above). */
   topicId: number | null;
   displayOrder: number;
   /** Optional topic-specific note shown with this placement only (plain text). */
@@ -48,8 +50,18 @@ export const STORE_FILE: Record<LibraryKind, string> = {
   DOCUMENT: 'document-assignments.json',
 };
 
-export const destinationKey = (a: { resourceId: number; courseId: number; chapterId: number; topicId?: number | null }) =>
-  `${Number(a.resourceId)}|${Number(a.courseId)}|${Number(a.chapterId)}|${Number(a.topicId || 0)}`;
+/** Level of a placement: where in the course structure the resource appears. */
+export type PlacementLevel = 'COURSE' | 'SUBJECT' | 'CHAPTER' | 'TOPIC';
+export const levelOf = (a: { subjectId?: number | null; chapterId?: number | null; topicId?: number | null }): PlacementLevel =>
+  Number(a.topicId) > 0 ? 'TOPIC' : Number(a.chapterId) > 0 ? 'CHAPTER' : Number(a.subjectId) > 0 ? 'SUBJECT' : 'COURSE';
+
+/**
+ * Uniqueness key of a destination: one placement of a resource per course + (chapter | subject when
+ * no chapter | course when neither) + topic. Chapter-level keys are equivalent to the original
+ * format (resource, course, chapter, topic).
+ */
+export const destinationKey = (a: { resourceId: number; courseId: number; subjectId?: number | null; chapterId?: number | null; topicId?: number | null }) =>
+  `${Number(a.resourceId)}|${Number(a.courseId)}|${Number(a.chapterId) > 0 ? `c${Number(a.chapterId)}` : `s${Number(a.subjectId) || 0}`}|${Number(a.topicId || 0)}`;
 
 function legacyPaths(file: string): () => string[] {
   return () => {

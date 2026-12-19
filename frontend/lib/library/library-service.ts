@@ -10,18 +10,24 @@
 // containment), so a subject / chapter / topic from another course is always refused.
 // ==============================================================================
 import { AcademicHierarchyValidator } from '../learning/validation';
-import { readVideosFromDb, validateVideoHierarchy } from '../db/videos';
+import { readVideosFromDb } from '../db/videos';
 import { readDocumentsFromDb } from '../db/documents';
 import { readPdfAssignments } from '../db/pdf-assignments-store';
-import { readAssignments, mutateAssignments, destinationKey, LibraryKind, ResourceAssignment } from './assignment-store';
-import { primaryPlacementOf, placementKey } from './placements';
+import { readAssignments, mutateAssignments, destinationKey, LibraryKind, ResourceAssignment, PlacementLevel, levelOf } from './assignment-store';
+import { primaryPlacementOf, placementKey, assignmentStillValid } from './placements';
+import { allChapterPlacements, allTopicPlacements, chapterPlacementIn, topicPlacementIn, sortChaptersInContext, sortTopicsInContext } from '../academic/placements';
+import { readJsonArraySafe } from '../academic/json-store';
 
 export const MAX_DESTINATIONS = 50;
+/** Bulk assignment: at most this many resources x destinations in one all-or-nothing operation. */
+export const MAX_BULK_PLACEMENTS = 500;
 
 export interface DestinationInput {
   courseId: number;
-  subjectId: number;
-  chapterId: number;
+  /** Optional: subject-level placement when no chapter is given. */
+  subjectId?: number | null;
+  /** Optional: course- or subject-level placement when absent (Academic libraries upgrade). */
+  chapterId?: number | null;
   topicId?: number | null;
   displayOrder?: number;
   note?: string;
@@ -46,19 +52,61 @@ function cleanNote(v: unknown): string | undefined {
   return s ? s.slice(0, 500) : undefined;
 }
 
-function parseDestination(raw: any, i: number): { ok: true; d: Required<Omit<DestinationInput, 'note'>> & { note?: string } } | { ok: false; error: string } {
+interface ParsedDestination {
+  courseId: number;
+  subjectId: number | null;
+  chapterId: number | null;
+  topicId: number | null;
+  displayOrder: number;
+  note?: string;
+  level: PlacementLevel;
+}
+
+function subjectInCourse(courseId: number, subjectId: number): boolean {
+  if (readJsonArraySafe<any>('course-subjects.json').some((j) => Number(j.courseId) === courseId && Number(j.subjectId) === subjectId)) return true;
+  const course: any = AcademicHierarchyValidator.getCourses().find((c: any) => Number(c.id) === courseId);
+  return Boolean(course && Array.isArray(course.subjectIds) && course.subjectIds.some((x: any) => Number(x) === subjectId));
+}
+
+/**
+ * Validate one destination against the COURSE STRUCTURE (placements): course; optional subject
+ * assigned to the course; optional chapter placed in the course (its subject comes from that
+ * placement); optional topic placed under that chapter in that course. Archived masters cannot
+ * receive new placements.
+ */
+function parseDestination(raw: any, i: number): { ok: true; d: ParsedDestination } | { ok: false; error: string } {
   const n = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
-  const courseId = n(raw?.courseId), subjectId = n(raw?.subjectId), chapterId = n(raw?.chapterId), topicId = n(raw?.topicId);
+  const courseId = n(raw?.courseId), subjectIn = n(raw?.subjectId), chapterId = n(raw?.chapterId), topicId = n(raw?.topicId);
   const where = `Destination ${i + 1}`;
-  for (const [k, v] of [['course', courseId], ['subject', subjectId], ['chapter', chapterId]] as const) {
-    if (!(Number.isInteger(v) && (v as number) > 0)) return { ok: false, error: `${where}: select a ${k}.` };
+  if (!(Number.isInteger(courseId) && (courseId as number) > 0)) return { ok: false, error: `${where}: select a course.` };
+  for (const [k, v] of [['subject', subjectIn], ['chapter', chapterId], ['topic', topicId]] as const) {
+    if (v !== null && !(Number.isInteger(v) && v > 0)) return { ok: false, error: `${where}: invalid ${k}.` };
   }
-  if (topicId !== null && !(Number.isInteger(topicId) && topicId > 0)) return { ok: false, error: `${where}: invalid topic.` };
+  if (topicId !== null && chapterId === null) return { ok: false, error: `${where}: select the chapter of the topic.` };
   const order = n(raw?.displayOrder);
   if (order !== null && !(Number.isInteger(order) && order >= 1 && order <= 100000)) return { ok: false, error: `${where}: display order must be a whole number from 1.` };
-  const h = validateVideoHierarchy({ courseId: courseId!, subjectId: subjectId!, chapterId: chapterId!, topicId: topicId || undefined });
-  if (!h.valid) return { ok: false, error: `${where}: ${h.error}` };
-  return { ok: true, d: { courseId: courseId!, subjectId: subjectId!, chapterId: chapterId!, topicId: topicId, displayOrder: order ?? 1, note: cleanNote(raw?.note) } };
+  const course: any = AcademicHierarchyValidator.getCourses().find((c: any) => Number(c.id) === courseId);
+  if (!course) return { ok: false, error: `${where}: course #${courseId} does not exist.` };
+  let subjectId: number | null = subjectIn;
+  if (chapterId !== null) {
+    const chp = chapterPlacementIn(courseId!, chapterId);
+    if (!chp) return { ok: false, error: `${where}: chapter #${chapterId} is not part of course '${course.title}'.` };
+    if (chp.chapter?.archived) return { ok: false, error: `${where}: chapter '${chp.chapter.chapterName}' is archived.` };
+    if (subjectIn !== null && subjectIn !== chp.subjectId) return { ok: false, error: `${where}: the chapter is under a different subject in this course.` };
+    subjectId = chp.subjectId;
+    if (topicId !== null) {
+      const tp = topicPlacementIn(courseId!, topicId);
+      if (!tp || tp.chapterId !== chapterId) return { ok: false, error: `${where}: topic #${topicId} is not under that chapter in this course.` };
+      if (tp.topic?.archived) return { ok: false, error: `${where}: topic '${tp.topic.topicName}' is archived.` };
+    }
+  } else if (subjectId !== null) {
+    const subj: any = AcademicHierarchyValidator.getSubjects().find((x: any) => Number(x.id) === subjectId);
+    if (!subj) return { ok: false, error: `${where}: subject #${subjectId} does not exist.` };
+    if ((subj as any).archived) return { ok: false, error: `${where}: subject '${subj.subjectName}' is archived.` };
+    if (!subjectInCourse(courseId!, subjectId)) return { ok: false, error: `${where}: subject '${subj.subjectName}' is not assigned to course '${course.title}'.` };
+  }
+  const d = { courseId: courseId!, subjectId, chapterId, topicId, displayOrder: order ?? 0, note: cleanNote(raw?.note) };
+  return { ok: true, d: { ...d, level: levelOf(d) } };
 }
 
 // ------------------------------------------------------------------ listing
@@ -70,10 +118,11 @@ export interface PlacementView {
   courseTitle: string;
   subjectId: number | null;
   subjectName: string;
-  chapterId: number;
-  chapterName: string;
+  chapterId: number | null;
+  chapterName: string | null;
   topicId: number | null;
   topicName: string | null;
+  level: PlacementLevel;
   displayOrder: number;
   note?: string;
   valid: boolean;
@@ -94,15 +143,16 @@ export interface LibraryFilters {
 function placementViews(kind: LibraryKind, r: any, rows: ResourceAssignment[], N: ReturnType<typeof names>): PlacementView[] {
   const out: PlacementView[] = [];
   const own = primaryPlacementOf(kind, r);
-  const view = (p: { courseId: number; subjectId: number | null; chapterId: number; topicId: number | null }) => {
-    const ch: any = N.chapters.get(Number(p.chapterId));
+  const view = (p: { courseId: number; subjectId: number | null; chapterId: number | null; topicId: number | null }) => {
+    const ch: any = p.chapterId ? N.chapters.get(Number(p.chapterId)) : null;
     const t: any = p.topicId ? N.topics.get(Number(p.topicId)) : null;
     return {
       courseTitle: N.courses.get(Number(p.courseId)) || `Course #${p.courseId}`,
       subjectName: (p.subjectId && N.subjects.get(Number(p.subjectId))) || '—',
-      chapterName: ch ? ch.chapterName : `Chapter #${p.chapterId}`,
+      chapterName: p.chapterId ? (ch ? ch.chapterName : `Chapter #${p.chapterId}`) : null,
       topicName: t ? t.topicName : p.topicId ? `Topic #${p.topicId}` : null,
-      valid: Boolean(ch && Number(ch.courseId) === Number(p.courseId) && (!p.topicId || (t && Number(t.chapterId) === Number(p.chapterId)))),
+      level: levelOf(p),
+      valid: assignmentStillValid({ courseId: p.courseId, subjectId: p.subjectId, chapterId: p.chapterId, topicId: p.topicId }),
     };
   };
   if (own) out.push({ key: own.key, assignmentId: null, kind: 'OWN', courseId: own.courseId, subjectId: own.subjectId, chapterId: own.chapterId, topicId: own.topicId, displayOrder: own.displayOrder, ...view(own) });
@@ -177,15 +227,21 @@ export function listLibrary(kind: LibraryKind, f: LibraryFilters = {}) {
   return items.filter(match).sort((a, b) => b.id - a.id);
 }
 
-/** Course / subject / chapter / topic options for the destination pickers (Course Master). */
+/**
+ * Course / subject / chapter / topic options for the destination pickers, from the COURSE STRUCTURE:
+ * one chapter entry per placement (a reused chapter appears under every course it is placed in) and
+ * one topic entry per topic placement. courseSubjects lists the subjects assigned to each course.
+ */
 export function hierarchyOptions() {
+  const chapters = allChapterPlacements();
   return {
     courses: AcademicHierarchyValidator.getCourses().map((c: any) => ({ id: Number(c.id), title: c.title, isActive: c.isActive !== false })),
-    subjects: AcademicHierarchyValidator.getSubjects().map((s: any) => ({ id: Number(s.id), name: s.subjectName })),
-    chapters: AcademicHierarchyValidator.getChapters().map((c: any) => ({ id: Number(c.id), name: c.chapterName, courseId: Number(c.courseId), subjectId: Number(c.subjectId), displayOrder: Number(c.displayOrder || 1) })),
-    topics: AcademicHierarchyValidator.getTopics()
-      .filter((t: any) => t.isActive === undefined || t.isActive === true)
-      .map((t: any) => ({ id: Number(t.id), name: t.topicName, chapterId: Number(t.chapterId), courseId: Number(t.courseId), displayOrder: Number(t.displayOrder || 1) })),
+    subjects: AcademicHierarchyValidator.getSubjects().map((s: any) => ({ id: Number(s.id), name: s.subjectName, archived: Boolean((s as any).archived) })),
+    courseSubjects: readJsonArraySafe<any>('course-subjects.json').map((j) => ({ courseId: Number(j.courseId), subjectId: Number(j.subjectId), displayOrder: Number(j.displayOrder || 0) })),
+    chapters: sortChaptersInContext(chapters).map((p) => ({ id: p.chapterId, name: p.chapter.chapterName, courseId: p.courseId, subjectId: p.subjectId, displayOrder: p.displayOrder, archived: Boolean(p.chapter.archived) })),
+    topics: sortTopicsInContext(allTopicPlacements(undefined, undefined, chapters))
+      .filter((p) => p.topic.isActive === undefined || p.topic.isActive === true)
+      .map((p) => ({ id: p.topicId, name: p.topic.topicName, chapterId: p.chapterId, courseId: p.courseId, displayOrder: p.displayOrder, archived: Boolean(p.topic.archived) })),
   };
 }
 
@@ -197,61 +253,98 @@ export interface AssignOutcome {
 }
 
 export async function assignResource(kind: LibraryKind, resourceId: unknown, destinations: unknown, actor: string): Promise<AssignOutcome | Fail> {
-  const id = Number(resourceId);
-  if (!(Number.isInteger(id) && id > 0)) return fail(`${label(kind)} id is invalid.`);
-  const resource = readResources(kind).find((r) => Number(r.id) === id);
-  if (!resource) return fail(`${label(kind)} #${id} does not exist.`, 404);
-  if (resource.status === 'Archived') return fail(`${label(kind)} #${id} is archived; restore it before assigning it.`, 409);
+  return assignResources(kind, [resourceId], destinations, actor);
+}
+
+const sameAsOwn = (own: ReturnType<typeof primaryPlacementOf>, d: ParsedDestination) =>
+  Boolean(own && d.chapterId !== null && own.courseId === d.courseId && own.chapterId === d.chapterId && (own.topicId || 0) === (d.topicId || 0));
+
+/**
+ * Bulk assignment: every resource in `resourceIds` is placed in every destination, in ONE
+ * all-or-nothing operation (any invalid or duplicate placement refuses the whole request).
+ * Without an explicit order a new placement is appended at the end of its context.
+ */
+export async function assignResources(kind: LibraryKind, resourceIds: unknown, destinations: unknown, actor: string): Promise<AssignOutcome | Fail> {
+  if (!Array.isArray(resourceIds) || resourceIds.length === 0) return fail(`Select at least one ${label(kind).toLowerCase()}.`);
+  const ids = [...new Set(resourceIds.map((x) => Number(x)))];
+  if (ids.some((id) => !(Number.isInteger(id) && id > 0))) return fail(`${label(kind)} id is invalid.`);
+  const all = readResources(kind);
+  const resources: any[] = [];
+  for (const id of ids) {
+    const r = all.find((x) => Number(x.id) === id);
+    if (!r) return fail(`${label(kind)} #${id} does not exist.`, 404);
+    if (r.status === 'Archived') return fail(`${label(kind)} #${id} is archived; restore it before assigning it.`, 409);
+    resources.push(r);
+  }
   if (!Array.isArray(destinations) || destinations.length === 0) return fail('Select at least one destination.');
   if (destinations.length > MAX_DESTINATIONS) return fail(`At most ${MAX_DESTINATIONS} destinations per operation.`);
-
+  if (ids.length * destinations.length > MAX_BULK_PLACEMENTS) return fail(`At most ${MAX_BULK_PLACEMENTS} placements per operation.`);
   const errors: string[] = [];
-  const parsed: Array<ReturnType<typeof parseDestination> & { ok: true }> = [];
+  const parsed: ParsedDestination[] = [];
   destinations.forEach((raw, i) => {
     const p = parseDestination(raw, i);
     if (!p.ok) errors.push(p.error);
-    else parsed.push(p as any);
-  });
-  const own = primaryPlacementOf(kind, resource);
-  const seen = new Set<string>();
-  parsed.forEach((p, i) => {
-    const k = destinationKey({ resourceId: id, ...p.d });
-    if (seen.has(k)) errors.push(`Destination ${i + 1}: selected twice in this operation.`);
-    seen.add(k);
-    if (own && own.courseId === p.d.courseId && own.chapterId === p.d.chapterId && (own.topicId || 0) === (p.d.topicId || 0)) {
-      errors.push(`Destination ${i + 1}: this is already the ${label(kind).toLowerCase()}'s own placement.`);
-    }
+    else parsed.push(p.d);
   });
   if (errors.length) return fail(errors[0], 400, errors);
-
+  const seen = new Set<string>();
+  for (const r of resources) {
+    const own = primaryPlacementOf(kind, r);
+    parsed.forEach((d, i) => {
+      const k = destinationKey({ resourceId: Number(r.id), ...d });
+      if (seen.has(k)) errors.push(`Destination ${i + 1}: selected twice in this operation.`);
+      seen.add(k);
+      if (sameAsOwn(own, d)) errors.push(`${label(kind)} #${r.id}, destination ${i + 1}: this is already its own placement.`);
+    });
+  }
+  if (errors.length) return fail(errors[0], 400, [...new Set(errors)]);
   return mutateAssignments(kind, (rows) => {
     const dupErrors: string[] = [];
     const now = new Date().toISOString();
     const created: ResourceAssignment[] = [];
     const reactivated: ResourceAssignment[] = [];
     let nextId = rows.reduce((m, r) => Math.max(m, Number(r.id) || 0), 0) + 1;
-    parsed.forEach((p, i) => {
-      const k = destinationKey({ resourceId: id, ...p.d });
-      const existing = rows.find((r) => destinationKey(r) === k);
-      if (existing && existing.status === 'ACTIVE') {
-        dupErrors.push(`Destination ${i + 1}: already assigned (assignment #${existing.id}).`);
-        return;
-      }
-      if (existing) {
-        Object.assign(existing, { status: 'ACTIVE', subjectId: p.d.subjectId, displayOrder: p.d.displayOrder, note: p.d.note, updatedAt: now, updatedBy: actor });
-        delete existing.removedAt;
-        delete existing.removedBy;
-        if (!p.d.note) delete existing.note;
-        reactivated.push({ ...existing });
-        return;
-      }
-      const row: ResourceAssignment = {
-        id: nextId++, resourceId: id, courseId: p.d.courseId, subjectId: p.d.subjectId, chapterId: p.d.chapterId, topicId: p.d.topicId,
-        displayOrder: p.d.displayOrder, ...(p.d.note ? { note: p.d.note } : {}), status: 'ACTIVE', createdAt: now, createdBy: actor, updatedAt: now, updatedBy: actor,
-      };
-      rows.push(row);
-      created.push(row);
-    });
+    // Next free order per context (course + level target), counting active rows and own placements.
+    const ctxKey = (d: { courseId: number; subjectId: number | null; chapterId: number | null; topicId: number | null }) =>
+      `${d.courseId}|${levelOf(d)}|${d.topicId || d.chapterId || d.subjectId || 0}`;
+    const maxOrder = new Map<string, number>();
+    for (const r of rows) if (r.status === 'ACTIVE') maxOrder.set(ctxKey(r), Math.max(maxOrder.get(ctxKey(r)) || 0, Number(r.displayOrder) || 0));
+    for (const res of all) {
+      const own = primaryPlacementOf(kind, res);
+      if (own) maxOrder.set(ctxKey(own), Math.max(maxOrder.get(ctxKey(own)) || 0, Number(own.displayOrder) || 0));
+    }
+    const orderFor = (d: ParsedDestination) => {
+      if (d.displayOrder > 0) return d.displayOrder;
+      const k = ctxKey(d);
+      const v = (maxOrder.get(k) || 0) + 1;
+      maxOrder.set(k, v);
+      return v;
+    };
+    for (const r of resources) {
+      parsed.forEach((d, i) => {
+        const k = destinationKey({ resourceId: Number(r.id), ...d });
+        const existing = rows.find((x) => destinationKey(x) === k);
+        if (existing && existing.status === 'ACTIVE') {
+          dupErrors.push(`${label(kind)} #${r.id}, destination ${i + 1}: already assigned (assignment #${existing.id}).`);
+          return;
+        }
+        const displayOrder = orderFor(d);
+        if (existing) {
+          Object.assign(existing, { status: 'ACTIVE', subjectId: d.subjectId, displayOrder, note: d.note, updatedAt: now, updatedBy: actor });
+          delete existing.removedAt;
+          delete existing.removedBy;
+          if (!d.note) delete existing.note;
+          reactivated.push({ ...existing });
+          return;
+        }
+        const row: ResourceAssignment = {
+          id: nextId++, resourceId: Number(r.id), courseId: d.courseId, subjectId: d.subjectId, chapterId: d.chapterId, topicId: d.topicId,
+          displayOrder, ...(d.note ? { note: d.note } : {}), status: 'ACTIVE', createdAt: now, createdBy: actor, updatedAt: now, updatedBy: actor,
+        };
+        rows.push(row);
+        created.push(row);
+      });
+    }
     if (dupErrors.length) return { rows: null, result: fail(dupErrors[0], 409, dupErrors) as AssignOutcome | Fail };
     return { rows, result: { success: true as const, created, reactivated } };
   });
@@ -265,17 +358,19 @@ export async function updateAssignment(kind: LibraryKind, assignmentId: unknown,
   if (!current || current.status !== 'ACTIVE') return fail(`Assignment #${aid} does not exist or was removed.`, 404);
   const merged = {
     courseId: patch?.courseId ?? current.courseId,
-    subjectId: patch?.subjectId ?? current.subjectId,
-    chapterId: patch?.chapterId ?? current.chapterId,
+    // Explicit null moves a placement up a level (e.g. chapter -> subject level).
+    subjectId: patch && 'subjectId' in patch ? patch.subjectId : current.subjectId,
+    chapterId: patch && 'chapterId' in patch ? patch.chapterId : current.chapterId,
     topicId: patch && 'topicId' in patch ? patch.topicId : current.topicId,
     displayOrder: patch?.displayOrder ?? current.displayOrder,
     note: patch && 'note' in patch ? patch.note : current.note,
   };
   const p = parseDestination(merged, 0);
   if (!p.ok) return fail(p.error.replace(/^Destination 1: /, ''));
+  if (!p.d.displayOrder) p.d.displayOrder = Number(current.displayOrder) || 1;
   const resource = readResources(kind).find((r) => Number(r.id) === Number(current.resourceId));
   const own = primaryPlacementOf(kind, resource);
-  if (own && own.courseId === p.d.courseId && own.chapterId === p.d.chapterId && (own.topicId || 0) === (p.d.topicId || 0)) {
+  if (sameAsOwn(own, p.d)) {
     return fail(`That destination is already the ${label(kind).toLowerCase()}'s own placement.`, 409);
   }
   return mutateAssignments(kind, (rows) => {

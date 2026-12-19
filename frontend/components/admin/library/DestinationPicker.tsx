@@ -5,9 +5,12 @@ import { Plus, Trash2 } from 'lucide-react';
 
 export interface HierarchyOptions {
   courses: Array<{ id: number; title: string; isActive: boolean }>;
-  subjects: Array<{ id: number; name: string }>;
-  chapters: Array<{ id: number; name: string; courseId: number; subjectId: number; displayOrder: number }>;
-  topics: Array<{ id: number; name: string; chapterId: number; courseId: number; displayOrder: number }>;
+  subjects: Array<{ id: number; name: string; archived?: boolean }>;
+  /** Subjects assigned to each course (course-level structure). */
+  courseSubjects?: Array<{ courseId: number; subjectId: number; displayOrder: number }>;
+  /** One entry per chapter PLACEMENT: a reused chapter is listed under every course it is placed in. */
+  chapters: Array<{ id: number; name: string; courseId: number; subjectId: number; displayOrder: number; archived?: boolean }>;
+  topics: Array<{ id: number; name: string; chapterId: number; courseId: number; displayOrder: number; archived?: boolean }>;
 }
 
 export interface DestinationRow {
@@ -19,21 +22,26 @@ export interface DestinationRow {
   note: string;
 }
 
-export const emptyDestination = (): DestinationRow => ({ courseId: '', subjectId: '', chapterId: '', topicId: '', displayOrder: 1, note: '' });
+export const emptyDestination = (): DestinationRow => ({ courseId: '', subjectId: '', chapterId: '', topicId: '', displayOrder: '', note: '' });
 
 const sel = 'w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-800 focus:border-[#1455C0] focus:outline-none focus:ring-2 focus:ring-[#1455C0]/20 disabled:bg-slate-100 disabled:text-slate-400';
 
 /**
- * One destination = course -> subject -> chapter -> topic (optional) + display order. Only subjects /
- * chapters / topics that belong to the selected course are offered (Course Master containment); the
- * server validates the same rules again.
+ * One destination = course -> subject (optional) -> chapter (optional) -> topic (optional) + order.
+ * Leaving subject empty places the resource at COURSE level; subject without chapter at SUBJECT
+ * level; chapter without topic at CHAPTER level. Only subjects / chapters / topics that are part of
+ * the selected course structure are offered (archived ones are not); the server validates again.
  */
 export function DestinationFields({ row, options, onChange, index }: { row: DestinationRow; options: HierarchyOptions; onChange: (r: DestinationRow) => void; index: number }) {
-  const chaptersInCourse = options.chapters.filter((c) => c.courseId === Number(row.courseId));
-  const subjectIds = new Set(chaptersInCourse.map((c) => c.subjectId));
-  const subjects = options.subjects.filter((s) => subjectIds.has(s.id));
-  const chapters = chaptersInCourse.filter((c) => c.subjectId === Number(row.subjectId)).sort((a, b) => a.displayOrder - b.displayOrder);
-  const topics = options.topics.filter((t) => t.chapterId === Number(row.chapterId)).sort((a, b) => a.displayOrder - b.displayOrder);
+  const chaptersInCourse = options.chapters.filter((c) => c.courseId === Number(row.courseId) && !c.archived);
+  const subjectIds = new Set([
+    ...chaptersInCourse.map((c) => c.subjectId),
+    ...(options.courseSubjects || []).filter((j) => j.courseId === Number(row.courseId)).map((j) => j.subjectId),
+  ]);
+  const subjects = options.subjects.filter((s) => subjectIds.has(s.id) && !s.archived);
+  // Option lists arrive in context order from the server (order, name, id).
+  const chapters = chaptersInCourse.filter((c) => c.subjectId === Number(row.subjectId));
+  const topics = options.topics.filter((t) => t.chapterId === Number(row.chapterId) && t.courseId === Number(row.courseId) && !t.archived);
   const num = (v: string) => (v === '' ? '' : Number(v));
   const id = (f: string) => `dest-${index}-${f}`;
   return (
@@ -50,14 +58,14 @@ export function DestinationFields({ row, options, onChange, index }: { row: Dest
       <label className="space-y-1" htmlFor={id('subject')}>
         <span className="text-[11px] font-bold text-slate-600">Subject</span>
         <select id={id('subject')} className={sel} value={row.subjectId} disabled={!row.courseId} onChange={(e) => onChange({ ...row, subjectId: num(e.target.value), chapterId: '', topicId: '' })}>
-          <option value="">{row.courseId && subjects.length === 0 ? 'No chapters in this course' : 'Select subject…'}</option>
+          <option value="">{row.courseId ? 'Course level (no subject)' : 'Select subject…'}</option>
           {subjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       </label>
       <label className="space-y-1" htmlFor={id('chapter')}>
         <span className="text-[11px] font-bold text-slate-600">Chapter</span>
         <select id={id('chapter')} className={sel} value={row.chapterId} disabled={!row.subjectId} onChange={(e) => onChange({ ...row, chapterId: num(e.target.value), topicId: '' })}>
-          <option value="">Select chapter…</option>
+          <option value="">{row.subjectId ? 'Subject level (no chapter)' : 'Select chapter…'}</option>
           {chapters.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
       </label>
@@ -70,7 +78,7 @@ export function DestinationFields({ row, options, onChange, index }: { row: Dest
       </label>
       <label className="space-y-1" htmlFor={id('order')}>
         <span className="text-[11px] font-bold text-slate-600">Order</span>
-        <input id={id('order')} type="number" min={1} className={sel} value={row.displayOrder} onChange={(e) => onChange({ ...row, displayOrder: num(e.target.value) })} />
+        <input id={id('order')} type="number" min={1} placeholder="End" className={sel} value={row.displayOrder} onChange={(e) => onChange({ ...row, displayOrder: num(e.target.value) })} />
       </label>
     </div>
   );
@@ -109,7 +117,8 @@ export function toPayload(r: DestinationRow) {
     subjectId: Number(r.subjectId) || null,
     chapterId: Number(r.chapterId) || null,
     topicId: r.topicId === '' ? null : Number(r.topicId),
-    displayOrder: r.displayOrder === '' ? 1 : Number(r.displayOrder),
+    // Empty order: the server appends the placement at the end of its context.
+    displayOrder: r.displayOrder === '' ? undefined : Number(r.displayOrder),
     note: r.note.trim() || undefined,
   };
 }
