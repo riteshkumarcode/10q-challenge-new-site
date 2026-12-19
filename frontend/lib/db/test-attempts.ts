@@ -12,6 +12,7 @@ import { getQuestionById, QuestionRecord, readQuestionsFromDb } from './question
 import { readSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
 import { evaluateTestAttempt, AttemptEvaluationResult } from './test-evaluation';
+import { finalizeV2, isV2, v2SubmitBlock } from '../testseries/engine';
 
 export interface MarkingScheme {
   positiveMarks: number;
@@ -874,6 +875,25 @@ export async function submitTestAttempt(
       const effectiveReason: 'MANUAL' | 'TIMEOUT' = isExpired
         ? 'TIMEOUT'
         : input.submissionReason || 'MANUAL';
+
+      // 3b. Test engine v2 (sections / bonus / universal marking): scored only from the attempt's
+      // frozen snapshot by lib/testseries/engine.ts. Legacy attempts continue below, unchanged.
+      if (isV2(attempt)) {
+        if (effectiveReason === 'MANUAL') {
+          const block = v2SubmitBlock(attempt, nowMs);
+          if (block) return { success: false, error: block.error, status: block.status };
+        }
+        const v2Result = finalizeV2(attempt, effectiveReason, nowMs) as any;
+        const doneIso = new Date(nowMs).toISOString();
+        attempt.status = 'COMPLETED';
+        attempt.submittedAt = doneIso;
+        attempt.submissionReason = effectiveReason;
+        attempt.result = v2Result;
+        attempt.updatedAt = doneIso;
+        all[attemptIndex] = attempt;
+        writeTestAttemptsToDb(all);
+        return { success: true, result: v2Result, isExisting: false, status: 200 };
+      }
 
       // 4. Retrieve Questions for Paper (Strictly prefer immutable attempt snapshot)
       let paperQuestions: QuestionRecord[] = [];

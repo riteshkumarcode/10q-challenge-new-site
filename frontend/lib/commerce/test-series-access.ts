@@ -1,6 +1,8 @@
 // ==============================================================================
 // 10Q CHALLENGE — Test Series access & selling rules (single source of truth, server only)
 //
+// SUPERSEDED (Test Series platform): a series can now be sold independently, included in course
+// bundles, or both — see lib/commerce/test-series-rules.ts. Historical description below:
 // A test series is sold in exactly one of two ways (owner decision 2026-12-14):
 //
 //   COURSE-LINKED  testSeries.courseId set. Part of that course's package: a student with a current,
@@ -26,6 +28,7 @@
 import { getCommerceDb } from './db';
 import { ACCESS_GRANTING_ENROLMENT_SQL, parseProductKey } from './product-keys';
 import { decideTestSeriesAccess, type StudentEntitlements, type TestSeriesAccessDecision } from './test-series-rules';
+import { attachSelling } from '../testseries/selling';
 
 export * from './test-series-rules';
 
@@ -36,18 +39,22 @@ const positiveInt = (v: unknown): number | null => {
 
 /** One query: the student's current access-granting entitlements (courses and standalone test series). */
 export async function loadStudentEntitlements(userId: number): Promise<StudentEntitlements> {
-  const out: StudentEntitlements = { courseIds: new Set(), testSeriesIds: new Set() };
+  const out: StudentEntitlements = { courseIds: new Set(), testSeriesIds: new Set(), testSeriesEnrolledAt: new Map() };
   const uid = positiveInt(userId);
   if (!uid) return out;
   const db = await getCommerceDb();
   const r = await db.query(
-    `SELECT DISTINCT e.course_id FROM commerce.enrollments e WHERE e.user_id = $1 AND ${ACCESS_GRANTING_ENROLMENT_SQL}`,
+    `SELECT e.course_id, MIN(e.enrolled_at) AS enrolled_at FROM commerce.enrollments e WHERE e.user_id = $1 AND ${ACCESS_GRANTING_ENROLMENT_SQL} GROUP BY e.course_id`,
     [uid]
   );
   for (const row of r.rows as any[]) {
     const p = parseProductKey(row.course_id);
     if (p?.type === 'COURSE') out.courseIds.add(p.id);
-    else if (p?.type === 'TEST_SERIES') out.testSeriesIds.add(p.id);
+    else if (p?.type === 'TEST_SERIES') {
+      out.testSeriesIds.add(p.id);
+      const at = row.enrolled_at ? new Date(row.enrolled_at).getTime() : NaN;
+      if (Number.isFinite(at)) out.testSeriesEnrolledAt!.set(p.id, at);
+    }
   }
   return out;
 }
@@ -59,6 +66,6 @@ export async function decideForUser(
   canManageTestSeries: boolean
 ): Promise<TestSeriesAccessDecision> {
   const ent = user?.role === 'ADMIN' && canManageTestSeries ? { courseIds: new Set<number>(), testSeriesIds: new Set<number>() } : await loadStudentEntitlements(user.id);
-  return decideTestSeriesAccess(user, series, ent, canManageTestSeries);
+  return decideTestSeriesAccess(user, series?.__bundles ? series : series ? attachSelling(series) : series, ent, canManageTestSeries);
 }
 

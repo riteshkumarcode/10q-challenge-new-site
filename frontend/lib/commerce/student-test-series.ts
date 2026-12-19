@@ -10,6 +10,7 @@ import {
   loadStudentEntitlements,
   type StudentEntitlements,
 } from '@/lib/commerce/test-series-access';
+import { attachSellingAll } from '@/lib/testseries/selling';
 
 export type StudentTestSeriesGroup = 'COURSE' | 'PURCHASED' | 'FREE' | 'AVAILABLE' | 'PREVIEW';
 
@@ -24,7 +25,7 @@ export async function buildStudentTestSeriesList(
   const myAttempts = getAttemptsForStudent(user.id);
 
   const data = [];
-  for (const t of list) {
+  for (const t of attachSellingAll(list)) {
     const d = decideTestSeriesAccess(user as any, t, ent, staffPreview);
     if (!isVisibleToStudent(t, d)) continue;
     const course = d.courseId ? courses.get(d.courseId) : undefined;
@@ -46,12 +47,13 @@ export async function buildStudentTestSeriesList(
       durationMinutes: t.durationMinutes,
       totalQuestions: t.totalQuestions,
       totalMarks: t.totalMarks,
-      // Course-linked series are never priced on their own (bought through the course).
-      price: d.courseId ? 0 : d.price,
+      // Series sold only through course bundles are never priced on their own.
+      price: d.price,
       status: t.status,
       startDate: t.startDate,
       endDate: t.endDate,
       courseId: d.courseId,
+      courseIds: d.courseIds,
       courseTitle: course ? String(course.title) : d.courseId ? `Course #${d.courseId}` : null,
       courseSlug: course && course.isActive !== false && !course.archivedAt ? String(course.slug || '') || null : null,
       saleModel: d.saleModel,
@@ -59,6 +61,7 @@ export async function buildStudentTestSeriesList(
       access: {
         isFree: d.basis === 'FREE',
         purchased: d.basis === 'PURCHASE',
+        expired: !!d.expired,
         canStart: d.allowed,
         basis: d.basis,
         code: d.code,

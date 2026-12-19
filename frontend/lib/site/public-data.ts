@@ -25,7 +25,8 @@ import { readTestSeriesFromDb, sortTestSeries, type TestSeriesRecord } from '@/l
 import { readBlogsFromDb, getCategories, getAuthors } from '@/lib/db/blogs';
 import { readPlatformSettings } from '@/lib/db/settings';
 import { PricingEngine } from '@/lib/commerce/pricing';
-import { isPubliclyListed, isStandalonePurchasable, linkedCourseId, saleModelOf } from '@/lib/commerce/test-series-rules';
+import { bundledCourseIds, independentSaleEnabled, isPubliclyListed, isStandalonePurchasable, saleModelOf } from '@/lib/commerce/test-series-rules';
+import { attachSelling } from '@/lib/testseries/selling';
 import { sanitizeHtml } from '@/lib/content/security';
 import { publicCoursePath } from './legacy-pages';
 import { slugify } from './format';
@@ -410,7 +411,8 @@ function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>): PublicTe
         }))
         .filter((s: any) => s.name)
     : [];
-  const courseId = linkedCourseId(t);
+  const sold = attachSelling(t as any);
+  const courseId = bundledCourseIds(sold)[0] ?? null;
   let includedInCourse: PublicTestSeries['includedInCourse'] = null;
   if (courseId) {
     // Course name for display; the link is given only when the course itself is publicly available.
@@ -423,8 +425,8 @@ function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>): PublicTe
       path: pub?.slug ? publicCoursePath({ id: courseId, slug: String(pub.slug) }) : null,
     };
   }
-  const saleModel = saleModelOf(t);
-  const price = courseId ? null : saleModel === 'FREE' ? 0 : Number.isFinite(Number(t.price)) ? Number(t.price) : null;
+  const saleModel = saleModelOf(sold);
+  const price = !independentSaleEnabled(sold) ? null : saleModel === 'FREE' ? 0 : Number.isFinite(Number(t.price)) ? Number(t.price) : null;
   return {
     id: Number(t.id),
     slug: testSeriesSlug({ id: Number(t.id), title: String(t.title) }),

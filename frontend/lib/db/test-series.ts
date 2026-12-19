@@ -7,6 +7,16 @@ import { readChaptersFromDb } from './chapters';
 import { readJsonArrayUnion } from './dependency-scan';
 import { readCoursesFromDb } from './courses';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict, readStoreJsonStrict } from '../storage/runtime-store';
+import { readJsonArraySafe } from '../academic/json-store';
+
+/** Does the series have at least one Published individual test (test-papers.json)? */
+export function hasPublishedIndividualTest(seriesId: number): boolean {
+  try {
+    return readJsonArraySafe<any>('test-papers.json').some((p) => Number(p.seriesId) === Number(seriesId) && p.status === 'Published' && p.published);
+  } catch {
+    return false;
+  }
+}
 
 export interface MarkingSchemeConfig {
   positiveMarks: number;
@@ -72,6 +82,14 @@ export interface TestSeriesRecord {
   startDate?: string;
   endDate?: string;
   versions?: TestPaperVersionSnapshot[];
+  /** Test Series platform: exam (Exam Master id) and the pattern the series follows (display / defaults). */
+  examId?: number | null;
+  patternId?: number | null;
+  /**
+   * Independent sale settings (Test Series platform). Missing = legacy default: sold independently
+   * when the series has no courseId. Course bundles live in test-series-bundles.json.
+   */
+  independentSale?: { enabled: boolean; salesActive: boolean; accessDays: number | null; accessEndsAt: string | null; salesEndsAt: string | null; rulesEffectiveFrom: string | null };
   createdAt: string;
   updatedAt: string;
   createdBy?: string;
@@ -727,6 +745,8 @@ export async function createTestSeries(
 }
 
 export interface UpdateTestSeriesOptions {
+  /** Selling-settings write from lib/testseries/selling.ts (bundles / independent sale); no other field changes. */
+  sellingOnly?: boolean;
   /**
    * Only lib/db/question-series.ts sets this: it changes the question list as part of moving a
    * question between series, keeping question.testSeriesId and the list in sync.
@@ -792,13 +812,18 @@ export async function updateTestSeries(
       if ((data as any).isFree !== undefined && typeof (data as any).isFree !== 'boolean') {
         return { success: false, error: 'Free must be Yes or No.' };
       }
-      const effectiveIsFree = !effectiveCourseId && ((data as any).isFree !== undefined ? (data as any).isFree === true : existing.isFree === true);
+      const effectiveIndependent = (data as any).independentSale && typeof (data as any).independentSale.enabled === 'boolean'
+        ? (data as any).independentSale.enabled === true
+        : existing.independentSale && typeof existing.independentSale.enabled === 'boolean' ? existing.independentSale.enabled : !effectiveCourseId;
+      const effectiveIsFree = effectiveIndependent && ((data as any).isFree !== undefined ? (data as any).isFree === true : existing.isFree === true);
       const effectiveShow = (data as any).showOnPublicSite !== undefined ? (data as any).showOnPublicSite === true : existing.showOnPublicSite !== false;
 
       const effectiveQuestionIds = newQuestionIds !== undefined ? newQuestionIds : (existing.questionIds || []);
       const newStatus = data.status || existing.status;
 
-      if (newStatus === 'Published' && effectiveQuestionIds.length === 0) {
+      // A series publishes when it has questions of its own (single-paper series) or at least one
+      // published individual test (Test Series platform).
+      if (newStatus === 'Published' && effectiveQuestionIds.length === 0 && !hasPublishedIndividualTest(Number(id))) {
         return {
           success: false,
           error: 'Cannot publish a test paper with zero linked questions. Please link questions before publishing.',
@@ -807,7 +832,7 @@ export async function updateTestSeries(
 
       // Selling rules are checked on administrator saves; internal membership updates never change them.
       if (!opts.membershipChange) {
-        const sellingError = validateSellingFields({ courseId: effectiveCourseId, price: data.price !== undefined ? data.price : existing.price, isFree: effectiveIsFree, status: newStatus });
+        const sellingError = validateSellingFields({ courseId: effectiveCourseId, price: data.price !== undefined ? data.price : existing.price, isFree: effectiveIsFree, status: newStatus, independentSaleEnabled: effectiveIndependent });
         if (sellingError) return { success: false, error: sellingError };
       }
 

@@ -4,7 +4,8 @@ import { hasPermission } from '@/lib/auth/permissions';
 import { AuthDb } from '@/lib/auth/database';
 import { getCommerceDb } from '@/lib/commerce/db';
 import { ACCESS_GRANTING_ENROLMENT_SQL, testSeriesProductKey } from '@/lib/commerce/product-keys';
-import { isShownOnPublicSite, isStandalonePurchasable, linkedCourseId, saleModelOf } from '@/lib/commerce/test-series-rules';
+import { bundledCourseIds, independentSaleEnabled, isShownOnPublicSite, isStandalonePurchasable, saleModelOf } from '@/lib/commerce/test-series-rules';
+import { attachSelling } from '@/lib/testseries/selling';
 import { getTestSeriesById } from '@/lib/db/test-series';
 import { readCoursesFromDb } from '@/lib/db/courses';
 import { readTestAttemptsFromDb } from '@/lib/db/test-attempts';
@@ -31,8 +32,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!series) return NextResponse.json({ success: false, error: 'Test series not found.' }, { status: 404 });
 
   try {
-    const courseId = linkedCourseId(series);
-    const keys = [testSeriesProductKey(id), ...(courseId ? [String(courseId)] : [])];
+    const sold = attachSelling(series);
+    const courseIds = bundledCourseIds(sold);
+    const courseId = courseIds[0] ?? null;
+    const keys = [testSeriesProductKey(id), ...courseIds.map(String)];
     const db = await getCommerceDb();
     const rows = (await db.query(
       `SELECT e.id, e.user_id, e.course_id, e.enrollment_source, e.settlement_status, e.access_state, e.enrolled_at,
@@ -48,7 +51,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       const u = users.prepare('SELECT id, fullName, email FROM users WHERE id = ?').get(uid) as any;
       return u ? { id: u.id, fullName: u.fullName, email: u.email } : { id: uid, fullName: null, email: null };
     };
-    const attempts = readTestAttemptsFromDb().filter((a: any) => Number(a.paperId) === id);
+    // Attempts of every individual test of the series (migrated test id = series id).
+    const attempts = readTestAttemptsFromDb().filter((a: any) => Number(a.seriesId ?? a.paperId) === id);
     const perStudent = new Map<number, { total: number; completed: number; best: number | null }>();
     for (const a of attempts as any[]) {
       const s = perStudent.get(Number(a.studentId)) || { total: 0, completed: 0, best: null };
@@ -73,16 +77,19 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       grantsAccess: !!r.grants_access && series.status === 'Published',
       attempts: perStudent.get(Number(r.user_id)) || { total: 0, completed: 0, best: null },
     }));
-    const course = courseId ? (readCoursesFromDb() as any[]).find((c) => Number(c.id) === courseId) : undefined;
+    const allCourses = readCoursesFromDb() as any[];
+    const course = courseId ? allCourses.find((c) => Number(c.id) === courseId) : undefined;
     const withAccess = new Set(access.filter((a) => a.grantsAccess).map((a) => a.student.id));
 
     return NextResponse.json({
       success: true,
       data: {
         series: {
-          id: series.id, title: series.title, status: series.status, saleModel: saleModelOf(series),
+          id: series.id, title: series.title, status: series.status, saleModel: saleModelOf(sold),
           courseId, courseTitle: course?.title ?? null, showOnPublicSite: isShownOnPublicSite(series),
-          purchasable: isStandalonePurchasable(series), price: courseId ? null : Number(series.price) || 0,
+          courses: courseIds.map((c) => ({ id: c, title: allCourses.find((x) => Number(x.id) === c)?.title ?? `Course #${c}` })),
+          independentSale: independentSaleEnabled(sold),
+          purchasable: isStandalonePurchasable(series), price: independentSaleEnabled(sold) ? Number(series.price) || 0 : null,
         },
         summary: {
           studentsWithAccess: withAccess.size,

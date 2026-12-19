@@ -9,7 +9,7 @@ import { getTestSeriesById, getTestPaperVersion } from './test-series';
 import { readSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
 
-export type QuestionEvaluationStatus = 'CORRECT' | 'INCORRECT' | 'UNATTEMPTED';
+export type QuestionEvaluationStatus = 'CORRECT' | 'INCORRECT' | 'UNATTEMPTED' | 'PARTIAL';
 
 export interface QuestionEvaluationDetail {
   questionId: number;
