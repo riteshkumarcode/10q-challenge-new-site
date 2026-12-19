@@ -31,6 +31,8 @@ import {
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { MathText } from '@/components/student/MathText';
 import { apiClient } from '@/lib/apiClient';
+import { useAdminDraft } from '@/components/admin/drafts/useAdminDraft';
+import { DraftStatusBar } from '@/components/admin/drafts/DraftStatusBar';
 
 interface Question {
   id: number;
@@ -183,6 +185,17 @@ export default function AdminQuestionsPage() {
     explanation: '',
     difficulty: 'Medium' as 'Low' | 'Medium' | 'High',
     isActive: true,
+  });
+
+  // Server-side drafts + unsaved-changes protection for this editor.
+  const draft = useAdminDraft({
+    entityType: 'question',
+    entityKey: editingQuestion ? String(editingQuestion.id) : 'new',
+    enabled: isModalOpen,
+    value: formData,
+    baseVersion: (editingQuestion as { updatedAt?: string } | null)?.updatedAt ?? null,
+    onRestore: (d) => setFormData(d),
+    label: 'Question',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -563,6 +576,7 @@ export default function AdminQuestionsPage() {
       }
 
       // Success
+      await draft.clearAfterSave(json?.data?.id != null ? String(json.data.id) : undefined);
       setIsModalOpen(false);
       await fetchData();
     } catch (err: any) {
@@ -1114,7 +1128,7 @@ export default function AdminQuestionsPage() {
                 </div>
               </div>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                 className="w-8 h-8 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1123,6 +1137,7 @@ export default function AdminQuestionsPage() {
 
             {/* Modal Body */}
             <form onSubmit={handleSubmitForm} className="p-6 overflow-y-auto space-y-5 flex-1">
+              <DraftStatusBar draft={draft} isPublished={Boolean(!!editingQuestion)} />
               {formError && (
                 <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
@@ -1533,7 +1548,7 @@ export default function AdminQuestionsPage() {
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                   className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 cursor-pointer"
                 >
                   Cancel

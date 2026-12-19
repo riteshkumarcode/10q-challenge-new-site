@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
+import { useAdminDraft } from '@/components/admin/drafts/useAdminDraft';
+import { DraftStatusBar } from '@/components/admin/drafts/DraftStatusBar';
 
 interface Topic {
   id: number;
@@ -86,6 +88,17 @@ export default function AdminTopicsPage() {
     description: '',
     displayOrder: 1,
     isActive: true,
+  });
+
+  // Server-side drafts + unsaved-changes protection for this editor.
+  const draft = useAdminDraft({
+    entityType: 'topic',
+    entityKey: editingTopic ? String(editingTopic.id) : 'new',
+    enabled: isModalOpen,
+    value: formData,
+    baseVersion: (editingTopic as { updatedAt?: string } | null)?.updatedAt ?? null,
+    onRestore: (d) => setFormData(d),
+    label: 'Topic',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -224,6 +237,7 @@ export default function AdminTopicsPage() {
         throw new Error(json.error || 'Operation failed.');
       }
 
+      await draft.clearAfterSave(json?.data?.id != null ? String(json.data.id) : undefined);
       setIsModalOpen(false);
       await fetchData();
     } catch (err: any) {
@@ -291,6 +305,24 @@ export default function AdminTopicsPage() {
     if (formData.subjectId && String(ch.subjectId) !== formData.subjectId) return false;
     return true;
   });
+
+  // Deep links from the Topic Library: ?new=1 opens the create form, ?edit=<id> the editor.
+  const deepLinkHandled = React.useRef(false);
+  useEffect(() => {
+    if (isLoading || deepLinkHandled.current || typeof window === 'undefined') return;
+    deepLinkHandled.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const editId = Number(params.get('edit'));
+    if (params.get('new') === '1') openCreateModal();
+    else if (Number.isInteger(editId) && editId > 0) {
+      const rec = topics.find((r) => r.id === editId);
+      if (rec) openEditModal(rec);
+    }
+    if (params.has('new') || params.has('edit')) {
+      window.history.replaceState(window.history.state, '', window.location.pathname);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, topics]);
 
   return (
     <div className="space-y-6">
@@ -499,6 +531,7 @@ export default function AdminTopicsPage() {
                       <div>
                         <div className="font-medium text-gray-900 flex items-center gap-2">
                           {topic.topicName}
+                          {(topic as { archived?: boolean }).archived && (<span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold uppercase align-middle">Archived</span>)}
                           {topic.topicCode && (
                             <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-blue-50 text-blue-700 border border-blue-200">
                               {topic.topicCode}
@@ -578,7 +611,7 @@ export default function AdminTopicsPage() {
                 {editingTopic ? 'Edit Topic' : 'Add New Topic'}
               </h3>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                 className="text-gray-400 hover:text-gray-600 text-xl font-bold"
               >
                 ×
@@ -586,6 +619,7 @@ export default function AdminTopicsPage() {
             </div>
 
             <form onSubmit={handleModalSubmit} className="mt-4 space-y-4">
+              <DraftStatusBar draft={draft} isPublished={Boolean(editingTopic?.isActive)} />
               {formError && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 flex items-start gap-2">
                   <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
@@ -640,8 +674,8 @@ export default function AdminTopicsPage() {
                 >
                   <option value="">Select Subject</option>
                   {modalAvailableSubjects.map((s) => (
-                    <option key={s.id} value={String(s.id)}>
-                      {s.subjectName} {s.subjectCode ? `(${s.subjectCode})` : ''}
+                    <option key={s.id} value={String(s.id)} disabled={Boolean((s as { archived?: boolean }).archived) && String(s.id) !== String(formData.subjectId)}>
+                      {s.subjectName} {s.subjectCode ? `(${s.subjectCode})` : ''}{(s as { archived?: boolean }).archived ? ' (archived)' : ''}
                     </option>
                   ))}
                 </select>
@@ -660,8 +694,8 @@ export default function AdminTopicsPage() {
                 >
                   <option value="">Select Chapter</option>
                   {modalAvailableChapters.map((ch) => (
-                    <option key={ch.id} value={String(ch.id)}>
-                      {ch.chapterName} {ch.chapterCode ? `(${ch.chapterCode})` : ''}
+                    <option key={ch.id} value={String(ch.id)} disabled={Boolean((ch as { archived?: boolean }).archived) && String(ch.id) !== String(formData.chapterId)}>
+                      {ch.chapterName} {ch.chapterCode ? `(${ch.chapterCode})` : ''}{(ch as { archived?: boolean }).archived ? ' (archived)' : ''}
                     </option>
                   ))}
                 </select>
@@ -747,7 +781,7 @@ export default function AdminTopicsPage() {
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                   className="px-4 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50"
                 >
                   Cancel

@@ -22,8 +22,11 @@ export default function CreateCoursePage() {
     if (!res.ok || !json.success) {
       throw new Error(json.error || 'Failed to create course on server.');
     }
+  };
 
-    // Redirect to course catalogue on successful creation
+  // Redirect to the course catalogue only after the server confirmed creation (the panel clears
+  // the draft first, so the unsaved-changes guard does not interrupt this redirect).
+  const handleSaved = () => {
     router.push('/admin/courses');
   };
 
@@ -36,6 +39,7 @@ export default function CreateCoursePage() {
       mode="create"
       onSave={handleSave}
       onCancel={handleCancel}
+      onSaved={handleSaved}
     />
   );
 }

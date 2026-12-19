@@ -20,6 +20,8 @@ import {
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
+import { useAdminDraft } from '@/components/admin/drafts/useAdminDraft';
+import { DraftStatusBar } from '@/components/admin/drafts/DraftStatusBar';
 import { UploadCloud, Library, Paperclip } from 'lucide-react';
 import BulkPdfUploadAssign from '@/components/admin/pdf-library/BulkPdfUploadAssign';
 import TestSeriesAccessPanel from '@/components/admin/TestSeriesAccessPanel';
@@ -81,6 +83,17 @@ export default function AdminTestSeriesPage() {
     totalMarks: 390,
     price: 499,
     status: 'Published' as 'Published' | 'Draft' | 'Archived',
+  });
+
+  // Server-side drafts + unsaved-changes protection for this editor.
+  const draft = useAdminDraft({
+    entityType: 'test-series',
+    entityKey: editingTest ? String(editingTest.id) : 'new',
+    enabled: isModalOpen,
+    value: formData,
+    baseVersion: (editingTest as { updatedAt?: string } | null)?.updatedAt ?? null,
+    onRestore: (d) => setFormData(d),
+    label: 'Test Series',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -208,6 +221,7 @@ export default function AdminTestSeriesPage() {
       const json = await res.json();
       if (!res.ok || !json.success) throw new Error(json.error || 'Failed to save test series.');
 
+      await draft.clearAfterSave(json?.data?.id != null ? String(json.data.id) : undefined);
       setIsModalOpen(false);
       await fetchTests();
     } catch (err: any) {
@@ -497,7 +511,7 @@ export default function AdminTestSeriesPage() {
                 {editingTest ? 'Edit Mock Test' : 'Create New CBT Mock Test'}
               </h3>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                 className="text-gray-400 hover:text-gray-600 text-xl font-bold"
               >
                 ×
@@ -505,6 +519,7 @@ export default function AdminTestSeriesPage() {
             </div>
 
             <form onSubmit={handleModalSubmit} className="mt-4 space-y-4">
+              <DraftStatusBar draft={draft} isPublished={Boolean(!!editingTest)} />
               {formError && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 flex items-start gap-2">
                   <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
@@ -714,7 +729,7 @@ export default function AdminTestSeriesPage() {
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                   className="px-4 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50"
                 >
                   Cancel

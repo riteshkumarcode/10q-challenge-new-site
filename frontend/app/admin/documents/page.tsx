@@ -27,6 +27,8 @@ import {
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { SecurePdfViewer } from '@/components/classroom/SecurePdfViewer';
 import { apiClient } from '@/lib/apiClient';
+import { useAdminDraft } from '@/components/admin/drafts/useAdminDraft';
+import { DraftStatusBar } from '@/components/admin/drafts/DraftStatusBar';
 
 interface DocumentItem {
   id: number;
@@ -135,6 +137,30 @@ export default function AdminDocumentsPage() {
   const [status, setStatus] = useState<'Published' | 'Draft' | 'Archived'>('Published');
   const [allowDownload, setAllowDownload] = useState<boolean>(true);
   const [isFreePreview, setIsFreePreview] = useState<boolean>(false);
+  // Server-side drafts + unsaved-changes protection for this editor (metadata only; a chosen file is never stored in a draft).
+  const draftValue = { title, description, category, selectedCourseId, selectedSubjectId, selectedChapterId, selectedTopicId, displayOrder, pageCount, status, allowDownload, isFreePreview };
+  const draft = useAdminDraft({
+    entityType: 'document',
+    entityKey: editingDoc ? String(editingDoc.id) : 'new',
+    enabled: isModalOpen,
+    value: draftValue,
+    baseVersion: (editingDoc as { updatedAt?: string } | null)?.updatedAt ?? null,
+    onRestore: (d) => {
+      setTitle(d.title);
+      setDescription(d.description);
+      setCategory(d.category);
+      setSelectedCourseId(d.selectedCourseId);
+      setSelectedSubjectId(d.selectedSubjectId);
+      setSelectedChapterId(d.selectedChapterId);
+      setSelectedTopicId(d.selectedTopicId);
+      setDisplayOrder(d.displayOrder);
+      setPageCount(d.pageCount);
+      setStatus(d.status);
+      setAllowDownload(d.allowDownload);
+      setIsFreePreview(d.isFreePreview);
+    },
+    label: 'Document',
+  });
 
   // File Upload State
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -374,6 +400,7 @@ export default function AdminDocumentsPage() {
       }
 
       setUploadProgress(100);
+      await draft.clearAfterSave(json?.data?.id != null ? String(json.data.id) : undefined);
       setIsModalOpen(false);
       setSuccessFeedback(editingDoc ? 'Document updated successfully.' : 'New document uploaded successfully.');
       setTimeout(() => setSuccessFeedback(null), 4000);
@@ -712,7 +739,7 @@ export default function AdminDocumentsPage() {
                 {editingDoc ? 'Edit Document & Replace File' : 'Upload Study Material PDF'}
               </h3>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                 className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 transition-colors"
               >
                 <X className="h-5 w-5" />
@@ -720,6 +747,7 @@ export default function AdminDocumentsPage() {
             </div>
 
             <form onSubmit={handleFormSubmit} className="mt-4 space-y-4">
+              <DraftStatusBar draft={draft} isPublished={editingDoc?.status === 'Published'} />
               {formError && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 flex items-start gap-2">
                   <AlertCircle className="h-4 w-4 text-red-600 shrink-0 mt-0.5" />
@@ -1016,7 +1044,7 @@ export default function AdminDocumentsPage() {
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                   disabled={isSubmitting}
                   className="px-4 py-2 border border-gray-200 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                 >

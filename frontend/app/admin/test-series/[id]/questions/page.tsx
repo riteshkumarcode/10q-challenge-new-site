@@ -31,6 +31,8 @@ import {
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { MathText } from '@/components/student/MathText';
 import { apiClient } from '@/lib/apiClient';
+import { useAdminDraft } from '@/components/admin/drafts/useAdminDraft';
+import { DraftStatusBar } from '@/components/admin/drafts/DraftStatusBar';
 
 interface QuestionItem {
   id: number;
@@ -182,6 +184,24 @@ export default function TestSeriesQuestionLinkerPage({ params }: PageProps) {
     if (markingNegative !== initialMarking.negative) return true;
     return false;
   }, [linkedQuestions, initialQuestionIds, markingPositive, markingNegative, initialMarking]);
+
+  // Server-side drafts + unsaved-changes protection for the question list and marking scheme.
+  const draft = useAdminDraft({
+    entityType: 'test-series-questions',
+    entityKey: String(paperId),
+    enabled: !isLoading && !!paper,
+    value: { questionIds: linkedQuestions.map((q) => q.id), markingPositive, markingNegative },
+    baseVersion: paper?.version !== undefined ? String(paper.version) : null,
+    onRestore: (d) => {
+      const byId = new Map<number, QuestionItem>();
+      for (const q of [...availableQuestions, ...linkedQuestions]) byId.set(q.id, q);
+      // Questions deleted since the draft was saved are dropped (never invented).
+      setLinkedQuestions(d.questionIds.map((id) => byId.get(id)).filter((q): q is QuestionItem => Boolean(q)));
+      setMarkingPositive(d.markingPositive);
+      setMarkingNegative(d.markingNegative);
+    },
+    label: 'Test Series questions',
+  });
 
   // Linked Set for Fast Lookup
   const linkedIdSet = useMemo(() => {
@@ -345,6 +365,7 @@ export default function TestSeriesQuestionLinkerPage({ params }: PageProps) {
       const updatedPaper = json.data.testSeries;
       setPaper(updatedPaper);
       setInitialQuestionIds(updatedPaper.questionIds || []);
+      await draft.clearAfterSave();
       setInitialMarking({
         positive: updatedPaper.markingScheme?.positiveMarks ?? markingPositive,
         negative: updatedPaper.markingScheme?.negativeMarks ?? markingNegative,
@@ -509,6 +530,8 @@ export default function TestSeriesQuestionLinkerPage({ params }: PageProps) {
         )}
 
         {/* Conflict / Save Error Notification */}
+        <DraftStatusBar draft={draft} isPublished={paper.status === 'Published'} />
+
         {conflictError && (
           <div className="bg-rose-50 border-t border-rose-200 px-4 py-2.5 flex items-center justify-between">
             <div className="flex items-center gap-2 text-rose-800 text-xs font-bold">

@@ -25,6 +25,8 @@ import { PrimaryButton, SecondaryButton } from './ui/Buttons';
 import { RichTextEditor } from './ui/RichTextEditor';
 import { BatchInclusionsEditor, RelatedBlogsPicker } from './CourseContentEditors';
 import { apiClient } from '@/lib/apiClient';
+import { useAdminDraft } from '@/components/admin/drafts/useAdminDraft';
+import { DraftStatusBar } from '@/components/admin/drafts/DraftStatusBar';
 import { CharCount, SEO_LIMITS } from './seo/SeoTools';
 
 export interface CourseFormData {
@@ -100,6 +102,8 @@ export interface CourseFormPanelProps {
   onSave: (data: CourseFormData) => Promise<void>;
   onDelete?: (id: number) => Promise<{ success: boolean; error?: string; dependencies?: any }>;
   onCancel: () => void;
+  /** Called after a server-confirmed save, once the draft is cleared (e.g. redirect after create). */
+  onSaved?: () => void;
   assignedVideosCount?: number;
   assignedDocsCount?: number;
 }
@@ -112,6 +116,7 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
   onSave,
   onDelete,
   onCancel,
+  onSaved,
   assignedVideosCount = 0,
   assignedDocsCount = 0,
 }) => {
@@ -163,6 +168,20 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
     return defaultFormData;
   });
 
+  // Server-side drafts + unsaved-changes protection for the course editor.
+  const draft = useAdminDraft({
+    entityType: 'course',
+    entityKey: mode === 'edit' && (initialData?.id ?? form.id) ? String(initialData?.id ?? form.id) : 'new',
+    enabled: true,
+    value: form,
+    baseVersion: ((initialData as { updatedAt?: string } | null | undefined)?.updatedAt) ?? null,
+    onRestore: (d) => setForm(d),
+    label: 'Course',
+  });
+  // initialData re-synchronised from the server (after a save): that is the new clean baseline.
+  const resyncPending = React.useRef(false);
+  const leaveEditor = () => draft.confirmNavigate(onCancel);
+
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [uploadLoading, setUploadLoading] = useState(false);
@@ -211,8 +230,17 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
         batchInclusions: Array.isArray(initialData.batchInclusions) ? initialData.batchInclusions : prev.batchInclusions || [],
         relatedBlogIds: Array.isArray(initialData.relatedBlogIds) ? initialData.relatedBlogIds : prev.relatedBlogIds || [],
       }));
+      resyncPending.current = true;
     }
   }, [initialData]);
+
+  // After a server re-sync has rendered, the synchronised form is the clean baseline (not an edit).
+  useEffect(() => {
+    if (resyncPending.current) {
+      resyncPending.current = false;
+      draft.resetBaseline();
+    }
+  }, [form, draft]);
 
   // Handle title changes with slug generation
   const handleTitleChange = (val: string) => {
@@ -324,6 +352,7 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
         discount: discountStr,
         price: form.discountedPrice || form.originalPrice || '4999',
       });
+      await draft.clearAfterSave();
       setSuccessMessage(mode === 'create' ? 'Course created successfully!' : 'Course updated successfully!');
 
       if (typeof window !== 'undefined') {
@@ -332,6 +361,7 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
           localStorage.setItem('10q_courses_updated_at', Date.now().toString());
         } catch {}
       }
+      if (onSaved) draft.confirmNavigate(onSaved);
     } catch (err: any) {
       console.error('[Course Form Save Error]', err);
       setErrorMessage(err?.message || 'Failed to save course. Please check all required fields.');
@@ -433,7 +463,7 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
 
         {/* Header Action Buttons */}
         <div className="flex items-center gap-2">
-          <SecondaryButton onClick={onCancel} className="text-xs">
+          <SecondaryButton onClick={leaveEditor} className="text-xs">
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Cancel</span>
           </SecondaryButton>
@@ -504,6 +534,7 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
+        <DraftStatusBar draft={draft} isPublished={mode === 'edit'} />
         {/* =========================================================================
          * SECTION 1: BASIC INFORMATION
          * ========================================================================= */}
@@ -1082,7 +1113,7 @@ export const CourseFormPanel: React.FC<CourseFormPanelProps> = ({
               </button>
             )}
 
-            <SecondaryButton onClick={onCancel} className="text-xs">
+            <SecondaryButton onClick={leaveEditor} className="text-xs">
               <span>Cancel</span>
             </SecondaryButton>
 

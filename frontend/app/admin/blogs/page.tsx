@@ -42,6 +42,8 @@ import {
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
+import { useAdminDraft } from '@/components/admin/drafts/useAdminDraft';
+import { DraftStatusBar } from '@/components/admin/drafts/DraftStatusBar';
 import BlogEditorialPanel, { emptyEditorial, editorialFromRecord, editorialToPayload, type EditorialForm } from '@/components/admin/blogs/BlogEditorialPanel';
 import BlogLivePreview from '@/components/admin/blogs/BlogLivePreview';
 import {
@@ -103,6 +105,18 @@ export default function AdminBlogsPage() {
     ogDescription: '',
     ogImage: '',
     twitterCard: 'summary_large_image' as 'summary' | 'summary_large_image',
+  });
+
+  // Server-side drafts + unsaved-changes protection. A server draft never changes the article's
+  // own status; only "Save Changes" / "Save Article" writes the article.
+  const draft = useAdminDraft({
+    entityType: 'blog',
+    entityKey: editingBlog ? String(editingBlog.id) : 'new',
+    enabled: isModalOpen,
+    value: { formData, editorialForm },
+    baseVersion: (editingBlog as { updatedAt?: string } | null)?.updatedAt ?? null,
+    onRestore: (d) => { setFormData(d.formData); setEditorialForm(d.editorialForm); },
+    label: 'Blog article',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -361,6 +375,7 @@ export default function AdminBlogsPage() {
         throw new Error(json.error || 'Failed to save article.');
       }
 
+      await draft.clearAfterSave(json?.data?.id != null ? String(json.data.id) : undefined);
       setFormSuccess(
         editingBlog ? `Article updated successfully (${finalStatus})!` : `Article created successfully (${finalStatus})!`
       );
@@ -977,7 +992,7 @@ export default function AdminBlogsPage() {
               </div>
 
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                 className="p-2 rounded-xl text-slate-500 hover:text-slate-300 hover:bg-slate-800 transition-colors"
               >
                 <X className="w-5 h-5" />
@@ -986,6 +1001,7 @@ export default function AdminBlogsPage() {
 
             {/* Modal Body */}
             <div className="p-6 overflow-y-auto space-y-5 flex-1">
+              <DraftStatusBar draft={draft} isPublished={Boolean(editingBlog && editingBlog.status !== 'Draft')} />
               {formError && (
                 <div className="p-3.5 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-400 text-xs flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
@@ -1531,11 +1547,13 @@ export default function AdminBlogsPage() {
               <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                   className="px-4 py-2 rounded-xl text-xs font-bold border border-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
                 >
                   Cancel
                 </button>
+                {/* Changing a live article's status to Draft is only possible via the Status field, never as a side effect of saving. */}
+                {(!editingBlog || editingBlog.status === 'Draft') && (
                 <button
                   type="button"
                   disabled={isSubmitting}
@@ -1544,6 +1562,7 @@ export default function AdminBlogsPage() {
                 >
                   Save as Draft
                 </button>
+                )}
                 <button
                   type="button"
                   disabled={isSubmitting}

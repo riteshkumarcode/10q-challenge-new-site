@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
+import { useAdminDraft } from '@/components/admin/drafts/useAdminDraft';
+import { DraftStatusBar } from '@/components/admin/drafts/DraftStatusBar';
 import { CharCount, SEO_LIMITS } from '@/components/admin/seo/SeoTools';
 
 interface ExamCategory {
@@ -58,6 +60,17 @@ export default function AdminExamsPage() {
     displayIndex: 1,
     isActive: true,
     showInDropdown: true,
+  });
+
+  // Server-side drafts + unsaved-changes protection for this editor.
+  const draft = useAdminDraft({
+    entityType: 'exam',
+    entityKey: editingExam ? String(editingExam.id) : 'new',
+    enabled: isModalOpen,
+    value: formData,
+    baseVersion: (editingExam as { updatedAt?: string } | null)?.updatedAt ?? null,
+    onRestore: (d) => setFormData(d),
+    label: 'Exam',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -156,6 +169,7 @@ export default function AdminExamsPage() {
         throw new Error(json.error || 'Failed to save exam category.');
       }
 
+      await draft.clearAfterSave(json?.data?.id != null ? String(json.data.id) : undefined);
       setIsModalOpen(false);
       await fetchExams();
     } catch (err: any) {
@@ -521,7 +535,7 @@ export default function AdminExamsPage() {
                 <span>{editingExam ? 'Edit Exam Category' : 'Add New Exam Category'}</span>
               </h3>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                 className="text-slate-400 hover:text-slate-600 text-sm font-bold"
               >
                 ✕
@@ -529,6 +543,7 @@ export default function AdminExamsPage() {
             </div>
 
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              <DraftStatusBar draft={draft} isPublished={Boolean(editingExam?.isActive)} />
               {formError && (
                 <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-medium flex items-start gap-2">
                   <AlertCircle size={15} className="shrink-0 mt-0.5" />
@@ -659,7 +674,7 @@ export default function AdminExamsPage() {
               <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                   className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 font-bold text-xs transition-all"
                 >
                   Cancel

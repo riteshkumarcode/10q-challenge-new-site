@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
+import { useAdminDraft } from '@/components/admin/drafts/useAdminDraft';
+import { DraftStatusBar } from '@/components/admin/drafts/DraftStatusBar';
 
 interface Subject {
   id: number;
@@ -44,6 +46,17 @@ export default function AdminSubjectsPage() {
     description: '',
     displayIndex: 1,
     isActive: true,
+  });
+
+  // Server-side drafts + unsaved-changes protection for this editor.
+  const draft = useAdminDraft({
+    entityType: 'subject',
+    entityKey: editingSubject ? String(editingSubject.id) : 'new',
+    enabled: isModalOpen,
+    value: formData,
+    baseVersion: (editingSubject as { updatedAt?: string } | null)?.updatedAt ?? null,
+    onRestore: (d) => setFormData(d),
+    label: 'Subject',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -135,6 +148,7 @@ export default function AdminSubjectsPage() {
         throw new Error(json.error || 'Failed to save subject.');
       }
 
+      await draft.clearAfterSave(json?.data?.id != null ? String(json.data.id) : undefined);
       setIsModalOpen(false);
       await fetchSubjects();
     } catch (err: any) {
@@ -180,6 +194,24 @@ export default function AdminSubjectsPage() {
 
     return matchesSearch && matchesStatus;
   });
+
+  // Deep links from the Subject Library: ?new=1 opens the create form, ?edit=<id> the editor.
+  const deepLinkHandled = React.useRef(false);
+  useEffect(() => {
+    if (isLoading || deepLinkHandled.current || typeof window === 'undefined') return;
+    deepLinkHandled.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const editId = Number(params.get('edit'));
+    if (params.get('new') === '1') openCreateModal();
+    else if (Number.isInteger(editId) && editId > 0) {
+      const rec = subjects.find((r) => r.id === editId);
+      if (rec) openEditModal(rec);
+    }
+    if (params.has('new') || params.has('edit')) {
+      window.history.replaceState(window.history.state, '', window.location.pathname);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLoading, subjects]);
 
   return (
     <div className="space-y-6">
@@ -302,7 +334,7 @@ export default function AdminSubjectsPage() {
                       </span>
                     </td>
                     <td className="py-4 px-5">
-                      <div className="font-bold text-slate-900 text-sm">{sub.subjectName}</div>
+                      <div className="font-bold text-slate-900 text-sm">{sub.subjectName}{(sub as { archived?: boolean }).archived && (<span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold uppercase align-middle">Archived</span>)}</div>
                       {sub.description && (
                         <div className="text-slate-500 text-xs line-clamp-1 max-w-md mt-0.5">
                           {sub.description}
@@ -364,7 +396,7 @@ export default function AdminSubjectsPage() {
                 <span>{editingSubject ? 'Edit Subject' : 'Create New Subject'}</span>
               </h2>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-100 transition-all"
               >
                 ✕
@@ -372,6 +404,7 @@ export default function AdminSubjectsPage() {
             </div>
 
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
+              <DraftStatusBar draft={draft} isPublished={Boolean(editingSubject?.isActive)} />
               {formError && (
                 <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
                   <AlertCircle size={16} className="shrink-0" />
@@ -462,7 +495,7 @@ export default function AdminSubjectsPage() {
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                   className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50 transition-all"
                 >
                   Cancel

@@ -7,6 +7,7 @@ import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { AdminShell } from '@/components/admin/AdminShell';
 import { primeCsrfToken } from '@/lib/apiClient';
+import { UnsavedChangesProvider } from '@/components/admin/drafts/UnsavedChangesProvider';
 
 export default function AdminLayout({
   children,
@@ -92,8 +93,10 @@ export default function AdminLayout({
   }
 
   return (
-    <AdminShell>
-      {children}
-    </AdminShell>
+    <UnsavedChangesProvider>
+      <AdminShell>
+        {children}
+      </AdminShell>
+    </UnsavedChangesProvider>
   );
 }

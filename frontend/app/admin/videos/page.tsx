@@ -29,6 +29,8 @@ import {
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { UniversalVideoPlayer } from '@/components/classroom/UniversalVideoPlayer';
 import { apiClient } from '@/lib/apiClient';
+import { useAdminDraft } from '@/components/admin/drafts/useAdminDraft';
+import { DraftStatusBar } from '@/components/admin/drafts/DraftStatusBar';
 import Link from 'next/link';
 import { UploadCloud, Library, Paperclip } from 'lucide-react';
 import BulkPdfUploadAssign from '@/components/admin/pdf-library/BulkPdfUploadAssign';
@@ -120,6 +122,33 @@ export default function AdminVideosPage() {
   const [isFreePreview, setIsFreePreview] = useState<boolean>(false);
   const [displayOrder, setDisplayOrder] = useState<number>(1);
   const [status, setStatus] = useState<'Published' | 'Draft' | 'Archived'>('Published');
+
+  // Server-side drafts + unsaved-changes protection for this editor (metadata only).
+  const draftValue = { title, provider, providerVideoId, videoUrl, description, thumbnailUrl, selectedCourseId, selectedSubjectId, selectedChapterId, selectedTopicId, durationMinutes, isFreePreview, displayOrder, status };
+  const draft = useAdminDraft({
+    entityType: 'video',
+    entityKey: editingVideo ? String(editingVideo.id) : 'new',
+    enabled: isModalOpen,
+    value: draftValue,
+    baseVersion: (editingVideo as { updatedAt?: string } | null)?.updatedAt ?? null,
+    onRestore: (d) => {
+      setTitle(d.title);
+      setProvider(d.provider);
+      setProviderVideoId(d.providerVideoId);
+      setVideoUrl(d.videoUrl);
+      setDescription(d.description);
+      setThumbnailUrl(d.thumbnailUrl);
+      setSelectedCourseId(d.selectedCourseId);
+      setSelectedSubjectId(d.selectedSubjectId);
+      setSelectedChapterId(d.selectedChapterId);
+      setSelectedTopicId(d.selectedTopicId);
+      setDurationMinutes(d.durationMinutes);
+      setIsFreePreview(d.isFreePreview);
+      setDisplayOrder(d.displayOrder);
+      setStatus(d.status);
+    },
+    label: 'Video',
+  });
 
   // Preview Modal
   const [previewVideo, setPreviewVideo] = useState<VideoItem | null>(null);
@@ -352,6 +381,7 @@ export default function AdminVideosPage() {
       setSuccessFeedback(editingVideo ? 'Video updated successfully!' : 'Video created successfully!');
       setTimeout(() => setSuccessFeedback(null), 4000);
 
+      await draft.clearAfterSave(data?.data?.id != null ? String(data.data.id) : undefined);
       setIsModalOpen(false);
       await fetchData();
     } catch (err: any) {
@@ -780,7 +810,7 @@ export default function AdminVideosPage() {
                 </div>
               </div>
               <button
-                onClick={() => setIsModalOpen(false)}
+                onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                 className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition"
               >
                 <X className="w-5 h-5" />
@@ -795,6 +825,7 @@ export default function AdminVideosPage() {
             )}
 
             <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+              <DraftStatusBar draft={draft} isPublished={editingVideo?.status === 'Published'} />
               {/* Title */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
@@ -1096,7 +1127,7 @@ export default function AdminVideosPage() {
               <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(false)}
+                  onClick={() => draft.confirmClose(() => setIsModalOpen(false))}
                   disabled={isSubmitting}
                   className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition"
                 >
