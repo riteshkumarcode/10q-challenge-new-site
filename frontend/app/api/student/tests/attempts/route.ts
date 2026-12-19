@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAttemptsForStudent } from '@/lib/db/test-attempts';
 import { requireAuth } from '@/lib/auth/serverAuth';
+import { visibilityFor } from '@/lib/testseries/student';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,7 +41,10 @@ export async function GET(req: NextRequest) {
     }
 
     // Sanitize attempt records for student presentation (no answer keys or snapshots)
-    const sanitized = attempts.map((a) => {
+    const sanitized = attempts.map((a0) => {
+      // Result visibility (test settings): a hidden result is never sent, not even the score.
+      const hidden = a0.status === 'COMPLETED' && !visibilityFor(a0, false).result;
+      const a = hidden ? { ...a0, result: undefined } : a0;
       const percentage =
         a.result && a.result.maximumMarks > 0
           ? Number(((a.result.finalScore / a.result.maximumMarks) * 100).toFixed(2))
@@ -69,6 +73,8 @@ export async function GET(req: NextRequest) {
         correctQuestions: a.result?.correctQuestions ?? null,
         incorrectQuestions: a.result?.incorrectQuestions ?? null,
         unattemptedQuestions: a.result?.unattemptedQuestions ?? null,
+        resultHidden: hidden,
+        engineVersion: (a0 as any).v2 ? 2 : 1,
       };
     });
 

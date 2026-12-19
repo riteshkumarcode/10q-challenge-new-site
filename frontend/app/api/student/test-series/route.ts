@@ -8,7 +8,7 @@ import { hasPermission } from '@/lib/auth/permissions';
 import { readTestSeriesFromDb } from '@/lib/db/test-series';
 import { getAttemptsForStudent } from '@/lib/db/test-attempts';
 import { buildStudentTestSeriesList } from '@/lib/commerce/student-test-series';
-import { studentTestsForSeries } from '@/lib/testseries/student';
+import { studentTestsForSeries, visibilityFor } from '@/lib/testseries/student';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
     const allTests = series.flatMap((s) => s.tests.map((t) => ({ ...t, seriesId: s.id, seriesTitle: s.title })));
     const results = getAttemptsForStudent(auth.user.id)
       .filter((a) => a.status === 'COMPLETED' && a.result)
-      .map((a) => ({ attemptId: a.id, testId: a.paperId, title: a.paperTitle, examTag: a.examTag, submittedAt: a.submittedAt, score: a.result!.finalScore, maxMarks: a.result!.maximumMarks, accuracy: a.result!.accuracy, engineVersion: (a as any).v2 ? 2 : 1 }))
+      .map((a) => { const shown = visibilityFor(a, false).result; return { attemptId: a.id, testId: a.paperId, title: a.paperTitle, examTag: a.examTag, submittedAt: a.submittedAt, resultHidden: !shown, score: shown ? a.result!.finalScore : null, maxMarks: shown ? a.result!.maximumMarks : null, accuracy: shown ? a.result!.accuracy : null, engineVersion: (a as any).v2 ? 2 : 1 }; })
       .sort((x, y) => String(y.submittedAt).localeCompare(String(x.submittedAt)));
     return NextResponse.json({
       success: true,

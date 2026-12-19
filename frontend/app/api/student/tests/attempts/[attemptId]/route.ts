@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { hasPermission } from '@/lib/auth/permissions';
 import { getAttemptById, checkAndAutoFinalizeAttempt } from '@/lib/db/test-attempts';
 import { requireAuth } from '@/lib/auth/serverAuth';
+import { visibilityFor } from '@/lib/testseries/student';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,8 +43,13 @@ export async function GET(
       );
     }
 
-    // Return sanitized attempt snapshot without internal keys
+    // Return sanitized attempt snapshot without internal keys (result only when released to the student)
+    const isStaff = attempt.studentId !== auth.user.id;
+    const vis = attempt.status === 'COMPLETED' ? visibilityFor(attempt, isStaff) : { result: true, reason: null };
     const sanitized = {
+      engineVersion: (attempt as any).v2 ? 2 : 1,
+      resultHidden: !vis.result,
+      resultHiddenReason: vis.result ? null : vis.reason,
       id: attempt.id,
       paperId: attempt.paperId,
       paperTitle: attempt.paperTitle,
@@ -58,7 +64,7 @@ export async function GET(
       status: attempt.status,
       submittedAt: attempt.submittedAt,
       submissionReason: attempt.submissionReason,
-      result: attempt.result
+      result: attempt.result && vis.result
         ? {
             attemptId: attempt.result.attemptId,
             paperId: attempt.result.paperId,

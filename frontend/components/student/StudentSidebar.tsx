@@ -14,6 +14,7 @@ import {
   ExternalLink,
   BookOpen,
   User,
+  ClipboardList,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -32,6 +33,11 @@ const NAV_ITEMS = [
     label: 'Learning Progress',
     href: '/student/progress',
     icon: TrendingUp,
+  },
+  {
+    label: 'My Test Series',
+    href: '/student/test-series',
+    icon: ClipboardList,
   },
   {
     label: 'Test Series & CBT',

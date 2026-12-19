@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { submitTestAttempt } from '@/lib/db/test-attempts';
 import { requireAuth } from '@/lib/auth/serverAuth';
+import { visibilityFor } from '@/lib/testseries/student';
+import { getAttemptById } from '@/lib/db/test-attempts';
 
 export const dynamic = 'force-dynamic';
 
@@ -70,7 +72,12 @@ export async function POST(
         success: true,
         attemptId,
         isExisting: outcome.isExisting || false,
-        result: sanitizedResult,
+        ...(() => {
+          // The submission itself always succeeds; the score is only returned when the test releases it.
+          const saved = getAttemptById(attemptId);
+          const vis = saved ? visibilityFor(saved, false) : { result: true, reason: null };
+          return vis.result ? { result: sanitizedResult } : { result: null, resultHidden: true, resultHiddenReason: vis.reason };
+        })(),
       },
       { status: 200 }
     );

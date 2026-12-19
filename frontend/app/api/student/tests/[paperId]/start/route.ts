@@ -5,6 +5,7 @@ import { requireAuth } from '@/lib/auth/serverAuth';
 import { hasPermission } from '@/lib/auth/permissions';
 import { decideTestStartAccess } from '@/lib/commerce/products';
 import { resolveTestForStart } from '@/lib/testseries/student';
+import { readQuestionsFromDb } from '@/lib/db/questions';
 import { startAttemptV2 } from '@/lib/testseries/engine';
 
 export const dynamic = 'force-dynamic';
@@ -71,6 +72,15 @@ export async function POST(
         { success: false, error: 'This test paper is not currently published for attempts.' },
         { status: 403 }
       );
+    }
+
+    // The previous engine scores only single-correct and numerical questions. A series that contains a
+    // multiple-correct question can only be taken through its individual test (engine v2).
+    {
+      const ids = new Set((paper.questionIds || []).map(Number));
+      if (readQuestionsFromDb().some((q) => ids.has(Number(q.id)) && String(q.questionType) === 'multiple')) {
+        return NextResponse.json({ success: false, error: 'ENGINE_REQUIRED', message: 'This test is being upgraded and will be available shortly.' }, { status: 409 });
+      }
     }
 
     // Availability Window Verification

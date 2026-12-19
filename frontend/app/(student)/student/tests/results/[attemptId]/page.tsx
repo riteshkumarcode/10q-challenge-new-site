@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import type { AttemptScorecardDTO } from '@/lib/db/test-evaluation';
+import { ReportV2 } from '@/components/student/cbt/ReportV2';
 
 interface PageProps {
   params: Promise<{ attemptId: string }>;
@@ -39,6 +40,8 @@ export default function StudentTestResultPage({ params }: PageProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isInProgress, setIsInProgress] = useState(false);
+  const [engineV2, setEngineV2] = useState(false);
+  const [hiddenReason, setHiddenReason] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'overview' | 'subjects' | 'chapters' | 'questions'>('overview');
 
   useEffect(() => {
@@ -57,6 +60,10 @@ export default function StudentTestResultPage({ params }: PageProps) {
           if (res.status === 401) {
             throw new Error('Authentication required. Please log in to view examination results.');
           }
+          if (res.status === 403 && json.code === 'RESULT_HIDDEN') {
+            if (isMounted) setHiddenReason(json.error || 'Results for this test are not released yet.');
+            return;
+          }
           if (res.status === 403) {
             throw new Error('Access forbidden: this examination attempt belongs to another candidate.');
           }
@@ -70,7 +77,9 @@ export default function StudentTestResultPage({ params }: PageProps) {
           throw new Error(json.error || `Failed to retrieve test scorecard (HTTP ${res.status}).`);
         }
 
-        if (json.success && json.data) {
+        if (json.success && json.engineVersion === 2) {
+          if (isMounted) setEngineV2(true);
+        } else if (json.success && json.data) {
           if (isMounted) {
             setScorecard(json.data);
           }
@@ -96,6 +105,20 @@ export default function StudentTestResultPage({ params }: PageProps) {
       isMounted = false;
     };
   }, [attemptId]);
+
+  if (engineV2) return <ReportV2 attemptId={attemptId} />;
+  if (hiddenReason) {
+    return (
+      <div className="max-w-2xl mx-auto py-12 px-4">
+        <div className="bg-white rounded-3xl border border-[#E7E3F5] p-10 text-center shadow-xs space-y-4">
+          <Lock className="w-8 h-8 mx-auto text-[#5034EB]" />
+          <h1 className="font-extrabold text-lg text-[#17152A]">Your test was submitted</h1>
+          <p className="text-sm text-[#6E6990]">{hiddenReason}</p>
+          <Link href="/student/tests" className="inline-block rounded-xl bg-[#5034EB] px-5 py-2.5 text-sm font-bold text-white">Back to my tests</Link>
+        </div>
+      </div>
+    );
+  }
 
   // Loading State
   if (isLoading) {

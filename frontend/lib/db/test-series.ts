@@ -1086,7 +1086,7 @@ export function getQuestionsForTestPaper(
       const item: SanitizedQuestion = {
         id: q.id,
         questionNumber: idx + 1,
-        questionType: q.questionType,
+        questionType: q.questionType as 'objective' | 'numerical', // previous engine: multiple-correct never reaches it (start guard)
         subjectId: q.subjectId,
         subjectName: sName,
         chapterId: q.chapterId,

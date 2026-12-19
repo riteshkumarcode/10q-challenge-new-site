@@ -35,6 +35,7 @@ import {
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { MathText } from '@/components/student/MathText';
 import { apiClient } from '@/lib/apiClient';
+import { CbtV2 } from '@/components/student/cbt/CbtV2';
 
 export type QuestionPaletteState =
   | 'not_visited'
@@ -106,7 +107,23 @@ interface AttemptSessionPageProps {
   params: Promise<{ attemptId: string }>;
 }
 
-export default function AttemptSessionPage({ params }: AttemptSessionPageProps) {
+/** Picks the CBT for the attempt's engine: v2 (Test Series platform) or the previous engine (below). */
+export default function AttemptSessionPage(props: AttemptSessionPageProps) {
+  const { attemptId } = use(props.params);
+  const [engine, setEngine] = useState<1 | 2 | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/student/tests/attempts/${encodeURIComponent(attemptId)}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((j) => { if (live) setEngine(j?.data?.engineVersion === 2 ? 2 : 1); })
+      .catch(() => { if (live) setEngine(1); });
+    return () => { live = false; };
+  }, [attemptId]);
+  if (engine === null) return <div className="p-10 text-center text-sm text-slate-500" role="status">Loading your test…</div>;
+  return engine === 2 ? <CbtV2 attemptId={attemptId} /> : <LegacyAttemptSessionPage {...props} />;
+}
+
+function LegacyAttemptSessionPage({ params }: AttemptSessionPageProps) {
   const router = useRouter();
   const resolvedParams = use(params);
   const attemptId = resolvedParams.attemptId;

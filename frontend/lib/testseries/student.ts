@@ -75,7 +75,7 @@ export function studentTestsForSeries(seriesId: number, studentId: number) {
         startsAt: t.availability?.startsAt || null, endsAt: t.availability?.endsAt || null,
         attemptLimit: t.attemptLimit, attemptsUsed: at.filter((a) => a.status !== 'IN_PROGRESS').length,
         state, activeAttemptId: live?.id ?? null, lastCompletedAttemptId: last?.id ?? null,
-        lastScore: last?.result ? { score: last.result.finalScore, maxMarks: last.result.maximumMarks } : null,
+        lastScore: last?.result && visibilityFor(last, false).result ? { score: last.result.finalScore, maxMarks: last.result.maximumMarks } : null,
       };
     });
 }

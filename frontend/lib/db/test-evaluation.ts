@@ -214,7 +214,7 @@ export function evaluateTestAttempt(
 
     questionDetails.push({
       questionId: q.id,
-      questionType: q.questionType,
+      questionType: q.questionType as 'objective' | 'numerical', // previous engine: multiple-correct never reaches it (start guard)
       studentResponse: {
         selectedOption: resp?.selectedOption || null,
         numericalValue: resp?.numericalValue || null,
@@ -458,7 +458,7 @@ export function buildAttemptScorecard(attempt: TestAttemptRecord): AttemptScorec
         : evaluateObjectiveQuestion(q, resp, markingScheme);
       evalDetailsMap.set(q.id, {
         questionId: q.id,
-        questionType: q.questionType,
+        questionType: q.questionType as 'objective' | 'numerical', // previous engine: multiple-correct never reaches it (start guard)
         studentResponse: {
           selectedOption: resp?.selectedOption || null,
           numericalValue: resp?.numericalValue || null,
@@ -622,7 +622,7 @@ export function buildAttemptScorecard(attempt: TestAttemptRecord): AttemptScorec
     questionsReview.push({
       questionNumber: idx + 1,
       questionId: q.id,
-      questionType: q.questionType,
+      questionType: q.questionType as 'objective' | 'numerical', // previous engine: multiple-correct never reaches it (start guard)
       subjectName: sName,
       chapterName: chName,
       studentSelectedOption: evalDetail?.studentResponse?.selectedOption || null,

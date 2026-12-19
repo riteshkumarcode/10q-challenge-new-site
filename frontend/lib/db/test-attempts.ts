@@ -458,7 +458,7 @@ export async function createTestAttempt(input: CreateAttemptInput): Promise<{
             questionSnapshots[String(q.id)] = {
               id: q.id,
               questionNumber: idx + 1,
-              questionType: q.questionType,
+              questionType: q.questionType as 'objective' | 'numerical', // previous engine: multiple-correct never reaches it (start guard)
               subjectId: q.subjectId,
               subjectName: sMap.get(Number(q.subjectId)) || `Subject #${q.subjectId}`,
               chapterId: q.chapterId,
@@ -636,7 +636,7 @@ export async function saveStudentAnswer(
             status: 404,
           };
         }
-        actualType = masterQuestion.questionType;
+        actualType = masterQuestion.questionType as 'objective' | 'numerical';
       }
       let cleanOption: 'A' | 'B' | 'C' | 'D' | null = null;
       let cleanNumerical: string | null = null;

@@ -7,7 +7,8 @@ import { readTopicsFromDb } from './topics';
 import { readJsonArrayUnion } from './dependency-scan';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
 
-export type QuestionType = 'objective' | 'numerical';
+/** 'multiple' = one or more correct options (Test Series platform engine only). */
+export type QuestionType = 'objective' | 'numerical' | 'multiple';
 export type DifficultyLevel = 'Low' | 'Medium' | 'High';
 export type CorrectOption = 'A' | 'B' | 'C' | 'D';
 
@@ -33,6 +34,10 @@ export interface QuestionRecord {
   optionC?: string;
   optionD?: string;
   correctOption?: CorrectOption;
+  /** Multiple-correct questions: every correct option (sorted, unique). */
+  correctOptions?: CorrectOption[];
+  /** Optional video solution link (https), shown with solutions when released. */
+  videoSolutionUrl?: string;
   // Numerical answer range
   rangeFrom?: number | string;
   rangeTo?: number | string;
@@ -467,6 +472,19 @@ export function getQuestionById(id: number): QuestionRecord | null {
   return all.find((q) => Number(q.id) === numId) || null;
 }
 
+/** Unique, sorted A-D list with at least one entry, or null. */
+export function normCorrectOptions(v: unknown): CorrectOption[] | null {
+  if (!Array.isArray(v)) return null;
+  const out = [...new Set(v.map((x) => String(x).trim().toUpperCase()))].filter((x) => ['A', 'B', 'C', 'D'].includes(x)).sort() as CorrectOption[];
+  return out.length && out.length === new Set(v.map((x) => String(x).trim().toUpperCase())).size ? out : null;
+}
+
+/** https links only (a video solution URL is a link, never embedded HTML). */
+export function normVideoUrl(v: unknown): string | null {
+  const s = String(v ?? '').trim();
+  return /^https:\/\/[A-Za-z0-9.-]+(\/[^\s"'<>]*)?$/.test(s) && s.length <= 500 ? s : null;
+}
+
 // Create new question with full academic hierarchy validation & concurrency protection
 export interface QuestionInput {
   questionType: QuestionType;
@@ -484,6 +502,8 @@ export interface QuestionInput {
   optionC?: string;
   optionD?: string;
   correctOption?: CorrectOption;
+  correctOptions?: unknown;
+  videoSolutionUrl?: string;
   rangeFrom?: number | string;
   rangeTo?: number | string;
   tolerance?: number | string;
@@ -521,7 +541,7 @@ export function buildValidatedQuestion(
     return { success: false, error: 'Test Series is required: select the test series this question belongs to.' };
   }
   const questionType = data.questionType;
-  if (questionType !== 'objective' && questionType !== 'numerical') {
+  if (questionType !== 'objective' && questionType !== 'numerical' && questionType !== 'multiple') {
     return { success: false, error: 'Question Type must be either "objective" or "numerical".' };
   }
 
@@ -609,6 +629,10 @@ export function buildValidatedQuestion(
   }
   const difficulty: DifficultyLevel = difficultyMatch || 'Medium';
 
+  if (String(data.videoSolutionUrl ?? '').trim() && !normVideoUrl(data.videoSolutionUrl)) {
+    return { success: false, error: 'Video solution link must be an https:// URL.' };
+  }
+
   // 6. Type-specific validation
   if (questionType === 'objective') {
     const optionA = String(data.optionA || '').trim();
@@ -624,6 +648,12 @@ export function buildValidatedQuestion(
     if (!['A', 'B', 'C', 'D'].includes(correctOption)) {
       return { success: false, error: 'Exactly one valid correct answer option (A, B, C, or D) must be selected.' };
     }
+  } else if (questionType === 'multiple') {
+    if (![data.optionA, data.optionB, data.optionC, data.optionD].every((o) => String(o || '').trim())) {
+      return { success: false, error: 'All 4 options (Option A, B, C, D) are required for multiple-correct questions.' };
+    }
+    const co = normCorrectOptions(data.correctOptions);
+    if (!co) return { success: false, error: 'Select at least one correct option (A, B, C or D) for a multiple-correct question.' };
   } else if (questionType === 'numerical') {
     if (data.rangeFrom === undefined || data.rangeFrom === null || String(data.rangeFrom).trim() === '') {
       return { success: false, error: 'Range From value is required for numerical questions.' };
@@ -659,7 +689,9 @@ export function buildValidatedQuestion(
     optionB: data.optionB ? sanitizeHtml(data.optionB) : undefined,
     optionC: data.optionC ? sanitizeHtml(data.optionC) : undefined,
     optionD: data.optionD ? sanitizeHtml(data.optionD) : undefined,
-    correctOption: data.correctOption ? (String(data.correctOption).toUpperCase() as CorrectOption) : undefined,
+    correctOption: questionType === 'objective' && data.correctOption ? (String(data.correctOption).toUpperCase() as CorrectOption) : undefined,
+    ...(questionType === 'multiple' ? { correctOptions: normCorrectOptions(data.correctOptions)! } : {}),
+    ...(normVideoUrl(data.videoSolutionUrl) ? { videoSolutionUrl: normVideoUrl(data.videoSolutionUrl)! } : {}),
     rangeFrom: data.rangeFrom !== undefined ? String(data.rangeFrom).trim() : undefined,
     rangeTo: data.rangeTo !== undefined ? String(data.rangeTo).trim() : undefined,
     tolerance: data.tolerance !== undefined ? String(data.tolerance).trim() : undefined,
@@ -831,6 +863,9 @@ export async function updateQuestion(
         }
       }
 
+      if (String((data as any).videoSolutionUrl ?? '').trim() && !normVideoUrl((data as any).videoSolutionUrl)) {
+        return { success: false, error: 'Video solution link must be an https:// URL.' };
+      }
       // Type-specific update validation
       if (existing.questionType === 'objective') {
         const optA = data.optionA !== undefined ? String(data.optionA).trim() : existing.optionA;
@@ -844,6 +879,12 @@ export async function updateQuestion(
         }
         if (!['A', 'B', 'C', 'D'].includes(correct || '')) {
           return { success: false, error: 'Exactly one valid correct answer option (A, B, C, or D) must be selected.' };
+        }
+      } else if (existing.questionType === 'multiple') {
+        const opts = ['A', 'B', 'C', 'D'].map((k) => ((data as any)[`option${k}`] !== undefined ? String((data as any)[`option${k}`]).trim() : String((existing as any)[`option${k}`] || '')));
+        if (!opts.every(Boolean)) return { success: false, error: 'All 4 options (Option A, B, C, D) are required.' };
+        if ((data as any).correctOptions !== undefined && !normCorrectOptions((data as any).correctOptions)) {
+          return { success: false, error: 'Select at least one correct option (A, B, C or D).' };
         }
       } else if (existing.questionType === 'numerical') {
         const rFrom = data.rangeFrom !== undefined ? data.rangeFrom : existing.rangeFrom;
@@ -876,7 +917,9 @@ export async function updateQuestion(
         optionB: data.optionB !== undefined ? sanitizeHtml(data.optionB) : existing.optionB,
         optionC: data.optionC !== undefined ? sanitizeHtml(data.optionC) : existing.optionC,
         optionD: data.optionD !== undefined ? sanitizeHtml(data.optionD) : existing.optionD,
-        correctOption: data.correctOption !== undefined ? (String(data.correctOption).toUpperCase() as CorrectOption) : existing.correctOption,
+        correctOption: existing.questionType === 'multiple' ? undefined : data.correctOption !== undefined ? (String(data.correctOption).toUpperCase() as CorrectOption) : existing.correctOption,
+        ...(existing.questionType === 'multiple' ? { correctOptions: (data as any).correctOptions !== undefined ? normCorrectOptions((data as any).correctOptions)! : existing.correctOptions } : {}),
+        ...((data as any).videoSolutionUrl !== undefined ? { videoSolutionUrl: normVideoUrl((data as any).videoSolutionUrl) || undefined } : {}),
         rangeFrom: data.rangeFrom !== undefined ? String(data.rangeFrom).trim() : existing.rangeFrom,
         rangeTo: data.rangeTo !== undefined ? String(data.rangeTo).trim() : existing.rangeTo,
         tolerance: data.tolerance !== undefined ? String(data.tolerance).trim() : existing.tolerance,

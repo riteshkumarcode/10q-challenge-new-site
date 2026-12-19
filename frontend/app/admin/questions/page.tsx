@@ -36,7 +36,9 @@ import { DraftStatusBar } from '@/components/admin/drafts/DraftStatusBar';
 
 interface Question {
   id: number;
-  questionType: 'objective' | 'numerical';
+  questionType: 'objective' | 'numerical' | 'multiple';
+  correctOptions?: string[];
+  videoSolutionUrl?: string;
   // The ONE test series this question belongs to (authoritative link).
   testSeriesId?: number;
   testSeriesTitle?: string;
@@ -158,7 +160,7 @@ export default function AdminQuestionsPage() {
   const [subjectFilter, setSubjectFilter] = useState<string>('ALL');
   const [chapterFilter, setChapterFilter] = useState<string>('ALL');
   const [topicFilter, setTopicFilter] = useState<string>('ALL');
-  const [typeFilter, setTypeFilter] = useState<'ALL' | 'objective' | 'numerical'>('ALL');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'objective' | 'numerical' | 'multiple'>('ALL');
   const [difficultyFilter, setDifficultyFilter] = useState<'ALL' | 'Low' | 'Medium' | 'High'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
 
@@ -166,7 +168,9 @@ export default function AdminQuestionsPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const [formData, setFormData] = useState({
-    questionType: 'objective' as 'objective' | 'numerical',
+    questionType: 'objective' as 'objective' | 'numerical' | 'multiple',
+    correctOptions: [] as string[],
+    videoSolutionUrl: '',
     testSeriesId: '',
     subjectId: '',
     chapterId: '',
@@ -429,6 +433,8 @@ export default function AdminQuestionsPage() {
       optionC: '',
       optionD: '',
       correctOption: 'A',
+      correctOptions: [],
+      videoSolutionUrl: '',
       rangeFrom: '',
       rangeTo: '',
       tolerance: '0.05',
@@ -459,6 +465,8 @@ export default function AdminQuestionsPage() {
       optionC: q.optionC || '',
       optionD: q.optionD || '',
       correctOption: q.correctOption || 'A',
+      correctOptions: q.correctOptions || [],
+      videoSolutionUrl: q.videoSolutionUrl || '',
       rangeFrom: q.rangeFrom !== undefined ? String(q.rangeFrom) : '',
       rangeTo: q.rangeTo !== undefined ? String(q.rangeTo) : '',
       tolerance: q.tolerance !== undefined ? String(q.tolerance) : '0.05',
@@ -501,7 +509,11 @@ export default function AdminQuestionsPage() {
       return;
     }
 
-    if (formData.questionType === 'objective') {
+    if (formData.questionType === 'objective' || formData.questionType === 'multiple') {
+      if (formData.questionType === 'multiple' && formData.correctOptions.length === 0) {
+        setFormError('Select at least one correct option for a multiple-correct question.');
+        return;
+      }
       if (!formData.optionA.trim() || !formData.optionB.trim() || !formData.optionC.trim() || !formData.optionD.trim()) {
         setFormError('All 4 options (Option A, B, C, D) are required for objective questions.');
         return;
@@ -543,12 +555,14 @@ export default function AdminQuestionsPage() {
         isActive: Boolean(formData.isActive),
       };
 
-      if (formData.questionType === 'objective') {
+      payload.videoSolutionUrl = formData.videoSolutionUrl.trim();
+      if (formData.questionType === 'objective' || formData.questionType === 'multiple') {
         payload.optionA = formData.optionA.trim();
         payload.optionB = formData.optionB.trim();
         payload.optionC = formData.optionC.trim();
         payload.optionD = formData.optionD.trim();
-        payload.correctOption = formData.correctOption;
+        if (formData.questionType === 'multiple') payload.correctOptions = [...formData.correctOptions].sort();
+        else payload.correctOption = formData.correctOption;
       } else {
         payload.rangeFrom = formData.rangeFrom.trim();
         payload.rangeTo = formData.rangeTo.trim();
@@ -766,6 +780,7 @@ export default function AdminQuestionsPage() {
               <option value="ALL">All Question Types</option>
               <option value="objective">Objective MCQ</option>
               <option value="numerical">Numerical NVT</option>
+              <option value="multiple">Multiple Correct</option>
             </select>
 
             <select
@@ -956,7 +971,7 @@ export default function AdminQuestionsPage() {
                         : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     }`}
                   >
-                    {q.questionType === 'objective' ? 'MCQ Single Correct' : 'Numerical (NVT)'}
+                    {q.questionType === 'objective' ? 'MCQ Single Correct' : q.questionType === 'multiple' ? `Multiple Correct (${(q.correctOptions || []).join(', ')})` : 'Numerical (NVT)'}
                   </span>
 
                   <span
@@ -1146,7 +1161,7 @@ export default function AdminQuestionsPage() {
               )}
 
               {/* Type Switcher */}
-              <div className="grid grid-cols-2 gap-3 p-1.5 rounded-xl bg-slate-100 border border-slate-200">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-1.5 rounded-xl bg-slate-100 border border-slate-200">
                 <button
                   type="button"
                   onClick={() => setFormData({ ...formData, questionType: 'objective' })}
@@ -1171,6 +1186,21 @@ export default function AdminQuestionsPage() {
                 >
                   <Calculator className="w-4 h-4" />
                   <span>Numerical Value Type (NVT)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!!editingQuestion && editingQuestion.questionType !== 'multiple'}
+                  title={editingQuestion && editingQuestion.questionType !== 'multiple' ? 'The type of an existing question cannot be changed' : undefined}
+                  onClick={() => setFormData({ ...formData, questionType: 'multiple' })}
+                  className={`py-2 px-3 rounded-lg text-xs font-extrabold flex items-center justify-center gap-2 transition-all cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${
+                    formData.questionType === 'multiple'
+                      ? 'bg-white text-violet-800 shadow-xs border border-violet-200'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Multiple Correct (Test Series engine)</span>
                 </button>
               </div>
 
@@ -1384,21 +1414,21 @@ export default function AdminQuestionsPage() {
               </div>
 
               {/* Type-Specific Options Editor */}
-              {formData.questionType === 'objective' ? (
-                /* Objective 4-Option MCQ with Correct Selector */
+              {formData.questionType !== 'numerical' ? (
+                /* Objective 4-Option MCQ with Correct Selector (multiple: several correct options) */
                 <div className="space-y-3 p-4 rounded-xl border border-slate-200 bg-slate-50/50">
                   <div className="flex items-center justify-between">
                     <label className="block text-xs font-extrabold text-slate-900">
                       Answer Options (A, B, C, D) &amp; Answer Key
                     </label>
                     <span className="text-[11px] text-slate-500 font-semibold">
-                      Mark the radio button next to the single correct option
+                      {formData.questionType === 'multiple' ? 'Tick every correct option' : 'Mark the radio button next to the single correct option'}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {(['A', 'B', 'C', 'D'] as const).map((optKey) => {
-                      const isSelected = formData.correctOption === optKey;
+                      const isSelected = formData.questionType === 'multiple' ? formData.correctOptions.includes(optKey) : formData.correctOption === optKey;
                       const val = formData[`option${optKey}` as 'optionA' | 'optionB' | 'optionC' | 'optionD'];
                       return (
                         <div
@@ -1412,10 +1442,12 @@ export default function AdminQuestionsPage() {
                           <div className="flex items-center justify-between mb-2">
                             <label className="flex items-center gap-2 cursor-pointer">
                               <input
-                                type="radio"
+                                type={formData.questionType === 'multiple' ? 'checkbox' : 'radio'}
                                 name="correctOption"
                                 checked={isSelected}
-                                onChange={() => setFormData({ ...formData, correctOption: optKey })}
+                                onChange={() => formData.questionType === 'multiple'
+                                  ? setFormData({ ...formData, correctOptions: isSelected ? formData.correctOptions.filter((x) => x !== optKey) : [...formData.correctOptions, optKey] })
+                                  : setFormData({ ...formData, correctOption: optKey })}
                                 className="w-4 h-4 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
                               />
                               <span className="font-extrabold text-xs text-slate-800">
@@ -1528,6 +1560,13 @@ export default function AdminQuestionsPage() {
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* Video solution link (optional, https only) */}
+              <div className="space-y-1">
+                <label htmlFor="question-video-solution" className="block text-xs font-bold text-slate-900">Video solution link <span className="text-slate-400 font-normal">(Optional, https)</span></label>
+                <input id="question-video-solution" type="url" inputMode="url" value={formData.videoSolutionUrl} onChange={(e) => setFormData({ ...formData, videoSolutionUrl: e.target.value })} placeholder="https://…" className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-600" />
+                <p className="text-[11px] text-slate-500">Shown to students with the solutions when the test releases them.</p>
               </div>
 
               {/* Status Toggle */}
