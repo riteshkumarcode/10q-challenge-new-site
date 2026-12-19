@@ -89,7 +89,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
           courseId, courseTitle: course?.title ?? null, showOnPublicSite: isShownOnPublicSite(series),
           courses: courseIds.map((c) => ({ id: c, title: allCourses.find((x) => Number(x.id) === c)?.title ?? `Course #${c}` })),
           independentSale: independentSaleEnabled(sold),
-          purchasable: isStandalonePurchasable(series), price: independentSaleEnabled(sold) ? Number(series.price) || 0 : null,
+          purchasable: isStandalonePurchasable(sold), price: independentSaleEnabled(sold) ? Number(series.price) || 0 : null,
         },
         summary: {
           studentsWithAccess: withAccess.size,

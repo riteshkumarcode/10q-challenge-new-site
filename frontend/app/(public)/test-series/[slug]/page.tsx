@@ -5,6 +5,11 @@ import { CheckCircle2, Clock, FileText, Award, Target, CalendarDays, ArrowRight 
 import LegacyTestSeriesCard from '@/src/components/LegacyTestSeriesCard';
 import BuyTestSeriesButton from '@/components/test-series/BuyTestSeriesButton';
 import { getPublicTestSeries, listPublicTestSeries, absoluteUrl, formatINR, SITE_NAME } from '@/lib/site/public-data';
+import { publishedContent } from '@/lib/testseries/pages';
+import { SeriesPageBlocks } from '@/components/test-series/SeriesPageBlocks';
+
+// Published Detail Page Editor content (null = never published: the page renders exactly as before).
+const pageFor = (id: number) => { try { return publishedContent(id); } catch { return null; } };
 
 export const dynamic = 'force-dynamic';
 
@@ -14,12 +19,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const t = getPublicTestSeries(slug);
   if (!t) return { title: 'Test series not found', robots: { index: false } };
-  const description = t.description || `${t.title}: exam-pattern mock test${t.examTag ? ` for ${t.examTag}` : ''}.`;
+  const pg = pageFor(t.id);
+  // Only SEO fields an administrator filled in and published replace the defaults.
+  const description = pg?.seo.description || t.description || `${t.title}: exam-pattern mock test${t.examTag ? ` for ${t.examTag}` : ''}.`;
+  const title = pg?.seo.title || t.title;
+  const canonical = pg?.seo.canonical || `/test-series/${t.slug}`;
   return {
-    title: { absolute: `${t.title} | ${SITE_NAME}` },
+    title: { absolute: `${title} | ${SITE_NAME}` },
     description,
-    alternates: { canonical: `/test-series/${t.slug}` },
-    openGraph: { url: absoluteUrl(`/test-series/${t.slug}`), title: t.title, description },
+    alternates: { canonical },
+    openGraph: { url: absoluteUrl(`/test-series/${t.slug}`), title, description, ...(pg?.seo.ogImage ? { images: [pg.seo.ogImage] } : {}) },
   };
 }
 
@@ -30,6 +39,10 @@ export default async function TestSeriesDetailPage({ params }: Props) {
   const t = getPublicTestSeries(slug);
   if (!t) notFound();
   if (t.slug !== slug) permanentRedirect(`/test-series/${t.slug}`);
+  const pg = pageFor(t.id);
+  const heroTitle = pg?.title || t.title;
+  const heroText = pg?.shortDescription || t.description;
+  const examLabel = pg?.examName || t.examTag;
   const related = listPublicTestSeries(t.examTag ? { exam: t.examTag } : undefined).filter((x) => x.id !== t.id).slice(0, 2);
 
   const metrics = [
@@ -56,10 +69,10 @@ export default async function TestSeriesDetailPage({ params }: Props) {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
             <div className="lg:col-span-7 space-y-6">
               <span className="inline-block bg-amber-400 text-slate-950 font-black text-xs px-3.5 py-1 rounded-full uppercase tracking-wider shadow-sm">
-                {t.examTag ? `${t.examTag} CBT Test Series` : 'CBT Test Series'}
+                {examLabel ? `${examLabel} CBT Test Series` : 'CBT Test Series'}{pg?.patternYear ? ` · ${pg.patternYear}` : ''}
               </span>
-              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white leading-tight tracking-tight">{t.title}</h1>
-              {t.description && <p className="text-slate-200 text-base sm:text-lg leading-relaxed">{t.description}</p>}
+              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white leading-tight tracking-tight">{heroTitle}</h1>
+              {heroText && <p className="text-slate-200 text-base sm:text-lg leading-relaxed">{heroText}</p>}
               {metrics.length > 0 && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5 pt-2">
                   {metrics.map((m) => (
@@ -116,6 +129,7 @@ export default async function TestSeriesDetailPage({ params }: Props) {
                   <>
                     <div className="flex flex-wrap items-baseline gap-3">
                       {t.price != null && <span className="text-3xl sm:text-4xl font-black text-slate-900">{formatINR(t.price)}</span>}
+                      {t.price != null && pg?.originalPrice != null && pg.originalPrice > Number(t.price) && <span className="text-lg font-bold text-slate-400 line-through">{formatINR(pg.originalPrice)}</span>}
                     </div>
                     <p className="text-sm text-slate-600">One-time purchase. After payment is verified, the test unlocks in your student dashboard.</p>
                     {t.purchasable ? (
@@ -153,6 +167,13 @@ export default async function TestSeriesDetailPage({ params }: Props) {
             </ul>
           </div>
         </section>
+      )}
+
+      {pg && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14">
+          {pg.bannerImage && <img src={pg.bannerImage} alt="" className="mb-8 w-full max-h-80 rounded-3xl border border-slate-200 object-cover" />}
+          <SeriesPageBlocks c={pg} />
+        </div>
       )}
 
       {related.length > 0 && (
