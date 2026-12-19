@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { saveStudentAnswer } from '@/lib/db/test-attempts';
+import { saveStudentAnswer, getAttemptById } from '@/lib/db/test-attempts';
+import { isV2, saveAnswerV2 } from '@/lib/testseries/engine';
 import { requireAuth } from '@/lib/auth/serverAuth';
 
 export const dynamic = 'force-dynamic';
@@ -40,6 +41,14 @@ export async function POST(
         { success: false, error: 'Question ID is required.' },
         { status: 400 }
       );
+    }
+
+    // Engine v2 attempts: sections, locks and bonus rules are enforced by lib/testseries/engine.ts.
+    const existing = getAttemptById(attemptId);
+    if (existing && isV2(existing)) {
+      const r = await saveAnswerV2({ studentId: auth.user.id, sessionId: req.headers.get('x-exam-session') || (typeof body.sessionId === 'string' ? body.sessionId : null) }, attemptId, { questionId: Number(questionId), selectedOption, selectedOptions: body.selectedOptions, numericalValue, isMarkedForReview });
+      if (!r.ok) return NextResponse.json({ success: false, error: r.error, code: r.code, state: (r as any).state ?? null }, { status: r.status });
+      return NextResponse.json({ success: true, attemptId, response: { questionId: r.value.questionId, version: r.value.version }, state: r.value.state });
     }
 
     // 2. Authoritative save execution with concurrency locking & validations

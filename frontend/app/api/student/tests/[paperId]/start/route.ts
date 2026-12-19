@@ -4,6 +4,8 @@ import { createTestAttempt, getAttemptsForStudent, getActiveAttemptForStudent } 
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { hasPermission } from '@/lib/auth/permissions';
 import { decideTestStartAccess } from '@/lib/commerce/products';
+import { resolveTestForStart } from '@/lib/testseries/student';
+import { startAttemptV2 } from '@/lib/testseries/engine';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +29,35 @@ export async function POST(
       );
     }
 
-    // 1. Authoritative existence & publication check
+    // 0. Test Series platform: individual tests (migrated tests share the series id) run on engine v2.
+    const resolved = resolveTestForStart(paperId);
+    if (resolved.kind === 'error') {
+      const live = getActiveAttemptForStudent(auth.user.id, paperId);
+      if (!live) return NextResponse.json({ success: false, error: resolved.code, message: resolved.message }, { status: resolved.status });
+      return NextResponse.json({ success: true, attemptId: live.id, isExisting: true, destination: `/student/tests/session/${live.id}` });
+    }
+    if (resolved.kind === 'v2') {
+      const { test, series } = resolved;
+      // Access is decided on the series (the commercial unit); bundles are attached by decideForUser.
+      const access = await decideTestStartAccess(auth.user as any, series, hasPermission((auth.user as any).adminRole, 'TEST_SERIES', 'update'));
+      const resumable = !access.allowed && !!getActiveAttemptForStudent(auth.user.id, paperId);
+      if (!access.allowed && !resumable) {
+        if (access.code === 'COURSE_ENROLMENT_REQUIRED') return NextResponse.json({ success: false, error: 'COURSE_ENROLMENT_REQUIRED', message: 'This test series is included in a course. Enrol in the course to start an attempt.', courseId: access.courseId }, { status: 403 });
+        if (access.code === 'NOT_AVAILABLE' || access.code === 'NOT_PUBLISHED') return NextResponse.json({ success: false, error: 'NOT_AVAILABLE', message: 'This test series is not available.' }, { status: 403 });
+        return NextResponse.json({ success: false, error: 'PURCHASE_REQUIRED', message: 'This is a paid test series. Purchase it to start an attempt.', price: access.price, productKey: access.productKey }, { status: 402 });
+      }
+      const started = await startAttemptV2({
+        studentId: auth.user.id, studentName: auth.user.fullName, studentEmail: auth.user.email, studentUuid: auth.user.publicId ?? null,
+        test, series: { id: series.id, title: series.title, examTag: series.examTag || '', targetYear: series.targetYear || new Date().getFullYear() },
+      });
+      if (!started.ok) return NextResponse.json({ success: false, error: started.code, message: started.error }, { status: started.status });
+      const at = started.value.attempt;
+      return NextResponse.json({ success: true, attemptId: at.id, engineVersion: 2, isExisting: started.value.isExisting, destination: `/student/tests/session/${at.id}`,
+        attempt: { id: at.id, paperId: at.paperId, paperTitle: at.paperTitle, examTag: at.examTag, durationMinutes: at.durationMinutes, totalQuestions: at.totalQuestions, totalMarks: at.totalMarks, startedAt: at.startedAt, expiresAt: at.expiresAt, status: at.status } },
+        { status: started.value.isExisting ? 200 : 201 });
+    }
+
+    // 1. Authoritative existence & publication check (previous engine: series not migrated yet)
     const paper = getTestSeriesById(paperId);
     if (!paper) {
       return NextResponse.json(

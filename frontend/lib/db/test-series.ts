@@ -700,13 +700,18 @@ export async function createTestSeries(
       const metrics = calculateTestPaperMetrics(deduplicatedQuestionIds, data.markingScheme);
 
       const all = readTestSeriesFromDb();
-      const newId = all.length > 0 ? Math.max(...all.map((t) => Number(t.id) || 0)) + 1 : 1;
+      // Individual tests share the id space (a migrated test has id = series id; /tests/{id}/start resolves tests first),
+      // so a new series id must also be above every test id.
+      const testIds = readJsonArraySafe<any>('test-papers.json').map((t) => Number(t.id) || 0);
+      const newId = Math.max(0, ...all.map((t) => Number(t.id) || 0), ...testIds) + 1;
       const now = new Date().toISOString();
 
       const newTest: TestSeriesRecord = {
         id: newId,
         title: data.title.trim(),
         examTag: data.examTag?.trim() || 'BITSAT',
+        ...(data.examId ? { examId: Number(data.examId) } : {}),
+        ...(data.patternId ? { patternId: Number(data.patternId) } : {}),
         targetYear: Number(data.targetYear) || 2026,
         description: data.description?.trim() || '',
         durationMinutes,
@@ -761,6 +766,25 @@ export async function updateTestSeries(
   data: Partial<TestSeriesRecord>,
   user = 'Administrator',
   opts: UpdateTestSeriesOptions = {}
+): Promise<{ success: boolean; testSeries?: TestSeriesRecord; error?: string }> {
+  const res = await updateTestSeriesLocked(id, data, user, opts);
+  // Test Series platform: keep an unedited migrated test in step with its series (outside the series lock).
+  if (res.success && res.testSeries) {
+    try {
+      const { syncLegacyTestFromSeries } = await import('../testseries/papers');
+      await syncLegacyTestFromSeries(res.testSeries);
+    } catch (err: any) {
+      console.error('[test-series] legacy test sync failed:', err?.message);
+    }
+  }
+  return res;
+}
+
+async function updateTestSeriesLocked(
+  id: number,
+  data: Partial<TestSeriesRecord>,
+  user: string,
+  opts: UpdateTestSeriesOptions
 ): Promise<{ success: boolean; testSeries?: TestSeriesRecord; error?: string }> {
   return testSeriesMutex.run(async () => {
     let releaseLock: (() => Promise<void>) | null = null;
@@ -838,7 +862,7 @@ export async function updateTestSeries(
 
       // Check if student attempts exist for this paper
       const attempts = getAttemptsForSafetyCheck();
-      const linkedAttempts = attempts.filter((a) => Number(a.paperId) === Number(id));
+      const linkedAttempts = attempts.filter((a: any) => Number(a.paperId) === Number(id) || Number(a.seriesId) === Number(id));
 
       let effectiveVersion = existing.version || 1;
       let effectiveVersions = existing.versions || [];
@@ -913,6 +937,15 @@ export async function updateTestSeries(
   });
 }
 
+/** Non-empty description when the series has platform records (tests / bundles / page) that must keep it. */
+function seriesPlatformHistory(id: number): string | null {
+  const tests = readJsonArraySafe<any>('test-papers.json').filter((t) => Number(t.seriesId) === id).length;
+  const bundles = readJsonArraySafe<any>('test-series-bundles.json').filter((b) => Number(b.seriesId) === id).length;
+  const page = readJsonArraySafe<any>('test-series-pages.json').some((p) => Number(p.seriesId) === id);
+  const parts = [tests ? `${tests} individual test(s)` : "", bundles ? `${bundles} course bundle record(s)` : "", page ? "a detail page" : ""].filter(Boolean);
+  return parts.length ? parts.join(", ") : null;
+}
+
 export async function deleteTestSeries(id: number): Promise<{ success: boolean; error?: string }> {
   return testSeriesMutex.run(async () => {
     let releaseLock: (() => Promise<void>) | null = null;
@@ -933,6 +966,9 @@ export async function deleteTestSeries(id: number): Promise<{ success: boolean; 
         };
       }
 
+      // Test Series platform history: individual tests, course bundles and detail pages keep the series.
+      const history = seriesPlatformHistory(Number(id));
+      if (history) return { success: false, error: `Cannot delete Test Series #${id}: it has ${history}. Archive it instead.` };
       const linked = (all[index].questionIds || []).length;
       if (linked > 0) {
         return {

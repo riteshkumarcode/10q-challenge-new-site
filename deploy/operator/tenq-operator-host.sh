@@ -84,7 +84,7 @@ app_env() {
 
 case "$CMD" in
   help) RUN="--network none";;
-  health|migrations|password-policy|payu-readiness|credential-status|admin-role-remove|owner-create|owner-assign|owner-replace|question-series-migrate|legacy-site-import|academic-upgrade)
+  health|migrations|password-policy|payu-readiness|credential-status|admin-role-remove|owner-create|owner-assign|owner-replace|question-series-migrate|legacy-site-import|academic-upgrade|test-series-upgrade)
     RUN="$(app_env)";;
   init)
     RUN="$(app_env)"

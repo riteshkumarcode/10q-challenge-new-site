@@ -253,7 +253,7 @@ export async function updatePaper(id: number, input: any, expectedVersion: numbe
     const cur = list[i];
     if (cur.status === 'Archived') return { rows: null, result: fail(409, 'Restore the test before editing it.') };
     if (expectedVersion !== null && Number(cur.version) !== Number(expectedVersion)) return { rows: null, result: fail(409, 'This test was changed by someone else. Reload it before saving.', [`current version ${cur.version}`]) };
-    const next: TestPaper = { ...cur, ...value, version: Number(cur.version) + 1, updatedAt: now(), updatedBy: user };
+    const next: TestPaper = { ...cur, ...value, version: Number(cur.version) + 1, updatedAt: now(), updatedBy: user, ...(cur.legacy ? { detached: true } : {}) };
     if (cur.legacy && cur.legacyMarking) next.legacyMarking = cur.legacyMarking; // migrated marking is kept until a scheme is chosen
     if (next.defaultMarkingSchemeId !== null) delete next.legacyMarking;
     const errs = validatePaper(next, false);
@@ -291,7 +291,7 @@ export async function setSectionQuestions(id: number, sectionKey: string, questi
       if (bad.length) return { rows: null, result: fail(400, `Question(s) ${bad.slice(0, 10).join(', ')} have a type this section does not allow (${allowed.join(', ')}).`) };
     }
     const sections = cur.sections.map((s, j) => (j === si ? { ...s, questionIds: ids } : s));
-    const next: TestPaper = { ...cur, sections, version: Number(cur.version) + 1, updatedAt: now(), updatedBy: user };
+    const next: TestPaper = { ...cur, sections, version: Number(cur.version) + 1, updatedAt: now(), updatedBy: user, ...(cur.legacy ? { detached: true } : {}) };
     const out = [...list]; out[i] = next;
     return { rows: { [PAPERS]: out }, result: { ok: true as const, value: next } };
   });
@@ -428,6 +428,32 @@ export function planLegacyPapers(series: TestSeriesRecord[], questions: Question
     create.push(paper);
   }
   return { create, problems };
+}
+
+/**
+ * Migrated tests that were not edited in the Test Builder mirror their series exactly as the previous
+ * engine read it (question list, duration, marking, window, status), and their published snapshot is
+ * refreshed when that changes — so linker edits keep reaching NEW attempts as before. Attempts
+ * already started keep their own snapshot. Called after every successful series write.
+ */
+export async function syncLegacyTestFromSeries(series: TestSeriesRecord): Promise<void> {
+  const cur = getPaper(series.id);
+  if (!cur || !cur.legacy || cur.detached || Number(cur.seriesId) !== Number(series.id)) return;
+  const plan = planLegacyPapers([series], readQuestionsFromDb(), []);
+  const fresh = plan.create[0];
+  if (!fresh) return; // problem (e.g. missing question): keep the last good state, never guess
+  const pick = (p: TestPaper) => JSON.stringify([p.title, p.durationMinutes, p.sections[0]?.questionIds, p.legacyMarking?.positiveMarks, p.legacyMarking?.negativeMarks, p.availability, p.attemptLimit, p.status, p.instructions]);
+  if (pick(fresh) === pick(cur) && (cur.status !== 'Published' || cur.published)) return;
+  await mutateJsonStores<any>([PAPERS], (rows) => {
+    const list = rows[PAPERS] as TestPaper[];
+    const i = list.findIndex((x) => Number(x.id) === Number(series.id));
+    if (i < 0 || !list[i].legacy || list[i].detached) return { rows: null, result: null };
+    const base = list[i];
+    const next: TestPaper = { ...base, title: fresh.title, durationMinutes: fresh.durationMinutes, instructions: fresh.instructions, sections: fresh.sections, legacyMarking: fresh.legacyMarking, availability: fresh.availability, attemptLimit: fresh.attemptLimit, status: fresh.status, version: Number(base.version) + 1, updatedAt: now(), updatedBy: 'series-sync' };
+    if (next.status === 'Published' && next.sections[0].questionIds.length) next.published = buildSnapshot(next, 'series-sync', []);
+    const out = [...list]; out[i] = next;
+    return { rows: { [PAPERS]: out }, result: null };
+  });
 }
 
 /** Snapshot for a migrated Published test, built from the same data the old engine read. */

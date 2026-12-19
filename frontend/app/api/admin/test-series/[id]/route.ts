@@ -4,6 +4,9 @@ import { requireAdmin } from '@/lib/auth/serverAuth';
 import { withAudit } from '@/lib/admin/with-audit';
 import { auditLoaders } from '@/lib/admin/audit-loaders';
 
+import { getCommerceDb } from '@/lib/commerce/db';
+import { testSeriesProductKey } from '@/lib/commerce/product-keys';
+
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -33,6 +36,16 @@ async function DELETE_handler(req: NextRequest, { params }: { params: Promise<{ 
   if (!auth.authenticated || !auth.user) return auth.errorResponse!;
 
   const { id } = await params;
+  // Purchase / grant history keeps the series (checked fail-closed: no delete when it cannot be checked).
+  try {
+    const db = await getCommerceDb();
+    const r = await db.query('SELECT COUNT(*)::int AS n FROM commerce.enrollments WHERE course_id = $1', [testSeriesProductKey(Number(id))]);
+    const n = Number((r.rows as any[])[0]?.n || 0);
+    if (n > 0) return NextResponse.json({ success: false, error: `Cannot delete Test Series #${id}: it has ${n} purchase or access record(s). Archive it instead.` }, { status: 409 });
+  } catch (err) {
+    console.error('[DELETE /api/admin/test-series/[id]] purchase check failed', err);
+    return NextResponse.json({ success: false, error: 'Purchase history could not be checked, so the series was not deleted. Archive it instead or try again.' }, { status: 503 });
+  }
   const result = await deleteTestSeries(Number(id));
   if (!result.success) return NextResponse.json({ success: false, error: result.error }, { status: 400 });
   return NextResponse.json({ success: true, message: 'Test deleted.' });

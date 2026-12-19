@@ -3,6 +3,7 @@ import { hasPermission } from '@/lib/auth/permissions';
 import { getAttemptById, checkAndAutoFinalizeAttempt } from '@/lib/db/test-attempts';
 import { getQuestionsForTestPaper } from '@/lib/db/test-series';
 import { requireAuth } from '@/lib/auth/serverAuth';
+import { clientState, isV2 } from '@/lib/testseries/engine';
 
 export const dynamic = 'force-dynamic';
 
@@ -66,6 +67,25 @@ export async function GET(
         },
         { status: 403 }
       );
+    }
+
+    // 5b. Engine v2: questions in the attempt's own order with section keys; never answer keys.
+    if (isV2(attempt)) {
+      const v2 = (attempt as any).v2;
+      const snaps: Record<string, any> = (attempt.questionSnapshots as any) || {};
+      let n = 0;
+      const questions = v2.snapshot.sections.flatMap((s: any) => (v2.order[s.key] || []).filter((id: number) => snaps[String(id)]).map((id: number) => {
+        const q = snaps[String(id)];
+        const item: any = { id: q.id, questionNumber: ++n, sectionKey: s.key, isBonus: !!s.isBonus, questionType: q.questionType, subjectId: q.subjectId, subjectName: q.subjectName, chapterId: q.chapterId, chapterName: q.chapterName, questionContent: q.questionContent, difficulty: q.difficulty };
+        if (q.questionType !== 'numerical') { item.optionA = q.optionA; item.optionB = q.optionB; item.optionC = q.optionC; item.optionD = q.optionD; }
+        return item;
+      }));
+      return NextResponse.json({
+        success: true, engineVersion: 2, attemptId: attempt.id, paperId: attempt.paperId, paperVersion: attempt.paperVersion || 1, paperTitle: attempt.paperTitle,
+        examTag: attempt.examTag, targetYear: attempt.targetYear, durationMinutes: attempt.durationMinutes, startedAt: attempt.startedAt, expiresAt: attempt.expiresAt,
+        totalQuestions: questions.filter((q: any) => !q.isBonus).length, questions, savedResponses: attempt.responses || {}, visitedQuestionIds: attempt.visitedQuestionIds || [],
+        studentName: attempt.studentName, state: clientState(attempt as any),
+      });
     }
 
     // 6. Retrieve Assigned Questions (Strictly prefer attempt's immutable question snapshot)

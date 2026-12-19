@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isV2 } from '@/lib/testseries/engine';
+import { visibilityFor } from '@/lib/testseries/student';
 import { hasPermission } from '@/lib/auth/permissions';
 import { getAttemptById } from '@/lib/db/test-attempts';
 import { buildAttemptScorecard } from '@/lib/db/test-evaluation';
@@ -60,6 +62,15 @@ export async function GET(
         { success: false, error: 'Authoritative evaluation result not found for this completed attempt.' },
         { status: 500 }
       );
+    }
+
+    // 3b. Release rules (Test Series platform) and engine v2: the full report lives at /report.
+    const staff = auth.user.role === 'ADMIN' && hasPermission((auth.user as any).adminRole, 'TEST_ATTEMPTS', 'read');
+    const vis = visibilityFor(attempt, staff);
+    if (!vis.result) return NextResponse.json({ success: false, error: vis.reason || 'Results are not released yet.', code: 'RESULT_HIDDEN' }, { status: 403 });
+    if (isV2(attempt)) {
+      const r: any = attempt.result;
+      return NextResponse.json({ success: true, engineVersion: 2, reportUrl: `/api/student/tests/attempts/${attempt.id}/report`, data: { attemptId: attempt.id, paperId: attempt.paperId, paperTitle: attempt.paperTitle, finalScore: r.finalScore, maximumMarks: r.maximumMarks, accuracy: r.accuracy, submittedAt: r.submittedAt } });
     }
 
     // 4. Build Authoritative Server-Side Scorecard DTO

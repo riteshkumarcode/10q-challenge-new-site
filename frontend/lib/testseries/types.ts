@@ -189,6 +189,8 @@ export interface TestPaper {
   version: number;
   published: PaperSnapshot | null;
   legacy?: boolean;
+  /** Migrated test edited in the Test Builder: no longer mirrors the series' question list. */
+  detached?: boolean;
   displayOrder?: number;
   createdAt: string;
   updatedAt: string;
