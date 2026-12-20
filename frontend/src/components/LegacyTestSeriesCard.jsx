@@ -22,6 +22,10 @@ export default function LegacyTestSeriesCard({ series, headingLevel = 'h3' }) {
   return (
     <div className="bg-white p-8 rounded-3xl border border-slate-200 hover:border-amber-400 shadow-lg hover:shadow-xl transition-all flex flex-col justify-between h-full">
       <div className="space-y-4">
+        {series.thumbnailUrl ? (
+          // Optional series image (set by an administrator); cards without one render exactly as before.
+          <img src={series.thumbnailUrl} alt="" loading="lazy" className="-mx-2 -mt-2 mb-2 aspect-[16/9] w-[calc(100%+1rem)] rounded-2xl object-cover" />
+        ) : null}
         <span className="text-xs font-bold text-amber-900 uppercase tracking-widest bg-amber-100 px-3 py-1 rounded-full border border-amber-200 inline-block">
           {series.examTag ? `${series.examTag} CBT Test Series` : 'CBT Test Series'}
         </span>

@@ -28,6 +28,14 @@ export default function TestBuilderPage({ params }: { params: Promise<{ id: stri
 
   useEffect(() => { if (t.data) { setForm(JSON.parse(JSON.stringify(t.data))); if (!secKey && t.data.sections?.[0]) setSecKey(t.data.sections[0].key); } }, [t.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const sec = form?.sections?.find((s: any) => s.key === secKey) || null;
+  useEffect(() => { if (new URLSearchParams(window.location.search).get('created')) setFlash({ kind: 'success', text: 'Draft test created from the exam configuration. Add questions to each section, then publish.' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Question bank opens on the section's subject: its subject, else a subject with the same name.
+  useEffect(() => {
+    if (!sec || !subjects.data) return;
+    const byName = (subjects.data as any[]).find((x) => String(x.subjectName || x.name || '').trim().toLowerCase() === String(sec.name || '').trim().toLowerCase());
+    const sid = sec.subjectId ?? byName?.id ?? null;
+    setBank((b: any) => ({ ...b, subjectId: sid ? String(sid) : '', page: 1 }));
+  }, [secKey, subjects.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const editable = form && form.status !== 'Archived';
 
   useEffect(() => {
@@ -46,7 +54,7 @@ export default function TestBuilderPage({ params }: { params: Promise<{ id: stri
   const reload = async () => { await t.reload(); };
   const saveSettings = async () => {
     setBusy(true);
-    const { questions: _q, ...rest } = form;
+    const { questions: _q, exam: _e, series: _s, publishProblems: _p, attempts: _a, ...rest } = form;
     const body = { ...rest, sections: form.sections.map(({ questions: _qs, ...s }: any) => s), expectedVersion: form.version };
     const r = await call('PUT', `/api/admin/ts/tests/${id}`, body);
     setBusy(false);
@@ -72,6 +80,9 @@ export default function TestBuilderPage({ params }: { params: Promise<{ id: stri
     }
   };
   const setF = (k: string, v: unknown) => setForm({ ...form, [k]: v });
+  const exam = form.exam || { category: null, pattern: null };
+  const target = (key: string) => exam.pattern?.sections.find((x: any) => x.key === key)?.questionCount ?? (key === 'BONUS' && exam.pattern?.bonusCount ? exam.pattern.bonusCount : null);
+  const unverifiedWarning = !exam.pattern ? 'This test does not use an exam configuration. ' : exam.pattern.verification !== 'VERIFIED' ? `Note: the ${exam.category?.name || ''} exam configuration (${exam.pattern.name}) has NOT been verified against the official brochure. ` : '';
   const assigned: any[] = sec?.questions || [];
   const currentIds = assigned.map((q) => q.id);
   const move = (i: number, d: number) => { const ids = [...currentIds]; const j = i + d; if (j < 0 || j >= ids.length) return; [ids[i], ids[j]] = [ids[j], ids[i]]; saveSection(secKey, ids); };
@@ -82,8 +93,8 @@ export default function TestBuilderPage({ params }: { params: Promise<{ id: stri
     <div className="space-y-4">
       <TsHeader title={form.title || `Test #${id}`} subtitle={`${TYPES[form.testType] || form.testType} · series ${form.series?.title || form.seriesId} · version ${form.version}${form.patternId ? ` · from pattern v${form.patternVersion}` : ''}`}
         actions={<>
-          <Link className={btnGhost} href={`/admin/test-series/tests?seriesId=${form.seriesId}`}>All tests</Link>
-          {form.status === 'Draft' && <button type="button" className={btnPrimary} onClick={() => act('publish', 'Publish this test? Students with access can start it; the published copy (questions and marking) is frozen.')}>Publish</button>}
+          <Link className={btnGhost} href={`/admin/test-series/series/${form.seriesId}`}>Back to series</Link>
+          {form.status === 'Draft' && <button type="button" className={btnPrimary} onClick={() => act('publish', `${unverifiedWarning}Publish this test? Students with access can start it; the published copy (questions and marking) is frozen.`)}>Publish</button>}
           {form.status === 'Published' && <button type="button" className={btnGhost} onClick={() => act('publish', 'Re-publish with the current working copy? New attempts use the new copy; earlier attempts keep theirs.')}>Re-publish changes</button>}
           {form.status === 'Published' && <button type="button" className={btnGhost} onClick={() => act('unpublish', 'Unpublish? Students can no longer start it; attempts in progress continue.')}>Unpublish</button>}
           <button type="button" className={btnGhost} onClick={() => act('duplicate', '')}>Duplicate</button>
@@ -91,14 +102,21 @@ export default function TestBuilderPage({ params }: { params: Promise<{ id: stri
           {!form.published && !form.legacy && form.attempts === 0 && <button type="button" className={btnDanger} onClick={() => act('delete', '')}>Delete</button>}
         </>} />
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600"><Pill v={form.status} />{form.published && <span>Published copy v{form.published.version}, max marks {form.published.maxMarks}</span>}<span>{form.attempts} attempt(s)</span>{form.legacy && <span className="rounded bg-slate-100 px-2 py-0.5">{form.detached ? 'Migrated test, now edited here' : 'Migrated test: mirrors the series until edited here'}</span>}</div>
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700">
+        <span className="font-bold">{exam.category ? exam.category.name : 'No exam category'}</span>
+        <span className="text-slate-400">·</span>
+        {exam.pattern ? <><span>Built from {exam.pattern.name} v{form.patternVersion ?? exam.pattern.version}</span>{exam.pattern.verification === 'VERIFIED' ? <Pill v="VERIFIED" label="Verified" /> : <Pill v="UNVERIFIED" label="Requires verification" />}</> : <span>Custom sections (no exam configuration)</span>}
+        {form.bonus?.enabled && <span className="text-slate-500">· bonus questions share the main timer{form.bonus.separateTimer ? ' (separate bonus timer is set on this test)' : ''}</span>}
+      </div>
       {node}
       {form.publishProblems?.length > 0 && form.status !== 'Archived' && <Notice kind="warn"><p className="font-semibold">To publish, fix:</p><ul className="list-disc pl-4">{form.publishProblems.slice(0, 10).map((p: string, i: number) => <li key={i}>{p}</li>)}</ul></Notice>}
       <div role="tablist" className="flex gap-1 border-b border-slate-200">
-        {(['questions', 'settings'] as const).map((k) => <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => { setFlash(null); setTab(k); }} className={`-mb-px border-b-2 px-3 py-2 text-xs font-bold ${tab === k ? 'border-[#1455C0] text-[#1455C0]' : 'border-transparent text-slate-500'}`}>{k === 'questions' ? 'Sections & question assignment' : 'Settings'}</button>)}
+        {(['questions', 'settings'] as const).map((k) => <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => { setFlash(null); setTab(k); }} className={`-mb-px border-b-2 px-3 py-2 text-xs font-bold ${tab === k ? 'border-[#1455C0] text-[#1455C0]' : 'border-transparent text-slate-500'}`}>{k === 'questions' ? 'Add questions' : 'Advanced: override exam defaults'}</button>)}
       </div>
 
       {tab === 'settings' && (
         <fieldset disabled={!editable} className={`${card} space-y-4`}>
+          <Notice kind="info">Most tests need no changes here: sections, timing, marking, navigation and bonus rules come from the exam configuration. Change them only when this test must differ{exam.pattern ? '' : ' (this test has no exam configuration)'}. Published tests keep their frozen copy until re-published.</Notice>
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-4">
             <div className="lg:col-span-2"><Field label="Title"><input className={inp} value={form.title} onChange={(e) => setF('title', e.target.value)} /></Field></div>
             <Field label="Type"><select className={inp} value={form.testType} onChange={(e) => setF('testType', e.target.value)}>{Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
@@ -146,7 +164,7 @@ export default function TestBuilderPage({ params }: { params: Promise<{ id: stri
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <div className={`${card} space-y-3`}>
             <div className="flex flex-wrap gap-1" role="tablist" aria-label="Sections">
-              {form.sections.map((s: any) => <button key={s.key} type="button" role="tab" aria-selected={secKey === s.key} onClick={() => setSecKey(s.key)} className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${secKey === s.key ? 'bg-[#172B4D] text-white' : 'bg-slate-100 text-slate-700'}`}>{s.name || s.key} <span className="opacity-70">({s.questionIds.length})</span></button>)}
+              {form.sections.map((s: any) => <button key={s.key} type="button" role="tab" aria-selected={secKey === s.key} onClick={() => setSecKey(s.key)} className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${secKey === s.key ? 'bg-[#172B4D] text-white' : 'bg-slate-100 text-slate-700'}`}>{s.name || s.key} <span className="opacity-70">({s.questionIds.length}{target(s.key) !== null ? ` / ${target(s.key)}` : ''})</span></button>)}
             </div>
             {sec && (
               <>

@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+// Test Series exam categories (simplified admin): pure rules plus the store write, against the REAL
+// module in a throw-away DATA_STORE_DIR (never the repository data).
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = require('assert');
+
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'tenq-ts-categories-'));
+fs.mkdirSync(path.join(ROOT, 'data'), { recursive: true });
+process.env.DATA_STORE_DIR = ROOT;
+process.env.NODE_ENV = 'test';
+require('./lib/ts-require');
+const C = require('../frontend/lib/testseries/categories.ts');
+
+let pass = 0, fail = 0;
+const t = async (name, fn) => { try { await fn(); pass++; console.log(`PASS ${name}`); } catch (e) { fail++; console.log(`FAIL ${name}\n     ${e.message}`); } };
+
+const pattern = (o) => ({ id: 1, name: 'P', version: 1, status: 'Draft', durationMinutes: 180, totalMarks: 390, navigation: { mode: 'FREE' }, sections: [{ key: 'PHY', name: 'Physics', subjectId: null, questionCount: 30, questionTypes: ['objective'] }], bonus: { enabled: true, questionCount: 12, separateTimer: false, unlockRule: 'ALL_MAIN_ANSWERED' }, submission: {}, verification: { status: 'UNVERIFIED' }, ...o });
+
+(async () => {
+  await t('C1 built-in categories: BITSAT, JEE Main, COMEDK in that order, Active, no configuration', () => {
+    const cats = C.listCategories([]);
+    assert.deepStrictEqual(cats.map((c) => [c.key, c.name, c.status, c.defaultPatternId]), [['BITSAT', 'BITSAT', 'Active', null], ['JEE_MAIN', 'JEE Main', 'Active', null], ['COMEDK', 'COMEDK', 'Active', null]]);
+  });
+  await t('C2 tag match is exact after trim/case fold; "JEE" and "BITSAT NEW 2028" are NOT matched', () => {
+    const cats = C.listCategories([]);
+    assert.strictEqual(C.categoryForTag('  bitsat ', cats).key, 'BITSAT');
+    assert.strictEqual(C.categoryForTag('JEE MAIN', cats).key, 'JEE_MAIN');
+    assert.strictEqual(C.categoryForTag('COMEDK', cats).key, 'COMEDK');
+    assert.strictEqual(C.categoryForTag('JEE', cats), null);
+    assert.strictEqual(C.categoryForTag('BITSAT NEW 2028', cats), null);
+    assert.strictEqual(C.categoryForTag('', cats), null);
+    assert.strictEqual(C.categoryForTag(undefined, cats), null);
+  });
+  await t('C3 groupSeries never re-tags: unmatched series are listed as uncategorised', () => {
+    const cats = C.listCategories([]);
+    const { groups, uncategorised } = C.groupSeries([{ id: 1, examTag: 'BITSAT' }, { id: 2, examTag: 'JEE Main' }, { id: 3, examTag: 'COMEDK' }, { id: 4, examTag: 'JEE' }, { id: 5 }], cats);
+    assert.deepStrictEqual([groups.get('BITSAT'), groups.get('JEE_MAIN'), groups.get('COMEDK'), uncategorised], [[1], [2], [3], [4, 5]]);
+  });
+  await t('C4 configuration states: NOT_CONFIGURED, MISSING, ARCHIVED, UNVERIFIED, VERIFIED', () => {
+    const base = C.listCategories([])[0];
+    assert.strictEqual(C.configurationOf(base, []).state, 'NOT_CONFIGURED');
+    assert.strictEqual(C.configurationOf({ ...base, defaultPatternId: 9 }, [pattern()]).state, 'MISSING');
+    assert.strictEqual(C.configurationOf({ ...base, defaultPatternId: 1 }, [pattern({ status: 'Archived' })]).state, 'ARCHIVED');
+    const u = C.configurationOf({ ...base, defaultPatternId: 1 }, [pattern()]);
+    assert.strictEqual(u.state, 'UNVERIFIED');
+    assert.deepStrictEqual(u.pattern.bonus, { enabled: true, questionCount: 12, separateTimer: false, unlockRule: 'ALL_MAIN_ANSWERED' });
+    assert.strictEqual(C.configurationOf({ ...base, defaultPatternId: 1 }, [pattern({ verification: { status: 'VERIFIED' } })]).state, 'VERIFIED');
+  });
+  const ctx = { patterns: [pattern(), pattern({ id: 2, status: 'Archived' })], examIds: new Set([7]) };
+  await t('C5 input validation: key format, duplicate key, tag clash, archived/missing pattern, unknown exam', () => {
+    const all = C.listCategories([]);
+    assert.match(C.normCategoryInput({ key: 'x', name: 'X', examTags: ['X'] }, null, all, ctx).error, /Key must be/);
+    assert.match(C.normCategoryInput({ key: 'BITSAT', name: 'B', examTags: ['B2'] }, null, all, ctx).error, /already exists/);
+    assert.match(C.normCategoryInput({ key: 'VITEEE', name: 'VITEEE', examTags: ['bitsat'] }, null, all, ctx).error, /already belongs/);
+    assert.match(C.normCategoryInput({ key: 'VITEEE', name: 'VITEEE', examTags: ['VITEEE'], defaultPatternId: 2 }, null, all, ctx).error, /archived/);
+    assert.match(C.normCategoryInput({ key: 'VITEEE', name: 'VITEEE', examTags: ['VITEEE'], defaultPatternId: 5 }, null, all, ctx).error, /does not exist/);
+    assert.match(C.normCategoryInput({ key: 'VITEEE', name: 'VITEEE', examTags: ['VITEEE'], examId: 8 }, null, all, ctx).error, /Exam Master/);
+    assert.match(C.normCategoryInput({ key: 'VITEEE', name: 'VITEEE', examTags: [] }, null, all, ctx).error, /1–5 exam tags/);
+    assert.strictEqual(C.normCategoryInput({ key: 'viteee', name: 'VITEEE', examTags: ['VITEEE'], examId: 7 }, null, all, ctx).error, null);
+  });
+  await t('C6 built-in exam tags cannot be changed (existing series are matched by them)', () => {
+    const all = C.listCategories([]);
+    assert.match(C.normCategoryInput({ examTags: ['BITSAT', 'BITS'] }, all[0], all, ctx).error, /cannot be changed/);
+    assert.strictEqual(C.normCategoryInput({ name: 'BITSAT Online', status: 'Hidden', displayOrder: 4 }, all[0], all, ctx).error, null);
+    assert.match(C.normCategoryInput({ status: 'Deleted' }, all[0], all, ctx).error, /Active or Hidden/);
+  });
+  await t('C7 saveCategory writes only exam-categories.json; built-in edit persists, new category appended', async () => {
+    const before = fs.readdirSync(path.join(ROOT, 'data')).sort();
+    const r1 = await C.saveCategory('COMEDK', { name: 'COMEDK UGET' }, 'tester', { examIds: new Set() });
+    assert.ok(r1.ok, r1.error);
+    const r2 = await C.saveCategory(null, { key: 'VITEEE', name: 'VITEEE', examTags: ['VITEEE'] }, 'tester', { examIds: new Set() });
+    assert.ok(r2.ok, r2.error);
+    const r3 = await C.saveCategory('NOPE', { name: 'x' }, 'tester', { examIds: new Set() });
+    assert.strictEqual(r3.ok, false); assert.strictEqual(r3.status, 404);
+    const after = fs.readdirSync(path.join(ROOT, 'data')).filter((f) => !before.includes(f) && !f.startsWith('.'));
+    assert.deepStrictEqual(after.filter((f) => f.endsWith('.json')), ['exam-categories.json']);
+    const stored = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'exam-categories.json'), 'utf8'));
+    assert.deepStrictEqual(stored.map((c) => c.key).sort(), ['COMEDK', 'VITEEE']);
+    assert.ok(stored.every((c) => !('builtIn' in c)), 'builtIn flag is not persisted');
+    const cats = C.listCategories();
+    assert.deepStrictEqual(cats.map((c) => c.key), ['BITSAT', 'JEE_MAIN', 'COMEDK', 'VITEEE']);
+    assert.strictEqual(cats[2].name, 'COMEDK UGET');
+    assert.deepStrictEqual(cats[2].examTags, ['COMEDK'], 'built-in tags kept');
+  });
+
+  console.log(`\n${pass} passed, ${fail} failed`);
+  fs.rmSync(ROOT, { recursive: true, force: true });
+  process.exit(fail ? 1 : 0);
+})();

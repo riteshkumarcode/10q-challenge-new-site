@@ -4,6 +4,8 @@ import { deletePaper, duplicatePaper, getPaper, publishPaper, questionType, setP
 import { readQuestionsFromDb } from '@/lib/db/questions';
 import { readTestAttemptsFromDb } from '@/lib/db/test-attempts';
 import { getTestSeriesById } from '@/lib/db/test-series';
+import { getPattern } from '@/lib/testseries/library';
+import { categoryForTag } from '@/lib/testseries/categories';
 
 export const dynamic = 'force-dynamic';
 type P = { params: Promise<{ id: string }> };
@@ -27,7 +29,16 @@ export async function GET(req: NextRequest, { params }: P) {
       return q ? { id: qid, type: questionType(q), subjectId: q.subjectId, chapterId: q.chapterId, topicId: q.topicId ?? null, difficulty: q.difficulty, isActive: q.isActive !== false, text: plain(q.questionContent) } : { id: qid, missing: true };
     }),
   }));
-  return NextResponse.json({ success: true, data: { ...t, sections, series: (() => { const s = getTestSeriesById(t.seriesId); return s ? { id: s.id, title: s.title, status: s.status } : null; })(), attempts: attemptCount(id), publishProblems: t.status !== 'Archived' ? validatePaper(t, true) : [] } });
+  const series = getTestSeriesById(t.seriesId);
+  // Exam context for the simplified builder: category (by the series' exam tag) and the configuration
+  // the test was built from, with its verification state. Read-only.
+  const cat = series ? categoryForTag(series.examTag) : null;
+  const pat = t.patternId ? getPattern(t.patternId) : null;
+  const exam = {
+    category: cat ? { key: cat.key, name: cat.name } : null,
+    pattern: pat ? { id: pat.id, name: pat.name, version: pat.version, status: pat.status, verification: pat.verification?.status || 'UNVERIFIED', bonusSeparateTimer: !!pat.bonus?.separateTimer, sections: pat.sections.map((x) => ({ key: x.key, questionCount: x.questionCount, questionTypes: x.questionTypes })), bonusCount: pat.bonus?.enabled ? pat.bonus.questionCount : 0 } : null,
+  };
+  return NextResponse.json({ success: true, data: { ...t, sections, exam, series: series ? { id: series.id, title: series.title, status: series.status } : null, attempts: attemptCount(id), publishProblems: t.status !== 'Archived' ? validatePaper(t, true) : [] } });
 }
 
 /** Save the working copy. Fields not sent keep their current value. */

@@ -44,29 +44,28 @@ export function useLoad<T>(url: string | null) {
   return { data, body, error, loading, reload, setData };
 }
 
+/**
+ * The five primary Test Series sections. Older configuration screens stay available (linked from Exam
+ * Categories → Advanced) and highlight the section they belong to.
+ */
 export const TS_NAV = [
-  { href: '/admin/test-series/overview', label: 'Overview' },
-  { href: '/admin/test-series/library', label: 'Library' },
-  { href: '/admin/test-series', label: 'Create / Edit' },
-  { href: '/admin/test-series/patterns', label: 'Patterns' },
-  { href: '/admin/test-series/marking-schemes', label: 'Marking Schemes' },
-  { href: '/admin/test-series/tests', label: 'Test Builder' },
-  { href: '/admin/test-series/assign', label: 'Question Assignment' },
-  { href: '/admin/test-series/pages', label: 'Detail Pages' },
-  { href: '/admin/test-series/attempts', label: 'Attempts' },
-  { href: '/admin/test-series/analytics', label: 'Analytics' },
-  { href: '/admin/test-series/sales', label: 'Sales & Entitlements' },
+  { href: '/admin/test-series/categories', label: 'Exam Categories', also: ['/admin/test-series/patterns', '/admin/test-series/marking-schemes'] },
+  { href: '/admin/test-series/series', label: 'Test Series', also: ['/admin/test-series/library', '/admin/test-series/overview', '/admin/test-series/pages', '/admin/test-series/sales'] },
+  { href: '/admin/test-series/create-test', label: 'Create Test', also: ['/admin/test-series/tests', '/admin/test-series/assign'] },
+  { href: '/admin/questions', label: 'Question Bank', also: [] as string[] },
+  { href: '/admin/test-series/results', label: 'Results & Reports', also: ['/admin/test-series/attempts', '/admin/test-series/analytics'] },
 ];
 
 export function TsHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) {
   const path = usePathname() || '';
-  const active = (h: string) => (h === '/admin/test-series' ? path === h : path === h || path.startsWith(h + '/'));
+  const under = (h: string) => path === h || path.startsWith(h + '/');
+  const active = (n: (typeof TS_NAV)[number]) => under(n.href) || n.also.some(under);
   return (
     <div className="space-y-3">
       <nav aria-label="Test Series sections" className="-mx-1 flex gap-1 overflow-x-auto pb-1">
         {TS_NAV.map((n) => (
-          <Link key={n.href} href={n.href} aria-current={active(n.href) ? 'page' : undefined}
-            className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-bold ${active(n.href) ? 'bg-[#172B4D] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+          <Link key={n.href} href={n.href} aria-current={active(n) ? 'page' : undefined}
+            className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-bold ${active(n) ? 'bg-[#172B4D] text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
             {n.label}
           </Link>
         ))}

@@ -69,6 +69,8 @@ export interface TestSeriesRecord {
   courseId?: number | null;
   /** Shown in the public catalogue (default true). Never grants or revokes access. */
   showOnPublicSite?: boolean;
+  /** Optional card image: an uploaded file (/uploads/courses/<file>) or an https URL. */
+  thumbnailUrl?: string;
   /** Independent series only: explicitly free for every signed-in student (price must be 0). */
   isFree?: boolean;
   /**
@@ -651,6 +653,17 @@ export function calculateTestPaperMetrics(
   };
 }
 
+/** Thumbnail: '' / null clears it; otherwise an uploaded file path or an https URL (no other schemes). */
+export function normThumbnail(v: unknown): { ok: true; value: string | undefined } | { ok: false; error: string } {
+  if (v === undefined || v === null || v === '') return { ok: true, value: undefined };
+  if (typeof v !== 'string') return { ok: false, error: 'Thumbnail must be an image link.' };
+  const t = v.trim();
+  if (t.length > 500) return { ok: false, error: 'Thumbnail link is too long.' };
+  if (/^\/uploads\/courses\/[A-Za-z0-9_.-]+$/.test(t) && !t.includes('..')) return { ok: true, value: t };
+  if (/^https:\/\/[^\s"'<>]+$/i.test(t)) return { ok: true, value: t };
+  return { ok: false, error: 'Thumbnail must be an uploaded image or an https link.' };
+}
+
 export async function createTestSeries(
   data: Partial<TestSeriesRecord>,
   user = 'Administrator'
@@ -678,6 +691,8 @@ export async function createTestSeries(
       }
       const sellingError = validateSellingFields({ courseId: courseCheck.courseId, price: data.price ?? 0, isFree, status: data.status || 'Published' });
       if (sellingError) return { success: false, error: sellingError };
+      const thumb = normThumbnail((data as any).thumbnailUrl);
+      if (!thumb.ok) return { success: false, error: thumb.error };
 
       // Questions join a series from Question Management (question.testSeriesId), never here.
       if (Array.isArray(data.questionIds) && data.questionIds.length > 0) {
@@ -723,6 +738,7 @@ export async function createTestSeries(
         courseId: courseCheck.courseId,
         showOnPublicSite,
         isFree,
+        ...(thumb.value ? { thumbnailUrl: thumb.value } : {}),
         questionIds: deduplicatedQuestionIds,
         markingScheme: data.markingScheme || {
           positiveMarks: data.examTag?.toLowerCase().includes('bitsat') ? 3 : 4,
@@ -906,10 +922,17 @@ async function updateTestSeriesLocked(
       // Recalculate metrics
       const effectiveMarking = data.markingScheme || existing.markingScheme;
       const metrics = calculateTestPaperMetrics(effectiveQuestionIds, effectiveMarking);
+      let thumbPatch: { thumbnailUrl?: string } = {};
+      if ((data as any).thumbnailUrl !== undefined) {
+        const thumb = normThumbnail((data as any).thumbnailUrl);
+        if (!thumb.ok) return { success: false, error: thumb.error };
+        thumbPatch = { thumbnailUrl: thumb.value };
+      }
 
       const updated: TestSeriesRecord = {
         ...existing,
         ...data,
+        ...thumbPatch,
         id: existing.id,
         // Selling fields are written only when the record already has them or the administrator set
         // them, so internal updates (question membership) leave older records byte-for-byte as they were.
@@ -926,6 +949,7 @@ async function updateTestSeriesLocked(
         updatedBy: user,
       };
 
+      if ('thumbnailUrl' in updated && !updated.thumbnailUrl) delete updated.thumbnailUrl;
       all[index] = updated;
       writeTestSeriesToDb(all);
       return { success: true, testSeries: updated };

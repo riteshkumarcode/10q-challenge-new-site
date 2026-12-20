@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TsHeader, useLoad, call, useFlash, card, inp, btnPrimary, btnGhost, Field, Loading, Notice, Pill, SALE_LABEL, fmtDate } from '@/components/admin/ts/kit';
 
 const toLocal = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
@@ -8,6 +8,8 @@ const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null);
 export default function TsSalesPage() {
   const overview = useLoad<any>('/api/admin/ts/overview');
   const [seriesId, setSeriesId] = useState('');
+  // Opened from a series workspace: /admin/test-series/sales?seriesId=<id> preselects that series.
+  useEffect(() => { const v = new URLSearchParams(window.location.search).get('seriesId'); if (v && /^\d{1,9}$/.test(v)) setSeriesId(v); }, []);
   const sell = useLoad<any>(seriesId ? `/api/admin/ts/series/${seriesId}/selling` : null);
   const access = useLoad<any>(seriesId ? `/api/admin/test-series/${seriesId}/access` : null);
   const { node, fromResult } = useFlash();

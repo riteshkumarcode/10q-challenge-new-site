@@ -396,6 +396,8 @@ export interface PublicTestSeries {
   includedInCourse: { id: number; title: string; slug: string | null; path: string | null } | null;
   /** Independent paid series that can be bought on its own right now. */
   purchasable: boolean;
+  /** Optional card image (only when the file / link is servable). */
+  thumbnailUrl: string | null;
 }
 
 export function testSeriesSlug(t: { id: number; title: string }): string {
@@ -442,6 +444,7 @@ function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>): PublicTe
     isFree: saleModel === 'FREE',
     includedInCourse,
     purchasable: isStandalonePurchasable(t),
+    thumbnailUrl: servableImage(t.thumbnailUrl),
   };
 }
 

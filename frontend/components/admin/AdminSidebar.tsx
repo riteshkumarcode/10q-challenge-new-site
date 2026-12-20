@@ -20,7 +20,6 @@ import {
   Edit3,
   Globe,
   MessageSquare,
-  FileCheck,
   Receipt,
   Clock,
   RotateCcw,
@@ -201,76 +200,34 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
     title: 'TEST SERIES',
     items: [
       {
-        id: 'TS Overview',
-        name: 'Overview',
-        href: '/admin/test-series/overview',
-        icon: LayoutDashboard
-      },
-      {
-        id: 'TS Library',
-        name: 'Test Series Library',
-        href: '/admin/test-series/library',
-        icon: Library
-      },
-      {
-        id: 'TS Create',
-        name: 'Create / Edit Series',
-        href: '/admin/test-series',
-        icon: FileCheck
-      },
-      {
-        id: 'TS Exam Master',
-        name: 'Exam Master',
-        href: '/admin/exams',
+        id: 'TS Categories',
+        name: 'Exam Categories',
+        href: '/admin/test-series/categories',
         icon: GraduationCap
       },
       {
-        id: 'TS Patterns',
-        name: 'Exam Pattern Library',
-        href: '/admin/test-series/patterns',
-        icon: Layers
+        id: 'TS Series',
+        name: 'Test Series',
+        href: '/admin/test-series/series',
+        icon: Library
       },
       {
-        id: 'TS Schemes',
-        name: 'Marking Scheme Library',
-        href: '/admin/test-series/marking-schemes',
-        icon: Scale
-      },
-      {
-        id: 'TS Builder',
-        name: 'Test Builder',
-        href: '/admin/test-series/tests',
+        id: 'TS Create Test',
+        name: 'Create Test',
+        href: '/admin/test-series/create-test',
         icon: ClipboardList
       },
       {
-        id: 'TS Assign',
-        name: 'Question Assignment',
-        href: '/admin/test-series/assign',
+        id: 'TS Question Bank',
+        name: 'Question Bank',
+        href: '/admin/questions',
         icon: ListOrdered
       },
       {
-        id: 'TS Pages',
-        name: 'Detail Page Editor',
-        href: '/admin/test-series/pages',
-        icon: Edit3
-      },
-      {
-        id: 'TS Attempts',
-        name: 'Student Attempts',
-        href: '/admin/test-series/attempts',
-        icon: UserCheck
-      },
-      {
-        id: 'TS Analytics',
-        name: 'Results & Analytics',
-        href: '/admin/test-series/analytics',
+        id: 'TS Results',
+        name: 'Results & Reports',
+        href: '/admin/test-series/results',
         icon: BarChart3
-      },
-      {
-        id: 'TS Sales',
-        name: 'Sales & Entitlements',
-        href: '/admin/test-series/sales',
-        icon: CreditCard
       }
     ]
   },
