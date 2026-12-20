@@ -3,6 +3,9 @@ import { readTestSeriesFromDb, sortTestSeries } from '@/lib/db/test-series';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { hasPermission } from '@/lib/auth/permissions';
 import { buildStudentTestSeriesList } from '@/lib/commerce/student-test-series';
+import { getAttemptsForStudent } from '@/lib/db/test-attempts';
+import { isInHiddenCategory, keepHiddenForStudent, listCategories } from '@/lib/testseries/categories';
+import { readPapers } from '@/lib/testseries/library';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,7 +55,15 @@ export async function GET(req: NextRequest) {
     }
 
     const staffPreview = auth.user.role === 'ADMIN' && hasPermission((auth.user as any).adminRole, 'TEST_SERIES', 'update');
-    const data = await buildStudentTestSeriesList(auth.user as any, list, staffPreview);
+    const built = await buildStudentTestSeriesList(auth.user as any, list, staffPreview);
+    // Hidden exam category: left out of discovery; kept for a student who already uses the series.
+    const cats = listCategories();
+    let data = built;
+    if (built.some((s: any) => isInHiddenCategory(s, cats))) {
+      const seriesOfTest = new Map<number, number>(readPapers().map((t) => [Number(t.id), Number(t.seriesId)]));
+      const attempted = new Set<number>(getAttemptsForStudent(auth.user.id).map((a) => seriesOfTest.get(Number(a.paperId)) ?? Number(a.paperId)));
+      data = built.filter((s: any) => !isInHiddenCategory(s, cats) || keepHiddenForStudent(s, attempted.has(Number(s.id))));
+    }
 
     return NextResponse.json({
       success: true,

@@ -21,6 +21,7 @@
 import { getCommerceDb } from './db';
 import { getTestSeriesById } from '../db/test-series';
 import { decideForUser, isStandalonePurchasable, linkedCourseId, standalonePrice } from './test-series-access';
+import { isInHiddenCategory } from '../testseries/categories';
 
 export { ACCESS_GRANTING_ENROLMENT_SQL, TEST_SERIES_KEY_PREFIX, testSeriesProductKey, parseProductKey, isTestSeriesKey } from './product-keys';
 export type { ProductType } from './product-keys';
@@ -38,7 +39,8 @@ export function testPaperPrice(paper: any): number {
  * sold on its own (lib/commerce/test-series-access.ts isStandalonePurchasable):
  *   * independent (no course: a course-linked series is bought through its course, never twice);
  *   * Published and shown on the public website (hidden / Draft / Archived -> not purchasable);
- *   * paid (free papers are never sold) and its availability window still open.
+ *   * paid (free papers are never sold) and its availability window still open;
+ *   * not in a Hidden exam category (lib/testseries/categories.ts).
  * `grantable` is the Super Admin manual-grant rule: any series that is not Archived (a hidden or
  * course-linked series can still be granted individually).
  */
@@ -46,7 +48,9 @@ export function testSeriesCatalogueEntry(paperId: number): any | null {
   const paper = getTestSeriesById(paperId);
   if (!paper) return null;
   const price = standalonePrice(paper);
-  const purchasable = isStandalonePurchasable(paper);
+  // A series in a Hidden exam category is not offered for NEW orders. Existing purchases and grants
+  // are untouched; complimentary grants follow `grantable` below.
+  const purchasable = isStandalonePurchasable(paper) && !isInHiddenCategory(paper);
   return {
     id: testSeriesProductKey(paper.id),
     productType: 'TEST_SERIES' as ProductType,

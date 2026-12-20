@@ -376,12 +376,12 @@ const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000
   });
 
   // ------------------------------------------------------------------ extensibility + hiding
-  await step('S14', 'new category can be added (VITEEE); a Hidden category and ALL its series disappear from the student page (not moved to All/Other); entitlement untouched', async () => {
+  await step('S14', 'new category can be added (VITEEE); a Hidden category leaves discovery for students who never used it (not moved to All/Other); the student who already took its free series keeps it, uncategorised; access untouched', async () => {
     ok(await A.req('POST', '/api/admin/ts/categories', { key: 'VITEEE', name: 'VITEEE', examTags: ['VITEEE'] }), 201, 'add');
     assert.deepStrictEqual((await cats()).categories.map((c) => c.key), ['BITSAT', 'JEE_MAIN', 'COMEDK', 'VITEEE']);
     const comedkIds = (await cat('COMEDK')).seriesIds;
     ok(await A.req('PUT', '/api/admin/ts/categories/COMEDK', { status: 'Hidden' }), 200, 'hide COMEDK');
-    for (const S of [S1, S2, S3]) {
+    for (const S of [S1, S2]) {
       const d = (await S.req('GET', '/api/student/test-series')).json.data;
       assert.ok(!d.categories.some((c) => c.key === 'COMEDK'), `${S.name}: chip hidden`);
       const leaked = d.series.filter((x) => comedkIds.includes(x.id));
@@ -389,6 +389,17 @@ const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000
       assert.ok(Object.values(d.groups).every((ids) => !ids.some((id) => comedkIds.includes(id))), `${S.name}: not in any group (All / Other / Available)`);
       assert.ok(Object.values(d.tests).every((list) => !list.some((x) => comedkIds.includes(x.seriesId))), `${S.name}: no tests from hidden series`);
     }
+    // Dashboard: the free COMEDK series is no longer suggested to students who never used it; S3 keeps it.
+    const dashIds = async (S) => { const j = (await S.req('GET', '/api/student/dashboard')).json; const d = j?.data || j; assert.ok(Array.isArray(d?.upcomingTests), `${S.name} dashboard`); return d.upcomingTests.map((t) => Number(t.paperId)); };
+    for (const S of [S1, S2]) assert.ok(!(await dashIds(S)).includes(ctx.comedkSeries.id), `${S.name}: hidden free series not suggested on the dashboard`);
+    assert.ok((await dashIds(S3)).includes(ctx.comedkSeries.id), 'S3: dashboard keeps the series it already uses');
+    // S3 already took the free COMEDK series: kept under "My series" without a category (never in a chip / Other / Available).
+    const d3 = (await S3.req('GET', '/api/student/test-series')).json.data;
+    assert.ok(!d3.categories.some((c) => c.key === 'COMEDK'), 'S3: chip hidden');
+    const kept = d3.series.find((x) => x.id === ctx.comedkSeries.id);
+    assert.ok(kept && kept.access.canStart && kept.categoryHidden === true && kept.category === null, `S3 keeps the series: ${JSON.stringify(kept && { c: kept.category, h: kept.categoryHidden })}`);
+    assert.ok(!d3.groups.available.includes(ctx.comedkSeries.id), 'S3: not offered as available');
+    assert.ok(d3.results.some((r) => r.seriesId === ctx.comedkSeries.id), 'S3: historical result still listed');
     // Hiding is presentation only: the entitled student can still start the test directly.
     const mockId = readStore('test-papers').find((x) => x.seriesId === ctx.comedkSeries.id && x.testType === 'FULL_MOCK').id;
     const st = await S3.req('POST', `/api/student/tests/${mockId}/start`);
@@ -475,6 +486,70 @@ const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000
     for (const c of d.categories.filter((x) => ['BITSAT', 'JEE_MAIN', 'COMEDK'].includes(x.key))) assert.notStrictEqual(c.configuration.state, 'VERIFIED', `${c.key} not verified`);
     assert.ok(!pats.some((p) => /comedk/i.test(p.name) && p.verification.status === 'VERIFIED'), 'no verified COMEDK configuration');
     assert.strictEqual(readStore('test-papers').find((x) => x.id === ctx.bitsTest.id).bonus.separateTimer, false);
+  });
+
+  // ------------------------------------------------------------------ hidden category: paid series
+  await step('S21', 'hidden BITSAT: gone from public catalogue, detail page, sitemap, discovery and new purchases; the buyer keeps the series, tests, result and report; nothing revoked; restored afterwards', async () => {
+    const sid = ctx.bitsSeries.id;
+    // The isolated server runs in dev mode: a page compiled for the first time can make the next request
+    // return a 5xx HTML error page. One retry for that case only, and it is printed.
+    const jd = async (S, url) => {
+      let r = await S.req('GET', url);
+      if (!r.json && r.status >= 500) { console.log(`     (dev-server retry: ${S.name} GET ${url} -> ${r.status})`); await new Promise((z) => setTimeout(z, 3000)); r = await S.req('GET', url); }
+      assert.ok(r.json && r.json.data, `${S.name} GET ${url}: ${r.status} ${r.text}`); return r.json.data;
+    };
+    const pub0 = (await jd(anon, '/api/test-series')).find((x) => x.id === sid);
+    assert.ok(pub0, 'public before hiding');
+    ok(await anon.req('GET', `/test-series/${pub0.slug}`), 200, 'public detail before');
+    const s1Before = (await jd(S1, '/api/student/test-series')).series.find((x) => x.id === sid);
+    assert.ok(s1Before && s1Before.access.canStart && s1Before.group === 'PURCHASED', 'S1 holds the purchase / grant');
+    const seriesRec = JSON.stringify(readStore('test-series').find((x) => x.id === sid));
+    const attemptsRec = JSON.stringify(readStore('test-attempts').filter((a) => Number(a.studentId) === Number(creds.student.id)));
+    const { createJiti } = require(path.join(REPO, 'frontend', 'node_modules', 'jiti'));
+    process.env.DATA_STORE_DIR = DATA; process.env.NODE_ENV = 'development';
+    const jiti = createJiti(path.join(REPO, 'frontend', 'package.json'), { alias: { '@': path.join(REPO, 'frontend') } });
+    const { PricingEngine } = await jiti.import('@/lib/commerce/pricing');
+    const buyable = () => PricingEngine.isPurchasable(PricingEngine.getAuthoritativeCourse(`TS:${sid}`)).purchasable;
+    const wasBuyable = buyable();
+
+    ok(await A.req('PUT', '/api/admin/ts/categories/BITSAT', { status: 'Hidden' }), 200, 'hide BITSAT');
+    try {
+      // Public: catalogue, detail page (even by direct URL), sitemap.
+      assert.ok(!(await jd(anon, '/api/test-series')).some((x) => x.id === sid), 'not in public catalogue');
+      ok(await anon.req('GET', `/test-series/${pub0.slug}`), 404, 'public detail by direct URL');
+      assert.ok(!(await anon.req('GET', '/sitemap.xml')).text.includes(pub0.slug), 'not in sitemap');
+      // New purchases refused (server pricing rule); grants stay possible.
+      assert.strictEqual(buyable(), false, 'new order refused while hidden');
+      // Discovery: S2 (never bought) sees nothing, in either list, and the direct id is not found.
+      const d2 = (await jd(S2, '/api/student/test-series'));
+      assert.ok(!d2.series.some((x) => x.id === sid) && !d2.categories.some((c) => c.key === 'BITSAT'), 'S2: not discovered');
+      const classic2 = (await jd(S2, '/api/student/tests'));
+      assert.ok(!classic2.some((x) => x.id === sid), 'S2: not in the classic list');
+      ok(await S2.req('GET', `/api/student/test-series/${sid}`), 404, 'S2: direct series id');
+      ok(await S2.req('GET', `/api/student/tests/${ctx.bitsTest.id}`), 404, 'S2: direct test id');
+      // The buyer keeps everything.
+      const d1 = (await jd(S1, '/api/student/test-series'));
+      const k = d1.series.find((x) => x.id === sid);
+      assert.ok(k && k.access.canStart && k.group === 'PURCHASED' && k.categoryHidden === true && k.category === null, 'S1 keeps the series (uncategorised)');
+      assert.ok(k.tests.some((t) => t.id === ctx.bitsTest.id && t.lastCompletedAttemptId === ctx.bitsAttempt), 'S1 keeps its tests and last attempt');
+      assert.ok(d1.groups.purchased.includes(sid) && !d1.groups.available.includes(sid), 'S1: under purchased only');
+      assert.ok(!d1.categories.some((c) => c.key === 'BITSAT'), 'S1: no BITSAT chip');
+      assert.ok(d1.results.some((r) => r.attemptId === ctx.bitsAttempt && r.score === 414), 'S1: result listed');
+      assert.ok((await jd(S1, '/api/student/tests')).some((x) => x.id === sid), 'S1: classic list');
+      ok(await S1.req('GET', `/api/student/test-series/${sid}`), 200, 'S1: series detail');
+      ok(await S1.req('GET', `/api/student/tests/${ctx.bitsTest.id}`), 200, 'S1: test detail');
+      ok(await S1.req('GET', `${base(ctx.bitsAttempt)}/result`), 200, 'S1: result');
+      ok(await S1.req('GET', `${base(ctx.bitsAttempt)}/report`), 200, 'S1: report');
+      ok(await S1.req('GET', '/student/test-series'), 200, 'S1: page');
+    } finally {
+      ok(await A.req('PUT', '/api/admin/ts/categories/BITSAT', { status: 'Active' }), 200, 'restore BITSAT');
+    }
+    assert.ok((await jd(anon, '/api/test-series')).some((x) => x.id === sid), 'public again');
+    assert.strictEqual(buyable(), wasBuyable, 'purchasability restored');
+    const s1After = (await jd(S1, '/api/student/test-series')).series.find((x) => x.id === sid);
+    assert.ok(s1After && s1After.access.canStart && s1After.group === 'PURCHASED' && s1After.category === 'BITSAT', 'S1 access intact, categorised again');
+    assert.strictEqual(JSON.stringify(readStore('test-series').find((x) => x.id === sid)), seriesRec, 'series record untouched');
+    assert.strictEqual(JSON.stringify(readStore('test-attempts').filter((a) => Number(a.studentId) === Number(creds.student.id))), attemptsRec, 'S1 attempts untouched');
   });
 
   // ------------------------------------------------------------------ admin pages render; protected

@@ -65,6 +65,25 @@ export function categoryForTag(tag: unknown, cats: ExamCategory[] = listCategori
   return cats.find((c) => c.examTags.some((x) => norm(x) === t)) || null;
 }
 
+/**
+ * Is this series in a Hidden exam category? Hidden means "no longer offered": the series is left out of
+ * the public catalogue, student discovery and new purchases. It never revokes anything: students who
+ * already hold access (purchase, course enrolment, grant) keep their tests, results and reports.
+ */
+export function isInHiddenCategory(series: { examTag?: unknown } | null | undefined, cats: ExamCategory[] = listCategories()): boolean {
+  return categoryForTag(series?.examTag, cats)?.status === 'Hidden';
+}
+
+/**
+ * Student lists: a hidden-category series stays listed only for a student who already uses it: own
+ * purchase / grant or course enrolment, or any earlier attempt (free series). Everything else in a
+ * hidden category is discovery and is left out.
+ */
+export function keepHiddenForStudent(s: { group?: string; access?: { canStart?: boolean } }, hasAttempt: boolean): boolean {
+  if (!s.access?.canStart) return false;
+  return s.group === 'PURCHASED' || s.group === 'COURSE' || hasAttempt;
+}
+
 export type ConfigurationState = 'NOT_CONFIGURED' | 'MISSING' | 'ARCHIVED' | 'UNVERIFIED' | 'VERIFIED';
 
 /** What an administrator needs to know about a category's exam configuration. */

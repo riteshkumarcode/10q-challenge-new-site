@@ -21,6 +21,8 @@ import { readSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
 import { visibilityFor } from '../testseries/student';
 import { resultDisplayMax } from '../testseries/score-display';
+import { isInHiddenCategory, keepHiddenForStudent, listCategories } from '../testseries/categories';
+import { readPapers } from '../testseries/library';
 
 export interface DashboardStudentProfile {
   id: number;
@@ -761,8 +763,17 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
   // 7. Published Test Series & Student Status (Feature 06 Integration)
   // Only series this student can use (course enrolment, own purchase / grant, explicit free), decided
   // on the server (lib/commerce/test-series-access.ts); hidden or unpurchased series are not listed.
-  const accessible = (await buildStudentTestSeriesList({ id: numericUserId, role: user.role }, readTestSeriesFromDb().filter((t) => t.status === 'Published'), false))
+  let accessibleAll = (await buildStudentTestSeriesList({ id: numericUserId, role: user.role }, readTestSeriesFromDb().filter((t) => t.status === 'Published'), false))
     .filter((t) => t.access.canStart);
+  // Hidden exam category: not suggested on the dashboard unless the student already uses the series
+  // (purchase / course / earlier attempt). Access itself is unchanged.
+  const tsCats = listCategories();
+  if (accessibleAll.some((t) => isInHiddenCategory(t, tsCats))) {
+    const seriesOfTest = new Map<number, number>(readPapers().map((p) => [Number(p.id), Number(p.seriesId)]));
+    const attempted = new Set<number>(studentAttempts.map((a) => seriesOfTest.get(Number(a.paperId)) ?? Number(a.paperId)));
+    accessibleAll = accessibleAll.filter((t) => !isInHiddenCategory(t, tsCats) || keepHiddenForStudent(t as any, attempted.has(Number(t.id))));
+  }
+  const accessible = accessibleAll;
   const accessMeta = new Map(accessible.map((t) => [Number(t.id), t]));
   const publishedPapers = readTestSeriesFromDb().filter((t) => accessMeta.has(Number(t.id)));
   const upcomingTests: DashboardUpcomingTestItem[] = publishedPapers.map((paper) => {

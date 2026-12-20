@@ -27,6 +27,7 @@ import { readPlatformSettings } from '@/lib/db/settings';
 import { PricingEngine } from '@/lib/commerce/pricing';
 import { bundledCourseIds, independentSaleEnabled, isPubliclyListed, isStandalonePurchasable, saleModelOf } from '@/lib/commerce/test-series-rules';
 import { attachSelling } from '@/lib/testseries/selling';
+import { isInHiddenCategory, listCategories } from '@/lib/testseries/categories';
 import { sanitizeHtml } from '@/lib/content/security';
 import { publicCoursePath } from './legacy-pages';
 import { slugify } from './format';
@@ -450,8 +451,10 @@ function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>): PublicTe
 
 export function listPublicTestSeries(options?: { exam?: string }): PublicTestSeries[] {
   try {
-    // Published AND "Show on Public Website" (hidden series never appear publicly, even by direct URL).
-    let list = sortTestSeries(readTestSeriesFromDb().filter((t) => isPubliclyListed(t))).map((t) => toPublicTestSeries(t as any));
+    // Published AND "Show on Public Website" AND not in a Hidden exam category (hidden series never
+    // appear publicly, even by direct URL).
+    const cats = listCategories();
+    let list = sortTestSeries(readTestSeriesFromDb().filter((t) => isPubliclyListed(t) && !isInHiddenCategory(t, cats))).map((t) => toPublicTestSeries(t as any));
     if (options?.exam) {
       const want = options.exam.toLowerCase();
       list = list.filter((t) => {

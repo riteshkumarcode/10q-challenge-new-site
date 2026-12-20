@@ -129,8 +129,29 @@ function replaceMirror(src, dest) {
   fs.cpSync(src, target, {
     recursive: true,
     force: true,
-    filter: (p) => notDatabaseArtifact(p) && !MIRROR_SKIP.has(path.resolve(p)),
+    filter: (p) => notDatabaseArtifact(p) && !MIRROR_SKIP.has(path.resolve(p)) && !mirroredAsJunction(p, src, target),
   });
+}
+
+// Windows only: a directory symlink in the build output (Next writes one into standalone/ when
+// node_modules is itself a link, e.g. a junction in a local worktree) cannot be recreated by cpSync
+// without the symlink privilege (EPERM). Recreate it as a junction, which needs no privilege and
+// points at the same absolute target. Returns true when handled (cpSync then skips the entry).
+// Other platforms (the Linux / Docker production build) are unchanged.
+function mirroredAsJunction(p, srcRoot, destRoot) {
+  if (process.platform !== 'win32') return false;
+  let st;
+  try { st = fs.lstatSync(p); } catch { return false; }
+  if (!st.isSymbolicLink()) return false;
+  const linkTarget = path.resolve(path.dirname(p), fs.readlinkSync(p));
+  let isDir = false;
+  try { isDir = fs.statSync(linkTarget).isDirectory(); } catch { return false; }
+  if (!isDir) return false;
+  const dest = path.join(destRoot, path.relative(srcRoot, p));
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.rmSync(dest, { recursive: true, force: true });
+  fs.symlinkSync(linkTarget, dest, 'junction');
+  return true;
 }
 
 // 1. Mirror frontend/.next to root .next (fresh copy)

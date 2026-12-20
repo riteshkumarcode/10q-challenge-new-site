@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth/serverAuth';
 import { hasPermission } from '@/lib/auth/permissions';
 import { getTestSeriesById } from '@/lib/db/test-series';
 import { decideForUser, isStandalonePurchasable, isVisibleToStudent } from '@/lib/commerce/test-series-access';
+import { isInHiddenCategory } from '@/lib/testseries/categories';
 import { attachSelling } from '@/lib/testseries/selling';
 import { studentTestsForSeries } from '@/lib/testseries/student';
 
@@ -18,7 +19,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ seri
   if (!raw) return NextResponse.json({ success: false, error: 'Test series not found.' }, { status: 404 });
   const series = attachSelling(raw);
   const d = await decideForUser(auth.user as any, series, hasPermission((auth.user as any).adminRole, 'TEST_SERIES', 'update'));
-  if (!isVisibleToStudent(series, d)) return NextResponse.json({ success: false, error: 'Test series not found.' }, { status: 404 });
+  // Hidden exam category: not found unless the student already has access (never revoked).
+  if (!isVisibleToStudent(series, d) || (!d.allowed && isInHiddenCategory(series))) return NextResponse.json({ success: false, error: 'Test series not found.' }, { status: 404 });
   const purchasable = !d.allowed && isStandalonePurchasable(series);
   return NextResponse.json({
     success: true,

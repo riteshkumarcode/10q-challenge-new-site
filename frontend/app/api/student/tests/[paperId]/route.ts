@@ -4,6 +4,7 @@ import { getPaper } from '@/lib/testseries/papers';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { hasPermission } from '@/lib/auth/permissions';
 import { decideForUser, isStandalonePurchasable, isVisibleToStudent } from '@/lib/commerce/test-series-access';
+import { isInHiddenCategory } from '@/lib/testseries/categories';
 import { readCoursesFromDb } from '@/lib/db/courses';
 
 export const dynamic = 'force-dynamic';
@@ -44,7 +45,8 @@ export async function GET(
     // Server-side decision for this user only. A hidden series the student cannot use is reported as
     // not found (never revealed by guessing its id); Draft / Archived were refused above.
     const d = await decideForUser(auth.user as any, test, hasPermission((auth.user as any).adminRole, 'TEST_SERIES', 'update'));
-    if (!isVisibleToStudent(test, d)) {
+    // Hidden exam category: not found unless the student already has access (never revoked).
+    if (!isVisibleToStudent(test, d) || (!d.allowed && isInHiddenCategory(test))) {
       return NextResponse.json({ success: false, error: 'Test paper not found or currently unavailable.' }, { status: 404 });
     }
     const course = d.courseId ? (readCoursesFromDb() as any[]).find((c) => Number(c.id) === d.courseId) : undefined;

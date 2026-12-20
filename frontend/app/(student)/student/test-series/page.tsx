@@ -47,12 +47,15 @@ export default function StudentTestSeriesPage() {
   if (!d) return <div className="p-10 text-center text-sm text-slate-500" role="status">Loading your test series…</div>;
 
   const categories: Array<{ key: string; name: string }> = d.categories || [];
-  const inExam = (s: any) => !!s && (exam === 'ALL' || (exam === 'OTHER' ? !categories.some((c) => c.key === s.category) : s.category === exam));
+  // A series kept from a Hidden exam category (the student already uses it) is shown under "All exams" only,
+  // never under a category chip or "Other".
+  const inOther = (s: any) => !s.categoryHidden && !categories.some((c) => c.key === s.category);
+  const inExam = (s: any) => !!s && (exam === 'ALL' || (exam === 'OTHER' ? inOther(s) : !s.categoryHidden && s.category === exam));
   const mineAll = d.series.filter((s: any) => s.access.canStart);
-  const availableAll = d.groups.available.map((id: number) => byId.get(id)).filter(Boolean);
+  const availableAll = d.groups.available.map((id: number) => byId.get(id)).filter((s: any) => s && !s.categoryHidden);
   const visibleAll = [...mineAll, ...availableAll];
-  const chips = [{ key: 'ALL', name: 'All exams' }, ...categories, ...(visibleAll.some((s: any) => !categories.some((c) => c.key === s.category)) ? [{ key: 'OTHER', name: 'Other' }] : [])]
-    .map((c) => ({ ...c, count: visibleAll.filter((s: any) => c.key === 'ALL' || (c.key === 'OTHER' ? !categories.some((x) => x.key === s.category) : s.category === c.key)).length }))
+  const chips = [{ key: 'ALL', name: 'All exams' }, ...categories, ...(visibleAll.some(inOther) ? [{ key: 'OTHER', name: 'Other' }] : [])]
+    .map((c) => ({ ...c, count: visibleAll.filter((s: any) => c.key === 'ALL' || (c.key === 'OTHER' ? inOther(s) : !s.categoryHidden && s.category === c.key)).length }))
     .filter((c) => c.key === 'ALL' || c.count > 0);
   const mine = mineAll.filter(inExam);
   const seriesList = tab === 'my' ? mine : tab === 'available' ? availableAll.filter(inExam) : null;
@@ -108,7 +111,7 @@ export default function StudentTestSeriesPage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 id={`s${s.id}`} className="text-lg font-black text-[#17152A]">{s.title}</h2>
-                  <p className="mt-0.5 text-xs text-[#6E6990]">{s.examTag}{s.targetYear ? ` · ${s.targetYear}` : ''} · {s.group === 'COURSE' ? `Included with ${s.courseTitle || 'your course'}` : s.group === 'PURCHASED' ? 'Purchased' : s.group === 'FREE' ? 'Free' : s.group === 'PREVIEW' ? 'Staff preview' : 'Not purchased'}{s.expiresAt ? ` · access until ${when(s.expiresAt)}` : ''}</p>
+                  <p className="mt-0.5 text-xs text-[#6E6990]">{s.examTag}{s.targetYear ? ` · ${s.targetYear}` : ''} · {s.group === 'COURSE' ? `Included with ${s.courseTitle || 'your course'}` : s.group === 'PURCHASED' ? 'Purchased' : s.group === 'FREE' ? 'Free' : s.group === 'PREVIEW' ? 'Staff preview' : 'Not purchased'}{s.expiresAt ? ` · access until ${when(s.expiresAt)}` : ''}{s.categoryHidden ? ' · No longer offered to new students' : ''}</p>
                 </div>
                 {s.access.canStart ? (
                   s.progressPct !== null && <div className="w-40"><div className="flex justify-between text-[11px] font-bold text-[#6E6990]"><span>Progress</span><span>{s.completedTests}/{s.testCount}</span></div><div className="mt-1 h-2 rounded bg-slate-100"><div className="h-2 rounded bg-emerald-500" style={{ width: `${s.progressPct}%` }} /></div></div>

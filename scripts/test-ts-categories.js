@@ -86,6 +86,22 @@ const pattern = (o) => ({ id: 1, name: 'P', version: 1, status: 'Draft', duratio
     assert.deepStrictEqual(cats[2].examTags, ['COMEDK'], 'built-in tags kept');
   });
 
+  await t('C8 hidden category: series matched by exact tag only; kept for students who already use it (purchase / course / earlier attempt), never for discovery', async () => {
+    const cats = C.listCategories([{ key: 'COMEDK', name: 'COMEDK', examTags: ['COMEDK'], defaultPatternId: null, examId: null, displayOrder: 3, status: 'Hidden' }]);
+    assert.strictEqual(C.isInHiddenCategory({ examTag: ' comedk ' }, cats), true);
+    assert.strictEqual(C.isInHiddenCategory({ examTag: 'COMEDK UGET' }, cats), false, 'no partial match');
+    assert.strictEqual(C.isInHiddenCategory({ examTag: 'BITSAT' }, cats), false, 'active category');
+    assert.strictEqual(C.isInHiddenCategory({ examTag: '' }, cats), false);
+    assert.strictEqual(C.isInHiddenCategory(null, cats), false);
+    const can = { canStart: true }, cannot = { canStart: false };
+    assert.strictEqual(C.keepHiddenForStudent({ group: 'PURCHASED', access: can }, false), true);
+    assert.strictEqual(C.keepHiddenForStudent({ group: 'COURSE', access: can }, false), true);
+    assert.strictEqual(C.keepHiddenForStudent({ group: 'FREE', access: can }, true), true, 'free series already attempted');
+    assert.strictEqual(C.keepHiddenForStudent({ group: 'FREE', access: can }, false), false, 'free series never used = discovery');
+    assert.strictEqual(C.keepHiddenForStudent({ group: 'AVAILABLE', access: cannot }, true), false, 'no access: not listed');
+    assert.strictEqual(C.keepHiddenForStudent({ group: 'PREVIEW', access: can }, false), false, 'staff preview: not listed');
+  });
+
   console.log(`\n${pass} passed, ${fail} failed`);
   fs.rmSync(ROOT, { recursive: true, force: true });
   process.exit(fail ? 1 : 0);
