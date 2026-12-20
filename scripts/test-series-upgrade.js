@@ -21,8 +21,14 @@
 //            appends to audit/operations.log.jsonl. A series with a problem is skipped and reported
 //            (exit 3), never guessed. Idempotent: a second run finds nothing to do.
 //
+// Entitlement counts (enrolments + order items for "TS:<id>" products) are read in a READ ONLY
+// transaction over verified TLS. If they cannot be read (no DATABASE_URL, connection/TLS failure,
+// schema mismatch, failed query) the result is status UNAVAILABLE and the exit code is 4 — never a
+// silent null or zero; --confirm then refuses before writing. --without-database (isolated test
+// copies only) reports status NOT_CHECKED instead.
 // Rollback: restore the two stores from the audit copy (or delete them: the previous release never
-// reads them). Exit codes: 0 ok, 2 refused, 3 problems found (affected series skipped), 1 error.
+// reads them). Exit codes: 0 ok, 2 refused, 3 problems found (affected series skipped),
+// 4 entitlement counts unavailable, 1 error.
 // ==============================================================================
 'use strict';
 const fs = require('fs');
@@ -42,6 +48,7 @@ function args(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--confirm') out.confirm = true;
+    else if (a === '--without-database') out.withoutDatabase = true;
     else if (a.startsWith('--')) { out[a.slice(2)] = argv[i + 1]; i++; }
     else out._.push(a);
   }
@@ -99,9 +106,58 @@ function examMapping(series, exams) {
   });
 }
 
+/**
+ * Test Series entitlement counts, READ ONLY, on an open pg-compatible client (the caller owns the
+ * transaction). The schema is checked first; a missing table/column, or any failed query, THROWS —
+ * a count is never turned into null or zero. A returned 0 is a verified zero.
+ *
+ * Order items: the commerce engine stores products as product_type + product_id (order-service.ts:
+ * product_type 'TEST_SERIES' for product_id "TS:<id>"); historical rows backfilled by migration 03
+ * carry product_type 'COURSE' with the order's original course_id, so a legacy Test Series line may
+ * appear as COURSE + "TS:<id>". A line counts when EITHER marker says Test Series; the key format is
+ * the one parseProductKey() accepts (^TS:\d{1,9}$ after trimming). Course lines ("12"), other text,
+ * "TS:" with no/non-digit id and other product types are not counted. Inconsistent rows are reported.
+ */
+const TS_KEY_SQL = `btrim(product_id) ~ '^TS:[0-9]{1,9}$'`;
+const REQUIRED_COLUMNS = {
+  'commerce.enrollments': ['course_id', 'enrollment_source', 'settlement_status', 'access_state'],
+  'commerce.order_items': ['product_type', 'product_id'],
+};
+async function countTestSeriesEntitlements(c) {
+  for (const [table, cols] of Object.entries(REQUIRED_COLUMNS)) {
+    const [schema, name] = table.split('.');
+    const have = new Set((await c.query(`SELECT column_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2`, [schema, name])).rows.map((r) => r.column_name));
+    if (!have.size) throw new Error(`SCHEMA_MISMATCH: table ${table} not found; entitlement counts unavailable.`);
+    const missing = cols.filter((x) => !have.has(x));
+    if (missing.length) throw new Error(`SCHEMA_MISMATCH: ${table} has no column(s) ${missing.join(', ')}; entitlement counts unavailable.`);
+  }
+  const bySeries = (await c.query(`SELECT course_id, enrollment_source, settlement_status, access_state, COUNT(*)::int AS n FROM commerce.enrollments WHERE course_id LIKE 'TS:%' GROUP BY 1,2,3,4 ORDER BY 1,2,3,4`)).rows;
+  const o = (await c.query(`SELECT
+      COUNT(*) FILTER (WHERE product_type = 'TEST_SERIES' OR ${TS_KEY_SQL})::int AS total,
+      COUNT(*) FILTER (WHERE product_type = 'TEST_SERIES' AND ${TS_KEY_SQL})::int AS typed,
+      COUNT(*) FILTER (WHERE product_type IS DISTINCT FROM 'TEST_SERIES' AND ${TS_KEY_SQL})::int AS key_only,
+      COUNT(*) FILTER (WHERE product_type = 'TEST_SERIES' AND NOT ${TS_KEY_SQL})::int AS type_only,
+      COUNT(*)::int AS all_items
+    FROM commerce.order_items`)).rows[0];
+  if (!o || [o.total, o.typed, o.key_only, o.type_only, o.all_items].some((n) => !Number.isInteger(n))) throw new Error('order-item count returned no usable number; entitlement counts unavailable.');
+  const orderBySeries = (await c.query(`SELECT btrim(product_id) AS product_id, product_type, COUNT(*)::int AS n FROM commerce.order_items WHERE product_type = 'TEST_SERIES' OR ${TS_KEY_SQL} GROUP BY 1,2 ORDER BY 1,2`)).rows;
+  return {
+    status: 'VERIFIED',
+    testSeriesEnrolmentRows: bySeries.reduce((m, r) => m + r.n, 0), bySeries,
+    testSeriesOrderItems: o.total,
+    orderItems: { testSeries: o.total, typedAndKeyed: o.typed, legacyKeyOnly: o.key_only, typeWithoutTsKey: o.type_only, allProducts: o.all_items, bySeries: orderBySeries },
+  };
+}
+
+/** Never throws: { status: 'VERIFIED', ... } or { status: 'UNAVAILABLE', error } / { status: 'NOT_CHECKED' }. */
+async function entitlementStatus(withoutDatabase) {
+  if (withoutDatabase) return { status: 'NOT_CHECKED', reason: '--without-database given (isolated test copies only); counts were not read.' };
+  try { return await entitlementInventory(); } catch (e) { return { status: 'UNAVAILABLE', error: e.message }; }
+}
+
 async function entitlementInventory() {
   const url = process.env.DATABASE_URL;
-  if (!url) return { skipped: 'DATABASE_URL not set' };
+  if (!url) throw new Error('DATABASE_URL not set; entitlement counts unavailable (use --without-database only on isolated copies).');
   const { Client } = require(path.join(FRONTEND, 'node_modules', 'pg'));
   // Same TLS policy as the application and the other operator tools (lib/db-tls.ts): verify-full
   // against PGSSLROOTCERT; certificate verification cannot be switched off in production.
@@ -113,12 +169,13 @@ async function entitlementInventory() {
     await c.query('BEGIN READ ONLY');
     const tls = (await c.query('SELECT COALESCE((SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()), false) AS ssl')).rows[0].ssl === true;
     if (!tls && !isLoopbackDatabaseHost(databaseHost(url))) throw new Error('connection is not TLS-encrypted; refusing to read.');
-    const connection = { tls, certificateVerified: !!(target.ssl && target.ssl.rejectUnauthorized && target.ssl.ca), readOnlyTransaction: true };
-    const rows = (await c.query(`SELECT course_id, enrollment_source, settlement_status, access_state, COUNT(*)::int AS n FROM commerce.enrollments WHERE course_id LIKE 'TS:%' GROUP BY 1,2,3,4 ORDER BY 1`)).rows;
-    const orders = (await c.query(`SELECT COUNT(*)::int AS n FROM commerce.order_items WHERE course_id LIKE 'TS:%'`).catch(() => ({ rows: [{ n: null }] }))).rows[0].n;
+    const readOnly = (await c.query('SHOW transaction_read_only')).rows[0].transaction_read_only === 'on';
+    if (!readOnly) throw new Error('transaction is not read-only; refusing to read.');
+    const connection = { tls, certificateVerified: !!(target.ssl && target.ssl.rejectUnauthorized && target.ssl.ca), readOnlyTransaction: readOnly };
+    const counts = await countTestSeriesEntitlements(c);
     await c.query('ROLLBACK');
-    return { connection, testSeriesEnrolmentRows: rows.reduce((m, r) => m + r.n, 0), bySeries: rows, testSeriesOrderItems: orders };
-  } finally { await c.end(); }
+    return { ...counts, connection };
+  } finally { await c.end().catch(() => {}); }
 }
 
 async function main() {
@@ -156,7 +213,7 @@ async function main() {
       problems: p1.problems,
       examMapping: examMapping(s['test-series.json'], s['exams.json']),
       attempts: attemptSummary,
-      entitlements: await entitlementInventory().catch((e) => ({ error: e.message })),
+      entitlements: await entitlementStatus(a.withoutDatabase),
     };
     const text = JSON.stringify(out, null, 2);
     if (a.out) {
@@ -165,18 +222,22 @@ async function main() {
       fs.writeFileSync(target, text);
     }
     console.log(text);
-    process.exit(p1.problems.length ? 3 : 0);
+    process.exit(exitCode(out.entitlements, p1.problems));
   }
 
   const operator = String(a.operator || '').trim();
   if (operator.length < 2) refuse('--operator "<name>" is required.');
   if (Object.keys(duplicates).length) refuse(`duplicate ids in ${Object.keys(duplicates).join(', ')}; resolve before backfilling.`);
   if (Object.keys(missingIds).length) refuse(`rows without an id in ${Object.keys(missingIds).join(', ')}; resolve before backfilling.`);
-  const entBefore = await entitlementInventory().catch((e) => ({ error: e.message }));
+  const entBefore = await entitlementStatus(a.withoutDatabase);
   const summary = { tests: p1.papers.length, bundles: p1.bundles.length };
   if (!a.confirm) {
     console.log(JSON.stringify({ tool: TOOL, status: 'DRY_RUN', plan: summary, problems: p1.problems, counts, entitlements: entBefore, note: 'Nothing written. Re-run with --confirm to write migrated tests and bundles.' }, null, 2));
-    process.exit(p1.problems.length ? 3 : 0);
+    process.exit(exitCode(entBefore, p1.problems));
+  }
+  if (entBefore.status === 'UNAVAILABLE') {
+    console.log(JSON.stringify({ tool: TOOL, status: 'REFUSED', reason: 'entitlement counts unavailable; nothing written.', entitlements: entBefore }, null, 2));
+    process.exit(4);
   }
   if (!summary.tests && !summary.bundles) {
     console.log(JSON.stringify({ tool: TOOL, status: 'NOTHING_TO_DO', counts, problems: p1.problems }, null, 2));
@@ -232,12 +293,16 @@ async function main() {
   const line = { at: new Date().toISOString(), tool: TOOL, op: 'test-series-backfill', operator, written, verify, auditDir, ok };
   fs.mkdirSync(path.join(dataDir, 'audit'), { recursive: true });
   fs.appendFileSync(path.join(dataDir, 'audit', 'operations.log.jsonl'), JSON.stringify(line) + '\n');
-  const entAfter = await entitlementInventory().catch((e) => ({ error: e.message }));
-  const strip = (e) => (e && !e.error ? { rows: e.testSeriesEnrolmentRows, bySeries: e.bySeries, orderItems: e.testSeriesOrderItems } : e);
-  const entitlements = { before: entBefore, after: entAfter, unchanged: !entBefore.error && !entAfter.error ? JSON.stringify(strip(entBefore)) === JSON.stringify(strip(entAfter)) : null };
+  const entAfter = await entitlementStatus(a.withoutDatabase);
+  const strip = (e) => ({ rows: e.testSeriesEnrolmentRows, bySeries: e.bySeries, orderItems: e.orderItems });
+  const verified = entBefore.status === 'VERIFIED' && entAfter.status === 'VERIFIED';
+  const entitlements = { before: entBefore, after: entAfter, unchanged: verified ? JSON.stringify(strip(entBefore)) === JSON.stringify(strip(entAfter)) : null };
   console.log(JSON.stringify({ tool: TOOL, status: ok ? 'APPLIED' : 'VERIFY_FAILED', written, verify, entitlements, problems: p1.problems, auditDir, rollback: `restore ${PAPERS} and ${BUNDLES} from ${auditDir} (or delete both; the previous release never reads them)` }, null, 2));
-  process.exit(ok ? (p1.problems.length ? 3 : 0) : 1);
+  process.exit(!ok ? 1 : entAfter.status === 'UNAVAILABLE' ? 4 : entitlements.unchanged === false ? 1 : (p1.problems.length ? 3 : 0));
 }
 
+/** 4 = entitlement counts unavailable (overrides 3: the preview is not trustworthy without them). */
+function exitCode(ent, problems) { return ent && ent.status === 'UNAVAILABLE' ? 4 : problems.length ? 3 : 0; }
+
 if (require.main === module) main().catch((e) => { console.error(JSON.stringify({ tool: TOOL, status: 'ERROR', error: e.message })); process.exit(1); });
-module.exports = { idIssues };
+module.exports = { idIssues, countTestSeriesEntitlements, entitlementStatus };

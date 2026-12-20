@@ -68,7 +68,9 @@ function env(attempts) {
   fs.writeFileSync(path.join(root, 'data', 'test-attempts.json'), JSON.stringify(attempts, null, 2));
   return root;
 }
-const run = (root, ...a) => {
+// Isolated copies have no database: say so explicitly (--without-database), as the tool requires.
+const run = (root, ...a) => runRaw(root, ...a, '--without-database');
+const runRaw = (root, ...a) => {
   const r = spawnSync(process.execPath, [TOOL, ...a], { env: { ...process.env, DATA_STORE_DIR: root, DATABASE_URL: '', NODE_ENV: 'production', JITI_FS_CACHE: 'false' }, encoding: 'utf8' });
   let json = null; try { json = JSON.parse(r.stdout); } catch { /* */ }
   return { code: r.status, json, err: (r.stderr || '').slice(0, 300) };
@@ -92,7 +94,7 @@ if (!haveSrc) {
     assert.strictEqual(r.json.status, 'DRY_RUN');
     assert.deepStrictEqual(r.json.plan, { tests: 9, bundles: 8 });
     assert.deepStrictEqual(r.json.problems, []);
-    assert.ok(r.json.entitlements && r.json.entitlements.skipped, 'entitlements reported (skipped without DATABASE_URL)');
+    assert.strictEqual(r.json.entitlements.status, 'NOT_CHECKED', 'explicitly not checked on an isolated copy');
   });
   t('apply on the temporary copy: attempts store byte-identical, ids preserved exactly; dry run after apply plans nothing; confirmed re-run NOTHING_TO_DO', () => {
     const f = path.join(ok, 'data', 'test-attempts.json'); const before = sha(f);
@@ -108,6 +110,17 @@ if (!haveSrc) {
     assert.strictEqual(confirmAgain.json.status, 'NOTHING_TO_DO');
     assert.strictEqual(sha(path.join(ok, 'data', 'test-papers.json')), papers, 'confirmed re-run wrote nothing');
   });
+  const nodb = env(realistic);
+  t('without DATABASE_URL and without --without-database: inventory and dry run fail explicitly (exit 4, UNAVAILABLE), --confirm refuses, nothing written', () => {
+    const inv = runRaw(nodb, 'inventory');
+    assert.strictEqual(inv.code, 4, inv.err); assert.strictEqual(inv.json.entitlements.status, 'UNAVAILABLE'); assert.match(inv.json.entitlements.error, /DATABASE_URL not set/);
+    assert.ok(!('testSeriesOrderItems' in inv.json.entitlements), 'no count is reported when unavailable');
+    const dry = runRaw(nodb, 'backfill', '--operator', 'ids-regression');
+    assert.strictEqual(dry.code, 4); assert.strictEqual(dry.json.status, 'DRY_RUN'); assert.strictEqual(dry.json.entitlements.status, 'UNAVAILABLE');
+    const conf = runRaw(nodb, 'backfill', '--operator', 'ids-regression', '--confirm');
+    assert.strictEqual(conf.code, 4); assert.strictEqual(conf.json.status, 'REFUSED');
+    assert.ok(!fs.existsSync(path.join(nodb, 'data', 'test-papers.json')) && !fs.existsSync(path.join(nodb, 'data', 'audit')), 'nothing written');
+  });
   const dup = env([...realistic, { ...realistic[0], startedAt: '2026-12-18T10:00:00.000Z' }]);
   t('a genuine duplicate attempt id is reported by inventory and refused by the dry run (exit 2), nothing written', () => {
     const inv = run(dup, 'inventory');
@@ -121,7 +134,7 @@ if (!haveSrc) {
     const r = run(miss, 'backfill', '--operator', 'ids-regression');
     assert.strictEqual(r.code, 2); assert.match(r.json.reason, /rows without an id in test-attempts\.json/);
   });
-  for (const d of [ok, dup, miss]) fs.rmSync(d, { recursive: true, force: true });
+  for (const d of [ok, nodb, dup, miss]) fs.rmSync(d, { recursive: true, force: true });
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
