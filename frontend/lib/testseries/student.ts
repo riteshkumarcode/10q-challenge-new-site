@@ -48,6 +48,8 @@ export function visibilityFor(a: TestAttemptRecord, isStaff: boolean): { result:
 export function previousAttempts(a: TestAttemptRecord): PreviousAttempt[] {
   return getAttemptsForStudent(a.studentId)
     .filter((x) => x.id !== a.id && x.status === 'COMPLETED' && x.result && x.examTag === a.examTag && new Date(x.submittedAt || 0) < new Date(a.submittedAt || Date.now()))
+    // Never reveal, through a comparison or trend, a score that its own test has not released.
+    .filter((x) => visibilityFor(x, false).result)
     .sort((x, y) => String(x.submittedAt).localeCompare(String(y.submittedAt)))
     .slice(-10)
     .map((x) => ({ attemptId: x.id, title: x.paperTitle, submittedAt: x.submittedAt!, score: x.result!.finalScore, maxMarks: x.result!.maximumMarks, accuracy: x.result!.accuracy }));

@@ -204,7 +204,7 @@ export function CbtV2({ attemptId }: { attemptId: string }) {
   const low = remaining < 300;
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-100 text-slate-900">
+    <div className="flex min-h-full flex-col bg-slate-100 text-slate-900">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-2">
           <div className="min-w-0"><h1 className="truncate text-sm font-black sm:text-base">{data.paperTitle}</h1><p className="text-[11px] text-slate-500">{data.studentName}</p></div>

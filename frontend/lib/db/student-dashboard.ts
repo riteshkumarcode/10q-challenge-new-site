@@ -19,6 +19,7 @@ import { placementsForCourse, parsePlacementKey } from '../library/placements';
 import { readQuestionsFromDb } from './questions';
 import { readSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
+import { visibilityFor } from '../testseries/student';
 
 export interface DashboardStudentProfile {
   id: number;
@@ -577,8 +578,10 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
   const allAttempts = readTestAttemptsFromDb();
   const studentAttempts = allAttempts.filter((a) => Number(a.studentId) === numericUserId);
 
+  // Scores of tests whose results are not released (Test Series result visibility) never feed the
+  // dashboard's scores, best score or trends.
   const completedAttempts = studentAttempts
-    .filter((a) => a.status === 'COMPLETED' && a.result)
+    .filter((a) => a.status === 'COMPLETED' && a.result && visibilityFor(a, false).result)
     .sort((a, b) => {
       const timeA = new Date(a.submittedAt || a.result?.submittedAt || a.createdAt).getTime();
       const timeB = new Date(b.submittedAt || b.result?.submittedAt || b.createdAt).getTime();
@@ -684,7 +687,8 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
     .sort((a, b) => new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime())
     .slice(0, 5)
     .map((a) => {
-      const res = a.result;
+      // Unreleased results are listed without a score.
+      const res = a.result && visibilityFor(a, false).result ? a.result : null;
       const pct = res && res.maximumMarks > 0 ? Number(((res.finalScore / res.maximumMarks) * 100).toFixed(2)) : null;
 
       return {
@@ -790,7 +794,7 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
         totalMarks: Number(paper.totalMarks || 0),
         studentStatus: 'COMPLETED',
         attemptId: compAtt.id,
-        score: compAtt.result?.finalScore ?? null,
+        score: visibilityFor(compAtt, false).result ? compAtt.result?.finalScore ?? null : null,
         actionLabel: 'View Scorecard',
         actionUrl: `/student/tests/results/${encodeURIComponent(compAtt.id)}`,
       };
@@ -1003,7 +1007,9 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
         title: `Submitted Mock: ${att.paperTitle}`,
         courseTitle: `${att.examTag} CBT Series`,
         timestamp: new Date(att.submittedAt).toISOString(),
-        details: `Score: ${att.result?.finalScore ?? 0} / ${att.result?.maximumMarks ?? att.totalMarks} (${att.result?.accuracy ?? 0}% accuracy)`,
+        details: visibilityFor(att, false).result
+          ? `Score: ${att.result?.finalScore ?? 0} / ${att.result?.maximumMarks ?? att.totalMarks} (${att.result?.accuracy ?? 0}% accuracy)`
+          : 'Submitted. Results are not released yet.',
         link: `/student/tests/results/${encodeURIComponent(att.id)}`,
       });
     } else if (att.status === 'IN_PROGRESS') {

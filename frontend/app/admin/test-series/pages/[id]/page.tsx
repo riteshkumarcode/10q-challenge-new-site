@@ -112,7 +112,7 @@ export default function PageEditor({ params }: { params: Promise<{ id: string }>
                   <button type="button" aria-label="Remove" onClick={() => set('schedule', c.schedule.filter((_: any, j: number) => j !== i))} className="px-1 text-red-600"><X className="h-4 w-4" /></button>
                 </div>
               ))}
-              <button type="button" className="text-xs font-bold text-[#1455C0]" onClick={() => set('schedule', [...c.schedule, { label: '', date: '' }])}>+ Add schedule item</button>
+              <button type="button" className="mt-1 block text-xs font-bold text-[#1455C0]" onClick={() => set('schedule', [...c.schedule, { label: '', date: '' }])}>+ Add schedule item</button>
             </div>
             <div className="space-y-1">
               <span className="text-[11px] font-bold text-slate-600">FAQs</span>
@@ -122,7 +122,7 @@ export default function PageEditor({ params }: { params: Promise<{ id: string }>
                   <textarea aria-label="Answer" rows={2} className={inp} placeholder="Answer" value={f.a} onChange={(e) => set('faqs', c.faqs.map((x: any, j: number) => (j === i ? { ...x, a: e.target.value } : x)))} />
                 </div>
               ))}
-              <button type="button" className="text-xs font-bold text-[#1455C0]" onClick={() => set('faqs', [...c.faqs, { q: '', a: '' }])}>+ Add FAQ</button>
+              <button type="button" className="mt-1 block text-xs font-bold text-[#1455C0]" onClick={() => set('faqs', [...c.faqs, { q: '', a: '' }])}>+ Add FAQ</button>
             </div>
             <div className="space-y-1">
               <span className="text-[11px] font-bold text-slate-600">Testimonials</span>
@@ -132,7 +132,7 @@ export default function PageEditor({ params }: { params: Promise<{ id: string }>
                   <textarea aria-label="Testimonial" rows={2} className={inp} value={t.text} onChange={(e) => set('testimonials', c.testimonials.map((x: any, j: number) => (j === i ? { ...x, text: e.target.value } : x)))} />
                 </div>
               ))}
-              <button type="button" className="text-xs font-bold text-[#1455C0]" onClick={() => set('testimonials', [...c.testimonials, { name: '', text: '' }])}>+ Add testimonial</button>
+              <button type="button" className="mt-1 block text-xs font-bold text-[#1455C0]" onClick={() => set('testimonials', [...c.testimonials, { name: '', text: '' }])}>+ Add testimonial</button>
               <p className="text-[11px] text-slate-500">Only publish testimonials you have permission to use.</p>
             </div>
           </div>

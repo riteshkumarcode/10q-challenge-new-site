@@ -369,6 +369,29 @@ const ok = (r, want, label) => assert.strictEqual(r.status, want, `${label}: ${r
     // Published after T05 raised objective marks to +5: the snapshot taken at publish applies.
     assert.strictEqual(readStore('test-attempts').find((a) => a.id === id).result.finalScore, 5, 'still scored server-side (with the snapshot taken at publish)');
     ctx.hiddenTest = t.json.data.id;
+    ctx.hiddenAttempt = id;
+  });
+
+  await step('T13b', 'a hidden score never leaks through the dashboard or a later attempt\'s comparison / trend', async () => {
+    const d = await S1.req('GET', '/api/student/dashboard');
+    ok(d, 200, 'dashboard');
+    const mentions = JSON.stringify(d.json).includes(ctx.hiddenAttempt);
+    if (mentions) {
+      const walk = (o) => (o && typeof o === 'object' ? (Object.values(o).some(walk) || (o.attemptId === ctx.hiddenAttempt && o.score != null) || (o.attemptId === ctx.hiddenAttempt && o.finalScore != null)) : false);
+      assert.ok(!walk(d.json), 'dashboard carries the hidden score');
+    }
+    // A later, released attempt of the same exam: its comparison / trend must skip the hidden one.
+    const t = await A.req('POST', '/api/admin/ts/tests', { seriesId: ctx.series.id, title: `${TAG} Follow-up test ${RUN}`, testType: 'CUSTOM', durationMinutes: 20, defaultMarkingSchemeId: ctx.scheme.id, sections: [{ key: 'MAIN', name: 'Questions', subjectId: null, durationMinutes: null, markingSchemeId: null, questionIds: [ctx.q.h1] }] });
+    ok(t, 201, 'create follow-up test');
+    ok(await A.req('POST', `/api/admin/ts/tests/${t.json.data.id}`, { action: 'publish' }), 200, 'publish follow-up');
+    const st = await S1.req('POST', `/api/student/tests/${t.json.data.id}/start`);
+    ok(st, 201, 'start follow-up');
+    ok(await ans({ questionId: ctx.q.h1, selectedOption: 'B' }, S1, {}, st.json.attemptId), 200, 'answer');
+    ok(await S1.req('POST', `${base(st.json.attemptId)}/submit`, {}), 200, 'submit follow-up');
+    const rep = await S1.req('GET', `${base(st.json.attemptId)}/report`);
+    ok(rep, 200, 'follow-up report');
+    assert.ok(!JSON.stringify(rep.json.data).includes(ctx.hiddenAttempt), 'hidden attempt absent from comparison / trend');
+    assert.ok(JSON.stringify(rep.json.data).includes(ctx.attempt), 'released attempt still compared');
   });
 
   // ------------------------------------------------------------------ 7. detail page CMS
