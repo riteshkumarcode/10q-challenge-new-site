@@ -54,7 +54,24 @@ async function loadApp(rel) {
   return jiti.import(path.join(FRONTEND, rel));
 }
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
-const dupIds = (rows) => { const s = new Set(), d = []; for (const r of rows) { const id = Number(r && r.id); if (s.has(id)) d.push(id); s.add(id); } return d; };
+/**
+ * Duplicate and missing ids, compared as stored. Numeric ids (numbers, or digit-only strings, which the
+ * application resolves with Number()) are compared by value; any other text id (attempt ids such as
+ * "att_…") is compared exactly as text and never converted. Rows without a usable id are reported by
+ * position. Nothing is rewritten: this only reports.
+ */
+function idIssues(rows) {
+  const seen = new Set(), duplicates = [], missingAt = [];
+  (rows || []).forEach((r, i) => {
+    const id = r ? r.id : undefined;
+    if (id === null || id === undefined || (typeof id === 'string' && id.trim() === '') || (typeof id === 'number' && !Number.isFinite(id))) { missingAt.push(i); return; }
+    const key = typeof id === 'number' || (typeof id === 'string' && /^\d+$/.test(id.trim())) ? `n:${Number(id)}`
+      : typeof id === 'string' ? `s:${id}` : `j:${JSON.stringify(id)}`;
+    if (seen.has(key)) duplicates.push(id);
+    seen.add(key);
+  });
+  return { duplicates, missingAt };
+}
 
 function fingerprint(store) {
   const fp = {};
@@ -86,14 +103,21 @@ async function entitlementInventory() {
   const url = process.env.DATABASE_URL;
   if (!url) return { skipped: 'DATABASE_URL not set' };
   const { Client } = require(path.join(FRONTEND, 'node_modules', 'pg'));
-  const c = new Client({ connectionString: url });
+  // Same TLS policy as the application and the other operator tools (lib/db-tls.ts): verify-full
+  // against PGSSLROOTCERT; certificate verification cannot be switched off in production.
+  const { postgresPoolTarget, databaseHost, isLoopbackDatabaseHost } = await loadApp('lib/db-tls.ts');
+  const target = postgresPoolTarget(url);
+  const c = new Client(target);
   await c.connect();
   try {
     await c.query('BEGIN READ ONLY');
+    const tls = (await c.query('SELECT COALESCE((SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()), false) AS ssl')).rows[0].ssl === true;
+    if (!tls && !isLoopbackDatabaseHost(databaseHost(url))) throw new Error('connection is not TLS-encrypted; refusing to read.');
+    const connection = { tls, certificateVerified: !!(target.ssl && target.ssl.rejectUnauthorized && target.ssl.ca), readOnlyTransaction: true };
     const rows = (await c.query(`SELECT course_id, enrollment_source, settlement_status, access_state, COUNT(*)::int AS n FROM commerce.enrollments WHERE course_id LIKE 'TS:%' GROUP BY 1,2,3,4 ORDER BY 1`)).rows;
     const orders = (await c.query(`SELECT COUNT(*)::int AS n FROM commerce.order_items WHERE course_id LIKE 'TS:%'`).catch(() => ({ rows: [{ n: null }] }))).rows[0].n;
     await c.query('ROLLBACK');
-    return { testSeriesEnrolmentRows: rows.reduce((m, r) => m + r.n, 0), bySeries: rows, testSeriesOrderItems: orders };
+    return { connection, testSeriesEnrolmentRows: rows.reduce((m, r) => m + r.n, 0), bySeries: rows, testSeriesOrderItems: orders };
   } finally { await c.end(); }
 }
 
@@ -111,7 +135,9 @@ async function main() {
   const sellingLib = await loadApp('lib/testseries/selling.ts');
   const s = loadStores(store);
   const counts = Object.fromEntries(STORES.map((f) => [f, s[f].length]));
-  const duplicates = Object.fromEntries(STORES.map((f) => [f, dupIds(s[f])]).filter(([, d]) => d.length));
+  const ids = Object.fromEntries(STORES.map((f) => [f, idIssues(s[f])]));
+  const duplicates = Object.fromEntries(Object.entries(ids).filter(([, v]) => v.duplicates.length).map(([f, v]) => [f, v.duplicates]));
+  const missingIds = Object.fromEntries(Object.entries(ids).filter(([, v]) => v.missingAt.length).map(([f, v]) => [f, v.missingAt]));
   const plan = (cur) => {
     const p = papersLib.planLegacyPapers(cur['test-series.json'], cur['questions.json'], cur[PAPERS]);
     const blocked = new Set(p.problems.map((x) => x.seriesId).filter(Boolean));
@@ -124,7 +150,7 @@ async function main() {
 
   if (cmd === 'inventory') {
     const out = {
-      tool: TOOL, status: 'OK', mode: 'READ_ONLY', at: new Date().toISOString(), dataDir, counts, duplicateIds: duplicates, fingerprint: fingerprint(store),
+      tool: TOOL, status: 'OK', mode: 'READ_ONLY', at: new Date().toISOString(), dataDir, counts, duplicateIds: duplicates, missingIds, fingerprint: fingerprint(store),
       series: s['test-series.json'].map((t) => ({ id: t.id, examTag: t.examTag, status: t.status, courseId: t.courseId ?? null, price: t.price, isFree: !!t.isFree, questions: (t.questionIds || []).length, markingScheme: t.markingScheme || null, independentSale: t.independentSale || null })),
       plan: { tests: p1.papers.map((x) => ({ id: x.id, seriesId: x.seriesId, status: x.status, questions: x.sections[0].questionIds.length, marking: x.legacyMarking })), bundles: p1.bundles.map((b) => ({ seriesId: b.seriesId, courseId: b.courseId })) },
       problems: p1.problems,
@@ -145,9 +171,11 @@ async function main() {
   const operator = String(a.operator || '').trim();
   if (operator.length < 2) refuse('--operator "<name>" is required.');
   if (Object.keys(duplicates).length) refuse(`duplicate ids in ${Object.keys(duplicates).join(', ')}; resolve before backfilling.`);
+  if (Object.keys(missingIds).length) refuse(`rows without an id in ${Object.keys(missingIds).join(', ')}; resolve before backfilling.`);
+  const entBefore = await entitlementInventory().catch((e) => ({ error: e.message }));
   const summary = { tests: p1.papers.length, bundles: p1.bundles.length };
   if (!a.confirm) {
-    console.log(JSON.stringify({ tool: TOOL, status: 'DRY_RUN', plan: summary, problems: p1.problems, counts, note: 'Nothing written. Re-run with --confirm to write migrated tests and bundles.' }, null, 2));
+    console.log(JSON.stringify({ tool: TOOL, status: 'DRY_RUN', plan: summary, problems: p1.problems, counts, entitlements: entBefore, note: 'Nothing written. Re-run with --confirm to write migrated tests and bundles.' }, null, 2));
     process.exit(p1.problems.length ? 3 : 0);
   }
   if (!summary.tests && !summary.bundles) {
@@ -204,8 +232,12 @@ async function main() {
   const line = { at: new Date().toISOString(), tool: TOOL, op: 'test-series-backfill', operator, written, verify, auditDir, ok };
   fs.mkdirSync(path.join(dataDir, 'audit'), { recursive: true });
   fs.appendFileSync(path.join(dataDir, 'audit', 'operations.log.jsonl'), JSON.stringify(line) + '\n');
-  console.log(JSON.stringify({ tool: TOOL, status: ok ? 'APPLIED' : 'VERIFY_FAILED', written, verify, problems: p1.problems, auditDir, rollback: `restore ${PAPERS} and ${BUNDLES} from ${auditDir} (or delete both; the previous release never reads them)` }, null, 2));
+  const entAfter = await entitlementInventory().catch((e) => ({ error: e.message }));
+  const strip = (e) => (e && !e.error ? { rows: e.testSeriesEnrolmentRows, bySeries: e.bySeries, orderItems: e.testSeriesOrderItems } : e);
+  const entitlements = { before: entBefore, after: entAfter, unchanged: !entBefore.error && !entAfter.error ? JSON.stringify(strip(entBefore)) === JSON.stringify(strip(entAfter)) : null };
+  console.log(JSON.stringify({ tool: TOOL, status: ok ? 'APPLIED' : 'VERIFY_FAILED', written, verify, entitlements, problems: p1.problems, auditDir, rollback: `restore ${PAPERS} and ${BUNDLES} from ${auditDir} (or delete both; the previous release never reads them)` }, null, 2));
   process.exit(ok ? (p1.problems.length ? 3 : 0) : 1);
 }
 
-main().catch((e) => { console.error(JSON.stringify({ tool: TOOL, status: 'ERROR', error: e.message })); process.exit(1); });
+if (require.main === module) main().catch((e) => { console.error(JSON.stringify({ tool: TOOL, status: 'ERROR', error: e.message })); process.exit(1); });
+module.exports = { idIssues };
