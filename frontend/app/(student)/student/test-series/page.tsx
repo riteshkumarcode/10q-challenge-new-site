@@ -67,7 +67,7 @@ export default function StudentTestSeriesPage() {
         <div className="font-bold text-slate-900">{t.title}</div>
         <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-slate-500">
           <span className="flex items-center gap-1"><Clock className="h-3.5 w-3.5" aria-hidden="true" />{t.durationMinutes} min</span>
-          <span>{t.questions} questions{t.hasBonus ? ' + bonus' : ''}</span><span>{t.maxMarks} marks</span>
+          <span>{t.questions} questions{t.hasBonus ? ' + bonus' : ''}</span><span>{t.maxMarks} marks{t.bonusMaxMarks ? ` (incl. ${t.bonusMaxMarks} bonus)` : ''}</span>
           {t.attemptLimit ? <span>{t.attemptsUsed}/{t.attemptLimit} attempts used</span> : null}
           {t.startsAt && t.state === 'UPCOMING' && <span className="flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />Opens {when(t.startsAt)}</span>}
           {t.endsAt && t.state !== 'UPCOMING' && <span>Closes {when(t.endsAt)}</span>}

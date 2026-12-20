@@ -72,7 +72,7 @@ export function configurationOf(cat: ExamCategory, patterns: ExamPattern[] = rea
   if (!cat.defaultPatternId) return { state: 'NOT_CONFIGURED' as ConfigurationState, pattern: null };
   const p = patterns.find((x) => Number(x.id) === Number(cat.defaultPatternId));
   if (!p) return { state: 'MISSING' as ConfigurationState, pattern: null };
-  const state: ConfigurationState = p.status === 'Archived' ? 'ARCHIVED' : p.verification?.status === 'VERIFIED' ? 'VERIFIED' : 'UNVERIFIED';
+  const state: ConfigurationState = p.status === 'Archived' ? 'ARCHIVED' : p.verification?.status === 'VERIFIED' && String(p.verification?.source || '').trim() ? 'VERIFIED' : 'UNVERIFIED';
   return {
     state,
     pattern: {

@@ -5,6 +5,7 @@ import { hasPermission } from '@/lib/auth/permissions';
 import { getAttemptById } from '@/lib/db/test-attempts';
 import { buildAttemptScorecard } from '@/lib/db/test-evaluation';
 import { requireAuth } from '@/lib/auth/serverAuth';
+import { resultDisplayMax } from '@/lib/testseries/score-display';
 
 export const dynamic = 'force-dynamic';
 
@@ -70,7 +71,7 @@ export async function GET(
     if (!vis.result) return NextResponse.json({ success: false, error: vis.reason || 'Results are not released yet.', code: 'RESULT_HIDDEN' }, { status: 403 });
     if (isV2(attempt)) {
       const r: any = attempt.result;
-      return NextResponse.json({ success: true, engineVersion: 2, reportUrl: `/api/student/tests/attempts/${attempt.id}/report`, data: { attemptId: attempt.id, paperId: attempt.paperId, paperTitle: attempt.paperTitle, finalScore: r.finalScore, maximumMarks: r.maximumMarks, accuracy: r.accuracy, submittedAt: r.submittedAt } });
+      return NextResponse.json({ success: true, engineVersion: 2, reportUrl: `/api/student/tests/attempts/${attempt.id}/report`, data: { attemptId: attempt.id, paperId: attempt.paperId, paperTitle: attempt.paperTitle, finalScore: r.finalScore, maximumMarks: r.maximumMarks, displayMaxMarks: resultDisplayMax(r), accuracy: r.accuracy, submittedAt: r.submittedAt } });
     }
 
     // 4. Build Authoritative Server-Side Scorecard DTO

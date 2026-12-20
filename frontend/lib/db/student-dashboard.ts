@@ -20,6 +20,7 @@ import { readQuestionsFromDb } from './questions';
 import { readSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
 import { visibilityFor } from '../testseries/student';
+import { resultDisplayMax } from '../testseries/score-display';
 
 export interface DashboardStudentProfile {
   id: number;
@@ -595,7 +596,9 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
   if (completedAttempts.length > 0) {
     const top = completedAttempts[0];
     const res = top.result!;
-    const pct = res.maximumMarks > 0 ? Number(((res.finalScore / res.maximumMarks) * 100).toFixed(2)) : 0;
+    // Display maximum includes any bonus section (stored result unchanged).
+    const shownMax = resultDisplayMax(res as any);
+    const pct = shownMax > 0 ? Number(((res.finalScore / shownMax) * 100).toFixed(2)) : 0;
 
     latestScore = {
       attemptId: top.id,
@@ -604,7 +607,7 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
       examTag: top.examTag,
       submittedAt: top.submittedAt || res.submittedAt,
       finalScore: res.finalScore,
-      maximumMarks: res.maximumMarks,
+      maximumMarks: shownMax,
       percentageScore: pct,
       accuracy: res.accuracy,
       submissionReason: top.submissionReason || res.submissionReason || 'MANUAL',
@@ -636,8 +639,8 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
       attemptId: highestAttempt.id,
       paperTitle: highestAttempt.paperTitle,
       finalScore: hRes.finalScore,
-      maximumMarks: hRes.maximumMarks,
-      percentageScore: hRes.maximumMarks > 0 ? Number(((hRes.finalScore / hRes.maximumMarks) * 100).toFixed(2)) : 0,
+      maximumMarks: resultDisplayMax(hRes as any),
+      percentageScore: resultDisplayMax(hRes as any) > 0 ? Number(((hRes.finalScore / resultDisplayMax(hRes as any)) * 100).toFixed(2)) : 0,
     };
   }
 

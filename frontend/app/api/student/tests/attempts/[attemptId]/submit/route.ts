@@ -3,6 +3,7 @@ import { submitTestAttempt } from '@/lib/db/test-attempts';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { visibilityFor } from '@/lib/testseries/student';
 import { getAttemptById } from '@/lib/db/test-attempts';
+import { resultDisplayMax } from '@/lib/testseries/score-display';
 
 export const dynamic = 'force-dynamic';
 
@@ -64,6 +65,8 @@ export async function POST(
       negativeMarks: outcome.result.negativeMarks,
       finalScore: outcome.result.finalScore,
       maximumMarks: outcome.result.maximumMarks,
+      // Display maximum: main + bonus (finalScore already includes bonus marks earned).
+      displayMaxMarks: resultDisplayMax(outcome.result as any),
       accuracy: outcome.result.accuracy,
     };
 

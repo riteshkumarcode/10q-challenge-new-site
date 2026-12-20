@@ -47,7 +47,7 @@ export function ReportV2({ attemptId }: { attemptId: string }) {
   if (!r) return <div className="p-10 text-center text-sm text-slate-500" role="status">Loading your report…</div>;
   const q = r.quick;
   const tiles = [
-    ['Score', `${q.score} / ${q.maxMarks}`], ['Accuracy', q.accuracy == null ? '—' : `${q.accuracy}%`], ['Attempted', `${q.attempted} / ${q.totalQuestions}`],
+    ['Score', `${q.score} / ${q.totalMaxMarks ?? q.maxMarks}`], ['Accuracy', q.accuracy == null ? '—' : `${q.accuracy}%`], ['Attempted', `${q.attempted} / ${q.totalQuestions}`],
     ['Correct', q.correct], ['Incorrect', q.incorrect], ['Partial', q.partial], ['Not answered', q.unattempted], ['Not visited', q.notVisited],
     ['Time used', `${q.minutesUsed} min`], ['Avg time / question', secs(q.avgTimePerQuestionSec)], ['Marks lost (wrong)', q.marksLost], ['Marks missed (unanswered)', q.missedMarks],
   ];

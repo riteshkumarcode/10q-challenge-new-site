@@ -811,7 +811,7 @@ function LegacyAttemptSessionPage({ params }: AttemptSessionPageProps) {
           <div className="p-4 rounded-2xl bg-[#F6F4FD] border border-[#E7E3F5]">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#6E6990] block">Score</span>
             <span className="text-2xl font-black text-[#5034EB]">
-              {submissionResult.finalScore} <span className="text-xs font-bold text-[#6E6990]">/ {submissionResult.maximumMarks}</span>
+              {submissionResult.finalScore} <span className="text-xs font-bold text-[#6E6990]">/ {(submissionResult as any).displayMaxMarks ?? submissionResult.maximumMarks}</span>
             </span>
           </div>
           <div className="p-4 rounded-2xl bg-[#F6F4FD] border border-[#E7E3F5]">

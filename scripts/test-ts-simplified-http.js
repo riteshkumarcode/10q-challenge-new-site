@@ -376,15 +376,105 @@ const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000
   });
 
   // ------------------------------------------------------------------ extensibility + hiding
-  await step('S14', 'new category can be added (VITEEE) and hidden; hidden categories disappear from the student chips, series stay accessible', async () => {
+  await step('S14', 'new category can be added (VITEEE); a Hidden category and ALL its series disappear from the student page (not moved to All/Other); entitlement untouched', async () => {
     ok(await A.req('POST', '/api/admin/ts/categories', { key: 'VITEEE', name: 'VITEEE', examTags: ['VITEEE'] }), 201, 'add');
     assert.deepStrictEqual((await cats()).categories.map((c) => c.key), ['BITSAT', 'JEE_MAIN', 'COMEDK', 'VITEEE']);
+    const comedkIds = (await cat('COMEDK')).seriesIds;
     ok(await A.req('PUT', '/api/admin/ts/categories/COMEDK', { status: 'Hidden' }), 200, 'hide COMEDK');
-    const d = (await S3.req('GET', '/api/student/test-series')).json.data;
-    assert.ok(!d.categories.some((c) => c.key === 'COMEDK'), 'chip hidden');
-    const row = d.series.find((x) => x.id === ctx.comedkSeries.id);
-    assert.ok(row && row.access.canStart, 'series still accessible'); assert.strictEqual(row.category, null);
+    for (const S of [S1, S2, S3]) {
+      const d = (await S.req('GET', '/api/student/test-series')).json.data;
+      assert.ok(!d.categories.some((c) => c.key === 'COMEDK'), `${S.name}: chip hidden`);
+      const leaked = d.series.filter((x) => comedkIds.includes(x.id));
+      assert.deepStrictEqual(leaked.map((x) => x.id), [], `${S.name}: hidden-category series listed`);
+      assert.ok(Object.values(d.groups).every((ids) => !ids.some((id) => comedkIds.includes(id))), `${S.name}: not in any group (All / Other / Available)`);
+      assert.ok(Object.values(d.tests).every((list) => !list.some((x) => comedkIds.includes(x.seriesId))), `${S.name}: no tests from hidden series`);
+    }
+    // Hiding is presentation only: the entitled student can still start the test directly.
+    const mockId = readStore('test-papers').find((x) => x.seriesId === ctx.comedkSeries.id && x.testType === 'FULL_MOCK').id;
+    const st = await S3.req('POST', `/api/student/tests/${mockId}/start`);
+    assert.ok([200, 201].includes(st.status), `entitled start while hidden: ${st.status} ${st.text}`);
     ok(await A.req('PUT', '/api/admin/ts/categories/COMEDK', { status: 'Active' }), 200, 'restore');
+    const back = (await S3.req('GET', '/api/student/test-series')).json.data;
+    assert.ok(back.series.some((x) => x.id === ctx.comedkSeries.id && x.category === 'COMEDK'), 'visible again after restore');
+  });
+
+  // ------------------------------------------------------------------ series update API allowlist
+  await step('S17', 'series update API: unknown / server-owned / wrongly typed fields refused (400) and nothing written; non-admins refused', async () => {
+    const id = ctx.jeeSeries.id;
+    const rec = () => JSON.stringify(readStore('test-series').find((x) => x.id === id));
+    const before = rec();
+    for (const body of [{ version: 99 }, { versions: [] }, { createdBy: 'x' }, { independentSale: { enabled: true, salesActive: true } }, { markingScheme: { positiveMarks: 100, negativeMarks: 0 } },
+      { questionIds: [1] }, { title: 'ok', isAdmin: true }, { price: '1' }, { status: 'Deleted' }, { durationMinutes: 0 }, { title: 'x', examTag: '' }, {}]) {
+      const r = await A.req('PUT', `/api/admin/test-series/${id}`, body);
+      ok(r, 400, `refused ${JSON.stringify(body)}`);
+    }
+    const raw = await fetch(`${BASE}/api/admin/test-series/${id}`, { method: 'PUT', headers: { Origin: BASE, cookie: A.cookie(), 'x-csrf-token': A.csrf, 'content-type': 'application/json' }, body: '{not json' });
+    assert.strictEqual(raw.status, 400, 'malformed JSON');
+    ok(await A.req('PUT', '/api/admin/test-series/abc', { title: 'x' }), 400, 'bad id');
+    assert.strictEqual((await anon.req('PUT', `/api/admin/test-series/${id}`, { title: 'x' })).status, 401);
+    assert.strictEqual((await S1.req('PUT', `/api/admin/test-series/${id}`, { title: 'x' })).status, 403);
+    assert.strictEqual((await F.req('PUT', `/api/admin/test-series/${id}`, { title: 'x' })).status, 403);
+    ok(await A.req('PUT', `/api/admin/test-series/${id}`, { title: 'x' }, { 'x-csrf-token': 'forged' }), 403, 'forged CSRF');
+    assert.strictEqual(rec(), before, 'series record byte-identical after every refused request');
+  });
+
+  await step('S18', 'series update API: allowed fields save; the classic editor payload still works; untouched fields keep their values', async () => {
+    const id = ctx.jeeSeries.id;
+    const cur = readStore('test-series').find((x) => x.id === id);
+    const r = await A.req('PUT', `/api/admin/test-series/${id}`, { description: 'Updated by suite', targetYear: 2028 });
+    ok(r, 200, 'partial update');
+    const after = readStore('test-series').find((x) => x.id === id);
+    assert.strictEqual(after.description, 'Updated by suite'); assert.strictEqual(after.targetYear, 2028);
+    for (const k of ['title', 'examTag', 'price', 'status', 'patternId', 'independentSale', 'courseId', 'version']) assert.deepStrictEqual(after[k], cur[k], `${k} unchanged`);
+    const classic = { courseId: null, showOnPublicSite: true, isFree: false, instructions: ['Read carefully'], title: `${TAG} BITSAT Full Mock Series ${RUN}`, examTag: 'BITSAT', targetYear: 2027, description: 'Suite series', durationMinutes: 180, totalQuestions: 130, totalMarks: 390, price: 499, status: 'Published' };
+    ok(await A.req('PUT', `/api/admin/test-series/${ctx.bitsSeries.id}`, classic), 200, 'classic editor save');
+  });
+
+  // ------------------------------------------------------------------ score display includes bonus
+  await step('S19', 'score display: BITSAT maximum shown as 390 + 36 bonus = 426 everywhere; stored result (414 / 390) unchanged; no-bonus test unchanged', async () => {
+    const stored = readStore('test-attempts').find((a) => a.id === ctx.bitsAttempt);
+    assert.strictEqual(stored.result.finalScore, 414); assert.strictEqual(stored.result.maximumMarks, 390); assert.strictEqual(stored.result.v2.bonusMaxMarks, 36);
+    const d = (await S1.req('GET', '/api/student/test-series')).json.data;
+    const t = d.series.find((x) => x.id === ctx.bitsSeries.id).tests.find((x) => x.id === ctx.bitsTest.id);
+    assert.deepStrictEqual([t.maxMarks, t.mainMaxMarks, t.bonusMaxMarks, t.lastScore.score, t.lastScore.maxMarks], [426, 390, 36, 414, 426]);
+    const res = d.results.find((x) => x.attemptId === ctx.bitsAttempt);
+    assert.deepStrictEqual([res.score, res.maxMarks], [414, 426]);
+    const rep = (await S1.req('GET', `${base(ctx.bitsAttempt)}/report`)).json;
+    const q = (rep.data || rep).quick;
+    assert.deepStrictEqual([q.score, q.maxMarks, q.totalMaxMarks, q.bonusMaxMarks], [414, 390, 426, 36]);
+    const list = (await S1.req('GET', '/api/student/tests/attempts')).json;
+    const row = (list.data || list.attempts || []).find((x) => x.id === ctx.bitsAttempt);
+    assert.ok(row, 'attempt in classic list'); assert.strictEqual(row.maximumMarks, 426); assert.ok(row.percentage <= 100, `percentage ${row.percentage}`);
+    const adm = (await A.req('GET', `/api/admin/ts/attempts?search=${ctx.bitsAttempt}`)).json.data.find((x) => x.id === ctx.bitsAttempt);
+    assert.deepStrictEqual([adm.score.final, adm.score.max, adm.score.mainMax], [414, 426, 390]);
+    const jee = (await S2.req('GET', '/api/student/test-series')).json.data.results.find((x) => x.attemptId === ctx.jeeAttempt);
+    assert.deepStrictEqual([jee.score, jee.maxMarks], [7, 16], 'no bonus: maximum unchanged');
+    assert.strictEqual(JSON.stringify(readStore('test-attempts').find((a) => a.id === ctx.bitsAttempt)), JSON.stringify(stored), 'reading never rewrites the attempt');
+  });
+
+  // ------------------------------------------------------------------ verification + bonus timer guards
+  await step('S20', 'separate bonus timer refused on unverified configurations and tests; VERIFIED needs a recorded source; BITSAT / JEE Main / COMEDK stay unverified', async () => {
+    const pat = (await A.req('GET', `/api/admin/ts/patterns/${ctx.bitsPattern.id}`)).json.data;
+    const strip = ({ id, patternKey, version, status, publishedAt, createdAt, updatedAt, createdBy, updatedBy, ...rest }) => rest;
+    const timer = await A.req('PUT', `/api/admin/ts/patterns/${pat.id}`, { ...strip(pat), bonus: { ...pat.bonus, separateTimer: true, durationMinutes: 20 }, expectedUpdatedAt: pat.updatedAt });
+    ok(timer, 400, 'pattern bonus timer while unverified');
+    assert.match(JSON.stringify(timer.json), /separate bonus timer/i);
+    const noSrc = await A.req('PUT', `/api/admin/ts/patterns/${pat.id}`, { ...strip(pat), verification: { status: 'VERIFIED', source: '', note: '' }, expectedUpdatedAt: pat.updatedAt });
+    ok(noSrc, 400, 'VERIFIED without a source');
+    const tt = (await A.req('GET', `/api/admin/ts/tests/${ctx.bitsTest.id}`)).json.data;
+    const { questions, exam, series, publishProblems, attempts, ...rest } = tt;
+    const body = { ...rest, sections: tt.sections.map(({ questions: _q, ...x }) => x), bonus: { ...tt.bonus, separateTimer: true, durationMinutes: 20 }, expectedVersion: tt.version };
+    const tr = await A.req('PUT', `/api/admin/ts/tests/${ctx.bitsTest.id}`, body);
+    ok(tr, 400, 'test bonus timer on an unverified configuration');
+    const pats = readStore('exam-patterns');
+    for (const name of ['BITSAT (reference)', 'JEE Main (reference)']) {
+      const p = pats.find((x) => x.name === name);
+      assert.strictEqual(p.verification.status, 'UNVERIFIED', name); assert.strictEqual(p.bonus.separateTimer || false, false, `${name} timer off`);
+    }
+    const d = await cats();
+    for (const c of d.categories.filter((x) => ['BITSAT', 'JEE_MAIN', 'COMEDK'].includes(x.key))) assert.notStrictEqual(c.configuration.state, 'VERIFIED', `${c.key} not verified`);
+    assert.ok(!pats.some((p) => /comedk/i.test(p.name) && p.verification.status === 'VERIFIED'), 'no verified COMEDK configuration');
+    assert.strictEqual(readStore('test-papers').find((x) => x.id === ctx.bitsTest.id).bonus.separateTimer, false);
   });
 
   // ------------------------------------------------------------------ admin pages render; protected

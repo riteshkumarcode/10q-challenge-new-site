@@ -44,7 +44,7 @@ export function renderReportPdf(r: AttemptReport): Buffer {
   ], { size: 9.5 });
   doc.gap(10);
   doc.stats([
-    { label: 'SCORE', value: `${q.score} / ${q.maxMarks}` },
+    { label: 'SCORE', value: `${q.score} / ${(q as any).totalMaxMarks ?? q.maxMarks}` },
     { label: 'ACCURACY', value: p(q.accuracy) },
     { label: 'ATTEMPT RATE', value: p(q.attemptRate) },
     { label: 'TIME USED', value: `${q.minutesUsed} min` },

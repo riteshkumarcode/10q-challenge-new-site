@@ -46,7 +46,8 @@ const pattern = (o) => ({ id: 1, name: 'P', version: 1, status: 'Draft', duratio
     const u = C.configurationOf({ ...base, defaultPatternId: 1 }, [pattern()]);
     assert.strictEqual(u.state, 'UNVERIFIED');
     assert.deepStrictEqual(u.pattern.bonus, { enabled: true, questionCount: 12, separateTimer: false, unlockRule: 'ALL_MAIN_ANSWERED' });
-    assert.strictEqual(C.configurationOf({ ...base, defaultPatternId: 1 }, [pattern({ verification: { status: 'VERIFIED' } })]).state, 'VERIFIED');
+    assert.strictEqual(C.configurationOf({ ...base, defaultPatternId: 1 }, [pattern({ verification: { status: 'VERIFIED', source: '' } })]).state, 'UNVERIFIED', 'VERIFIED without a recorded source is not shown as verified');
+    assert.strictEqual(C.configurationOf({ ...base, defaultPatternId: 1 }, [pattern({ verification: { status: 'VERIFIED', source: 'Official brochure p.4' } })]).state, 'VERIFIED');
   });
   const ctx = { patterns: [pattern(), pattern({ id: 2, status: 'Archived' })], examIds: new Set([7]) };
   await t('C5 input validation: key format, duplicate key, tag clash, archived/missing pattern, unknown exam', () => {

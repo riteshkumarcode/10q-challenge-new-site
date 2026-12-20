@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAttemptsForStudent } from '@/lib/db/test-attempts';
 import { requireAuth } from '@/lib/auth/serverAuth';
 import { visibilityFor } from '@/lib/testseries/student';
+import { resultDisplayMax } from '@/lib/testseries/score-display';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,10 +46,9 @@ export async function GET(req: NextRequest) {
       // Result visibility (test settings): a hidden result is never sent, not even the score.
       const hidden = a0.status === 'COMPLETED' && !visibilityFor(a0, false).result;
       const a = hidden ? { ...a0, result: undefined } : a0;
-      const percentage =
-        a.result && a.result.maximumMarks > 0
-          ? Number(((a.result.finalScore / a.result.maximumMarks) * 100).toFixed(2))
-          : null;
+      // Display maximum includes any bonus section (stored result unchanged).
+      const shownMax = a.result ? resultDisplayMax(a.result as any) : 0;
+      const percentage = a.result && shownMax > 0 ? Number(((a.result.finalScore / shownMax) * 100).toFixed(2)) : null;
 
       return {
         id: a.id,
@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
         submittedAt: a.submittedAt || null,
         submissionReason: a.submissionReason || null,
         score: a.result?.finalScore ?? null,
-        maximumMarks: a.result?.maximumMarks ?? a.totalMarks,
+        maximumMarks: a.result ? shownMax : a.totalMarks,
         percentage,
         accuracy: a.result?.accuracy ?? null,
         attemptedQuestions: a.result?.attemptedQuestions ?? null,

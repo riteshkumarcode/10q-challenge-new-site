@@ -211,6 +211,8 @@ export function validatePattern(p: ReturnType<typeof normPattern>, forPublish: b
     if (s.durationMinutes !== null && !(s.durationMinutes > 0)) errs.push(`Section "${s.name || s.key}": section time must be greater than 0.`);
     if (s.markingSchemeId !== null && !byId.has(s.markingSchemeId)) errs.push(`Section "${s.name || s.key}": marking scheme #${s.markingSchemeId} does not exist.`);
   }
+  // "Verified" always carries its evidence: the official source must be recorded.
+  if (p.verification?.status === 'VERIFIED' && !String(p.verification.source || '').trim()) errs.push('Record the official source (brochure / bulletin and page) before marking this configuration verified.');
   const timed = p.sections.filter((s) => s.durationMinutes !== null);
   const sumTimed = timed.reduce((m, s) => m + (s.durationMinutes || 0), 0);
   if (sumTimed > p.durationMinutes) errs.push(`Section times add up to ${sumTimed} minutes, more than the total ${p.durationMinutes}.`);
@@ -222,6 +224,8 @@ export function validatePattern(p: ReturnType<typeof normPattern>, forPublish: b
     const dist = b.distribution.reduce((m, d) => m + d.count, 0);
     if (b.distribution.length && dist !== b.questionCount) errs.push(`Bonus distribution adds up to ${dist}, but the bonus question count is ${b.questionCount}.`);
     if (b.separateTimer && !(Number(b.durationMinutes) > 0)) errs.push('The bonus timer is on: set the bonus time in minutes.');
+    // A separate bonus timer is an exam rule: only on a configuration verified against the official source.
+    if (b.separateTimer && (p.verification?.status !== 'VERIFIED' || !p.verification?.source)) errs.push('A separate bonus timer can only be switched on for an exam configuration verified against the official brochure (with its source recorded).');
     if (b.markingSchemeId !== null && !byId.has(b.markingSchemeId)) errs.push(`Bonus marking scheme #${b.markingSchemeId} does not exist.`);
     if (b.maxBonusScore !== null && !(b.maxBonusScore > 0)) errs.push('Maximum bonus score must be greater than 0 or empty.');
   }

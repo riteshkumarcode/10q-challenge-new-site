@@ -3,6 +3,7 @@ import { getTestSeriesById, updateTestSeries, deleteTestSeries } from '@/lib/db/
 import { requireAdmin } from '@/lib/auth/serverAuth';
 import { withAudit } from '@/lib/admin/with-audit';
 import { auditLoaders } from '@/lib/admin/audit-loaders';
+import { parseSeriesUpdate } from '@/lib/testseries/series-update-input';
 
 import { getCommerceDb } from '@/lib/commerce/db';
 import { testSeriesProductKey } from '@/lib/commerce/product-keys';
@@ -24,9 +25,14 @@ async function PUT_handler(req: NextRequest, { params }: { params: Promise<{ id:
   if (!auth.authenticated || !auth.user) return auth.errorResponse!;
 
   const { id } = await params;
-  const body = await req.json();
+  if (!/^\d{1,9}$/.test(String(id)) || Number(id) <= 0) return NextResponse.json({ success: false, error: 'Invalid test series id.' }, { status: 400 });
+  let raw: unknown;
+  try { raw = await req.json(); } catch { return NextResponse.json({ success: false, error: 'Invalid request body.' }, { status: 400 }); }
+  // Strict allowlist: the raw body is never merged into the stored record (see series-update-input.ts).
+  const parsed = parseSeriesUpdate(raw);
+  if (!parsed.ok) return NextResponse.json({ success: false, error: parsed.error, ...(parsed.fields ? { fields: parsed.fields } : {}) }, { status: 400 });
   const adminUser = `${auth.user.fullName} (${auth.user.email})`;
-  const result = await updateTestSeries(Number(id), body, adminUser);
+  const result = await updateTestSeries(Number(id), parsed.value as any, adminUser);
   if (!result.success) return NextResponse.json({ success: false, error: result.error }, { status: 400 });
   return NextResponse.json({ success: true, data: result.testSeries });
 }

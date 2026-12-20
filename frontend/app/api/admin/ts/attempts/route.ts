@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { adminFor, posId, serverError } from '@/lib/testseries/admin-api';
 import { readTestAttemptsFromDb } from '@/lib/db/test-attempts';
+import { resultDisplayMax } from '@/lib/testseries/score-display';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
       id: x.id, studentId: x.studentId, studentName: x.studentName, studentEmail: x.studentEmail,
       seriesId: Number(x.seriesId ?? x.paperId), testId: x.paperId, testTitle: x.paperTitle, engine: x.v2 ? 'v2' : 'v1',
       status: x.status, startedAt: x.startedAt, submittedAt: x.submittedAt ?? null, submissionReason: x.submissionReason ?? null,
-      score: x.result ? { final: x.result.finalScore, max: x.result.maximumMarks, accuracy: x.result.accuracy, correct: x.result.correctQuestions, incorrect: x.result.incorrectQuestions, unattempted: x.result.unattemptedQuestions } : null,
+      score: x.result ? { final: x.result.finalScore, max: resultDisplayMax(x.result as any), mainMax: x.result.maximumMarks, accuracy: x.result.accuracy, correct: x.result.correctQuestions, incorrect: x.result.incorrectQuestions, unattempted: x.result.unattemptedQuestions } : null,
     }));
     return NextResponse.json({ success: true, data, pagination: { page, pageSize, total } });
   } catch (err) { return serverError('GET /api/admin/ts/attempts', err); }

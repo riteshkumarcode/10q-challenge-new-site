@@ -114,6 +114,10 @@ export function validatePaper(p: Pick<TestPaper, 'title' | 'durationMinutes' | '
   if (sumTimed > p.durationMinutes) errs.push(`Section times add up to ${sumTimed} minutes, more than the test duration ${p.durationMinutes}.`);
   if (p.navigation.mode === 'SEQUENTIAL' && timed.length && timed.length !== p.sections.filter((s) => !s.isBonus).length) errs.push('In sequential mode either every section has its own time or none does.');
   if (p.availability.startsAt && p.availability.endsAt && new Date(p.availability.startsAt) >= new Date(p.availability.endsAt)) errs.push('The availability window ends before it starts.');
+  if (p.bonus.enabled && p.bonus.separateTimer) {
+    const pv = p.patternId ? getPattern(p.patternId) : null;
+    if (!pv || pv.verification?.status !== 'VERIFIED' || !pv.verification?.source) errs.push('A separate bonus timer can only be used when the test is built from an exam configuration verified against the official brochure.');
+  }
   for (const d of [p.availability.startsAt, p.availability.endsAt]) if (d && !Number.isFinite(new Date(d).getTime())) errs.push(`"${d}" is not a valid date.`);
   if (forPublish) {
     const qs = new Map((ctx?.questions || readQuestionsFromDb()).map((q) => [Number(q.id), q]));

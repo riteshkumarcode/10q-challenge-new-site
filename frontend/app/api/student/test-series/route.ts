@@ -11,6 +11,7 @@ import { buildStudentTestSeriesList } from '@/lib/commerce/student-test-series';
 import { studentTestsForSeries, visibilityFor } from '@/lib/testseries/student';
 import { categoryForTag, listCategories } from '@/lib/testseries/categories';
 import { readPapers } from '@/lib/testseries/library';
+import { resultDisplayMax } from '@/lib/testseries/score-display';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,10 +22,14 @@ export async function GET(req: NextRequest) {
   try {
     const published = readTestSeriesFromDb().filter((t) => t.status === 'Published');
     const list = await buildStudentTestSeriesList(auth.user as any, published, staffPreview);
-    const cats = listCategories().filter((c) => c.status === 'Active');
+    const allCats = listCategories();
+    const cats = allCats.filter((c) => c.status === 'Active');
+    // A Hidden exam category hides its series from this page entirely (never moved to "Other").
+    // Access itself is unchanged: entitlements and the start checks do not depend on categories.
+    const hiddenCategory = (tag: unknown) => categoryForTag(tag, allCats)?.status === 'Hidden';
     // test id -> series id (legacy attempts: paperId is the series id, which is also its migrated test id)
     const seriesOfTest = new Map<number, number>(readPapers().map((t) => [Number(t.id), Number(t.seriesId)]));
-    const series = list.map((s: any) => {
+    const series = list.filter((s: any) => !hiddenCategory(s.examTag)).map((s: any) => {
       const record = published.find((p) => p.id === s.id)!;
       const tests = s.access.canStart ? studentTestsForSeries(s.id, auth.user!.id) : [];
       const done = tests.filter((t) => t.lastCompletedAttemptId).length;
@@ -44,7 +49,7 @@ export async function GET(req: NextRequest) {
     const allTests = series.flatMap((s) => s.tests.map((t) => ({ ...t, seriesId: s.id, seriesTitle: s.title })));
     const results = getAttemptsForStudent(auth.user.id)
       .filter((a) => a.status === 'COMPLETED' && a.result)
-      .map((a) => { const shown = visibilityFor(a, false).result; return { attemptId: a.id, testId: a.paperId, seriesId: seriesOfTest.get(Number(a.paperId)) ?? Number(a.paperId), title: a.paperTitle, examTag: a.examTag, submittedAt: a.submittedAt, resultHidden: !shown, score: shown ? a.result!.finalScore : null, maxMarks: shown ? a.result!.maximumMarks : null, accuracy: shown ? a.result!.accuracy : null, engineVersion: (a as any).v2 ? 2 : 1 }; })
+      .map((a) => { const shown = visibilityFor(a, false).result; return { attemptId: a.id, testId: a.paperId, seriesId: seriesOfTest.get(Number(a.paperId)) ?? Number(a.paperId), title: a.paperTitle, examTag: a.examTag, submittedAt: a.submittedAt, resultHidden: !shown, score: shown ? a.result!.finalScore : null, maxMarks: shown ? resultDisplayMax(a.result as any) : null, accuracy: shown ? a.result!.accuracy : null, engineVersion: (a as any).v2 ? 2 : 1 }; })
       .sort((x, y) => String(y.submittedAt).localeCompare(String(x.submittedAt)));
     return NextResponse.json({
       success: true,

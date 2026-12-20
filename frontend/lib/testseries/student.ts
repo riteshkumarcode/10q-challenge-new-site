@@ -6,7 +6,10 @@
 // ==============================================================================
 import { getTestSeriesById, readTestSeriesFromDb, type TestSeriesRecord } from '../db/test-series';
 import { getAttemptsForStudent, type TestAttemptRecord } from '../db/test-attempts';
-import { getPaper, papersForSeries, readPapersStore } from './papers';
+import { getPaper, papersForSeries, questionType, readPapersStore } from './papers';
+import { snapshotMaxMarks } from './score';
+import { readQuestionsFromDb } from '../db/questions';
+import { displayMaxMarks, resultDisplayMax } from './score-display';
 import type { TestPaper } from './types';
 import type { PreviousAttempt } from './analytics';
 
@@ -52,13 +55,20 @@ export function previousAttempts(a: TestAttemptRecord): PreviousAttempt[] {
     .filter((x) => visibilityFor(x, false).result)
     .sort((x, y) => String(x.submittedAt).localeCompare(String(y.submittedAt)))
     .slice(-10)
-    .map((x) => ({ attemptId: x.id, title: x.paperTitle, submittedAt: x.submittedAt!, score: x.result!.finalScore, maxMarks: x.result!.maximumMarks, accuracy: x.result!.accuracy }));
+    .map((x) => ({ attemptId: x.id, title: x.paperTitle, submittedAt: x.submittedAt!, score: x.result!.finalScore, maxMarks: resultDisplayMax(x.result), accuracy: x.result!.accuracy }));
 }
 
 /** Tests a student can see inside a series (published only), with their own attempt summary. */
 export function studentTestsForSeries(seriesId: number, studentId: number) {
   const mine = getAttemptsForStudent(studentId);
   const now = Date.now();
+  // Display only: the maximum shown includes the bonus section (the stored snapshot keeps main only).
+  let qtypes: Map<number, ReturnType<typeof questionType>> | null = null;
+  const bonusMax = (t: TestPaper) => {
+    if (!t.published!.sections.some((x) => x.isBonus && x.questionIds.length)) return 0;
+    qtypes = qtypes || new Map(readQuestionsFromDb().map((q) => [Number(q.id), questionType(q)]));
+    return snapshotMaxMarks(t.published!, (qid) => qtypes!.get(qid) ?? null).bonus;
+  };
   return papersForSeries(seriesId)
     .filter((t) => t.status === 'Published' && t.published)
     .map((t) => {
@@ -69,15 +79,16 @@ export function studentTestsForSeries(seriesId: number, studentId: number) {
       const e = t.availability?.endsAt ? new Date(t.availability.endsAt).getTime() : NaN;
       const state = live ? 'IN_PROGRESS' : Number.isFinite(s) && s > now ? 'UPCOMING' : Number.isFinite(e) && e < now ? 'CLOSED' : done.length ? 'COMPLETED' : 'AVAILABLE';
       const last = done.sort((x, y) => String(y.submittedAt).localeCompare(String(x.submittedAt)))[0];
+      const bm = bonusMax(t);
       return {
         id: t.id, title: t.title, testType: t.testType, durationMinutes: t.published!.durationMinutes,
         questions: t.published!.sections.filter((x) => !x.isBonus).reduce((m, x) => m + x.questionIds.length, 0),
-        maxMarks: t.published!.maxMarks, sections: t.published!.sections.filter((x) => !x.isBonus).map((x) => x.name),
+        maxMarks: displayMaxMarks(t.published!.maxMarks, bm), mainMaxMarks: t.published!.maxMarks, bonusMaxMarks: bm, sections: t.published!.sections.filter((x) => !x.isBonus).map((x) => x.name),
         hasBonus: !!t.published!.bonus.enabled && t.published!.sections.some((x) => x.isBonus),
         startsAt: t.availability?.startsAt || null, endsAt: t.availability?.endsAt || null,
         attemptLimit: t.attemptLimit, attemptsUsed: at.filter((a) => a.status !== 'IN_PROGRESS').length,
         state, activeAttemptId: live?.id ?? null, lastCompletedAttemptId: last?.id ?? null,
-        lastScore: last?.result && visibilityFor(last, false).result ? { score: last.result.finalScore, maxMarks: last.result.maximumMarks } : null,
+        lastScore: last?.result && visibilityFor(last, false).result ? { score: last.result.finalScore, maxMarks: resultDisplayMax(last.result) } : null,
       };
     });
 }
