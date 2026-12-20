@@ -51,7 +51,7 @@ const FORMAT_VERSION = 1;
 const KNOWN_MIGRATIONS = [
   '01_init_commerce_schema', '02_settlement_procedure', '03_orders_coupons_settlement_schema', '04_invoices_schema',
   '05_init_learning_schema', '06_doubts_and_notes_schema', '07_enrolment_corrections', '08_entitlement_lifecycle',
-  '09_order_lifecycle', '10_student_uuid', '11_owner_test_enrollment',
+  '09_order_lifecycle', '10_student_uuid', '11_owner_test_enrollment', '12_topic_progress_context',
 ];
 const REQUIRED_SQLITE_TABLES = ['users', 'user_sessions'];
 const ROOT_MARKER = '.tenq-backup-root';
@@ -829,4 +829,4 @@ async function main() {
 if (require.main === module) {
   main().catch((e) => { console.error(`[tenq-backup] ${e instanceof Refused ? 'REFUSED' : 'ERROR'}: ${scrub(e.message)}`); process.exitCode = e instanceof Refused ? 2 : 1; });
 }
-module.exports = { classify, retentionPlan, assessBootstrap, KNOWN_MIGRATIONS, EXCLUDE_RE, ID_RE, GROUPS, BOOTSTRAP_FILE_RE };
+module.exports = { classify, retentionPlan, assessBootstrap, verifyBackup, KNOWN_MIGRATIONS, EXCLUDE_RE, ID_RE, GROUPS, BOOTSTRAP_FILE_RE };
