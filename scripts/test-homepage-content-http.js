@@ -103,7 +103,11 @@ const ok = (r, want, label) => assert.strictEqual(r.status, want, `${label}: ${r
     const order = [pos('class="tq-ticker"'), pos('class="hs-root'), pos('Top Courses'), pos('Why Students Choose'), pos('Hear It From Our Students'), pos('Latest Blogs')];
     assert.deepStrictEqual([...order].sort((a, b) => a - b), order, `section order ${order}`);
     assert.strictEqual((html.match(/<h1[\s>]/g) || []).length, 1, 'exactly one h1');
-    assert.ok(html.includes('Ace BITSAT With') && html.includes('Turn Your Preparation Into') && html.includes('Your <span class="hs-highlight">VIT Journey') && html.includes('Practice. Analyse. '), 'four slides');
+    assert.ok(html.includes('Prepare Smarter.') && html.includes('<span class="hs-highlight">Practice Better.</span>') && html.includes('Move Closer to Your Dream College.'), 'static hero headline');
+    assert.ok(!html.includes('Ace BITSAT With') && !html.includes('class="hv-'), 'old text slides / code-drawn visual removed');
+    assert.ok(html.includes('aria-roledescription="carousel"') && html.includes('class="hc-card'), 'course card carousel rendered');
+    const ctas = [...html.matchAll(/<a[^>]*class="hc-cta"[^>]*>/g)].map((m) => (m[0].match(/href="([^"]*)"/) || [])[1]);
+    assert.ok(ctas.length >= 1 && ctas.every((h) => /^\/courses\/[^"]+$/.test(h)), `hero CTAs point at course pages: ${ctas}`);
     assert.ok(html.includes('"@type":"Organization"') && html.includes('rel="canonical"'), 'structured data + canonical kept');
     assert.ok(!/approvedBy|updatedBy|videoUrl/.test(html), 'no internal testimonial fields in the page');
   });
@@ -142,6 +146,44 @@ const ok = (r, want, label) => assert.strictEqual(r.status, want, `${label}: ${r
     ok(await admin.req('DELETE', `/api/admin/homepage?id=${created[0]}`), 404, 'delete again');
     const left = (await admin.req('GET', '/api/admin/homepage')).json.data;
     assert.ok(![...left.announcements, ...left.videos].some((r) => String(r.text || r.title || '').includes(TAG)), 'suite records removed');
+  });
+
+  await step('P09', 'hero courses: feature / override / reorder / deactivate / remove; non-public skipped; access control; course records untouched', async () => {
+    const d0 = (await admin.req('GET', '/api/admin/homepage')).json.data;
+    const A = d0.courses.find((c) => c.public);
+    const N = d0.courses.find((c) => !c.public);
+    assert.ok(A && N, 'environment needs one public and one non-public course');
+    const hero = { kind: 'heroCourse', courseId: A.id, headline: `${TAG} Hero A`, description: `${TAG} Hero A description` };
+    ok(await anon.req('POST', '/api/admin/homepage', hero), 401, 'anonymous');
+    ok(await student.req('POST', '/api/admin/homepage', hero), 403, 'student');
+    ok(await admin.req('POST', '/api/admin/homepage', hero, { 'x-csrf-token': 'forged' }), 403, 'forged CSRF');
+    ok(await admin.req('POST', '/api/admin/homepage', { ...hero, courseId: 987654321 }), 404, 'unknown course');
+    ok(await admin.req('POST', '/api/admin/homepage', { ...hero, courseId: 'abc' }), 400, 'non-numeric course');
+    const a = await admin.req('POST', '/api/admin/homepage', hero); ok(a, 201, 'feature A');
+    ok(await admin.req('POST', '/api/admin/homepage', hero), 409, 'feature A twice');
+    const n = await admin.req('POST', '/api/admin/homepage', { kind: 'heroCourse', courseId: N.id, headline: `${TAG} Hero N` }); ok(n, 201, 'feature non-public');
+    const ids = [a.json.data.id, n.json.data.id];
+    const heroHtml = async () => { const h = (await anon.req('GET', '/')).text; const i = h.indexOf('aria-roledescription="carousel"'); assert.ok(i >= 0, 'carousel'); return h.slice(i, h.indexOf('</section>', i)); };
+    let h = await heroHtml();
+    assert.ok(h.includes(`${TAG} Hero A`) && h.includes(`${TAG} Hero A description`), 'headline + description overrides shown');
+    assert.ok(!h.includes(`${TAG} Hero N`), 'non-public course never shown');
+    assert.strictEqual((h.match(/class="hc-card"/g) || []).length, 1, 'only the featured public course is shown');
+    const cta = (h.match(/<a[^>]*class="hc-cta"[^>]*>/) || [''])[0];
+    assert.ok(/href="\/courses\/[^"]+"/.test(cta), `CTA opens the course page: ${cta}`);
+    ok(await anon.req('GET', cta.match(/href="([^"]+)"/)[1]), 200, 'CTA destination');
+    ok(await admin.req('PATCH', '/api/admin/homepage', { kind: 'heroCourse', ids: [...ids].reverse() }), 200, 'reorder');
+    ok(await admin.req('PATCH', '/api/admin/homepage', { kind: 'heroCourse', ids: ids.slice(1) }), 409, 'stale reorder');
+    const order = (await admin.req('GET', '/api/admin/homepage')).json.data.heroCourses.map((r) => r.id);
+    assert.deepStrictEqual(order.filter((x) => ids.includes(x)), [...ids].reverse(), 'saved order');
+    ok(await admin.req('PUT', '/api/admin/homepage', { id: ids[0], active: false }), 200, 'deactivate A');
+    h = await heroHtml();
+    assert.ok(!h.includes(`${TAG} Hero A`) && (h.match(/class="hc-card"/g) || []).length >= 1, 'inactive entry hidden; hero falls back instead of going empty');
+    ok(await student.req('DELETE', `/api/admin/homepage?id=${ids[1]}`), 403, 'student delete');
+    for (const x of ids) ok(await admin.req('DELETE', `/api/admin/homepage?id=${x}`), 200, `remove ${x}`);
+    const d1 = (await admin.req('GET', '/api/admin/homepage')).json.data;
+    assert.deepStrictEqual(d1.courses, d0.courses, 'course records unchanged');
+    assert.strictEqual(d1.heroCourses.filter((r) => ids.includes(r.id)).length, 0, 'hero records removed');
+    assert.deepStrictEqual(d1.heroPreview, d0.heroPreview, 'hero back to its previous list');
   });
 
   await step('P08', 'admin page route: admin 200; anonymous does not get the page', async () => {

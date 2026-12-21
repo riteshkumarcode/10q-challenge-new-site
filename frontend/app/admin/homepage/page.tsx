@@ -1,14 +1,15 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Megaphone, Pencil, Plus, Trash2, Video, Eye, EyeOff, Copy, X, BadgeCheck } from 'lucide-react';
+import { ArrowDown, ArrowUp, Megaphone, Pencil, Plus, Trash2, Video, Eye, EyeOff, Copy, X, BadgeCheck, GraduationCap } from 'lucide-react';
 import { PageHeader } from '@/components/admin/ui/PageHeader';
 import { apiClient } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
 import { canAdmin } from '@/lib/auth/adminAccess';
 
 // Homepage content: announcement ticker + student video testimonials (stored in homepage-content.json).
-// Only approved AND active testimonials ever appear on the public homepage.
+// Only approved AND active testimonials ever appear on the public homepage. Hero courses reference
+// existing course records (no copies); course data always comes from Course Master.
 
 type Icon = 'none' | 'sparkles' | 'book' | 'timer' | 'chart' | 'graduation' | 'megaphone';
 interface Announcement { id: number; kind: 'announcement'; text: string; href: string | null; icon: Icon; active: boolean; order: number; updatedAt: string; updatedBy: string }
@@ -17,7 +18,12 @@ interface VideoItem {
   thumbnailUrl: string | null; approval: 'PENDING' | 'APPROVED' | 'REJECTED'; verifiedStudent: boolean; active: boolean;
   order: number; approvedBy: string | null; approvedAt: string | null; updatedAt: string; updatedBy: string; previewThumbnailUrl?: string | null;
 }
-interface Data { announcements: Announcement[]; videos: VideoItem[]; defaults: Array<{ text: string; href: string | null; icon: Icon }>; icons: Icon[] }
+interface HeroItem { id: number; kind: 'heroCourse'; courseId: number; headline: string | null; description: string | null; active: boolean; order: number; updatedAt: string; updatedBy: string }
+interface CourseOption { id: number; title: string; exam: string | null; public: boolean }
+interface Data {
+  announcements: Announcement[]; videos: VideoItem[]; heroCourses: HeroItem[]; courses: CourseOption[];
+  heroPreview: Array<{ id: number; heading: string }>; defaults: Array<{ text: string; href: string | null; icon: Icon }>; icons: Icon[];
+}
 
 const ICON_LABEL: Record<Icon, string> = { none: 'No icon', sparkles: 'Sparkles', book: 'Book', timer: 'Timer', chart: 'Chart', graduation: 'Graduation cap', megaphone: 'Megaphone' };
 const EXAMS = ['BITSAT', 'JEE Main', 'VITEEE'];
@@ -40,13 +46,14 @@ export default function HomepageContentPage() {
   const canCreate = canAdmin(user?.permissions, 'SEO', 'create');
   const canUpdate = canAdmin(user?.permissions, 'SEO', 'update');
   const canDelete = canAdmin(user?.permissions, 'SEO', 'delete');
-  const [tab, setTab] = useState<'ticker' | 'videos'>('ticker');
+  const [tab, setTab] = useState<'ticker' | 'hero' | 'videos'>('ticker');
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editA, setEditA] = useState<Partial<Announcement> | null>(null);
   const [editV, setEditV] = useState<Partial<VideoItem> | null>(null);
+  const [editH, setEditH] = useState<Partial<HeroItem> | null>(null);
 
   const load = useCallback(async () => {
     try { setData(await call('GET')); setError(null); } catch (e: any) { setError(e.message); }
@@ -58,7 +65,7 @@ export default function HomepageContentPage() {
     try { await fn(); setNotice(ok); await load(); return true; } catch (e: any) { setError(e.message); return false; } finally { setBusy(false); }
   };
 
-  const move = (kind: 'announcement' | 'video', list: Array<{ id: number }>, i: number, dir: -1 | 1) => {
+  const move = (kind: 'announcement' | 'video' | 'heroCourse', list: Array<{ id: number }>, i: number, dir: -1 | 1) => {
     const ids = list.map((x) => x.id);
     const j = i + dir;
     if (j < 0 || j >= ids.length) return;
@@ -68,18 +75,20 @@ export default function HomepageContentPage() {
 
   const announcements = data?.announcements || [];
   const videos = data?.videos || [];
+  const heroItems = data?.heroCourses || [];
+  const courseById = new Map((data?.courses || []).map((c) => [c.id, c]));
   const usingDefaults = data !== null && announcements.length === 0;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
       <PageHeader
         title="Homepage Content"
-        description="Manage the announcement ticker below the navigation and the student video testimonials shown before Latest Blogs."
+        description="Manage the announcement ticker, the courses featured in the homepage hero, and the student video testimonials shown before Latest Blogs."
         breadcrumbs={[{ label: 'Website' }, { label: 'Homepage Content' }]}
       />
 
       <div className="flex gap-2 border-b border-slate-200" role="tablist">
-        {([['ticker', 'Announcement ticker', Megaphone], ['videos', 'Video testimonials', Video]] as const).map(([k, label, I]) => (
+        {([['ticker', 'Announcement ticker', Megaphone], ['hero', 'Hero courses', GraduationCap], ['videos', 'Video testimonials', Video]] as const).map(([k, label, I]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={`-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold ${tab === k ? 'border-[#FFC000] text-[#21164D]' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
             <I className="h-4 w-4" /> {label}
@@ -182,6 +191,105 @@ export default function HomepageContentPage() {
           {announcements.length > 0 && !announcements.some((a) => a.active) && (
             <p className="text-sm text-slate-500">All announcements are inactive, so the ticker is hidden on the homepage.</p>
           )}
+        </section>
+      )}
+
+
+      {data && tab === 'hero' && (
+        <section className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+            The hero carousel shows <strong>real course records</strong> (image, title, short description, exam and price come from Course Master).
+            Feature courses here to choose which ones appear and in what order; a course that is unpublished or deactivated disappears automatically.
+            {heroItems.filter((h) => h.active && courseById.get(h.courseId)?.public).length === 0 && (
+              <span className="mt-2 block font-semibold text-amber-800">No active featured course is public, so the hero currently shows the homepage course list automatically.</span>
+            )}
+            {data.heroPreview.length > 0 && (
+              <span className="mt-2 block text-slate-600">Showing now: {data.heroPreview.map((c) => c.heading).join(' · ')}</span>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-bold text-slate-900">Featured courses ({heroItems.length})</h2>
+            {canCreate && <button className={btnPrimary} onClick={() => setEditH({ courseId: undefined, headline: '', description: '', active: true })}><Plus className="h-4 w-4" /> Feature a course</button>}
+          </div>
+
+          {editH && (
+            <form
+              className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const body = { courseId: editH.courseId, headline: editH.headline || '', description: editH.description || '', active: !!editH.active };
+                const ok = await run(() => (editH.id ? call('PUT', { id: editH.id, ...body }) : call('POST', { kind: 'heroCourse', ...body })), 'Hero course saved.');
+                if (ok) setEditH(null);
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900">{editH.id ? 'Edit featured course' : 'Feature a course'}</h3>
+                <button type="button" className={iconBtn} onClick={() => setEditH(null)} aria-label="Cancel"><X className="h-4 w-4" /></button>
+              </div>
+              <label className="block text-xs font-semibold text-slate-600">Course
+                <select className={`${input} mt-1`} required value={editH.courseId ?? ''} onChange={(e) => setEditH({ ...editH, courseId: Number(e.target.value) })}>
+                  <option value="" disabled>Choose a course…</option>
+                  {data.courses.map((c) => (
+                    <option key={c.id} value={c.id} disabled={!editH.id && heroItems.some((h) => h.courseId === c.id)}>
+                      {c.title}{c.exam ? ` (${c.exam})` : ''}{c.public ? '' : ' — not public'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-xs font-semibold text-slate-600">Promotional headline (optional — replaces the course title on the card, 90 characters)
+                <input className={`${input} mt-1`} maxLength={90} value={editH.headline || ''} onChange={(e) => setEditH({ ...editH, headline: e.target.value })} />
+              </label>
+              <label className="block text-xs font-semibold text-slate-600">Short description (optional — replaces the course&apos;s short description, 200 characters)
+                <textarea className={`${input} mt-1`} rows={2} maxLength={200} value={editH.description || ''} onChange={(e) => setEditH({ ...editH, description: e.target.value })} />
+              </label>
+              <label className="inline-flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={!!editH.active} onChange={(e) => setEditH({ ...editH, active: e.target.checked })} /> Active (shown in the hero)
+              </label>
+              <div className="flex justify-end gap-2">
+                <button type="button" className={btnGhost} onClick={() => setEditH(null)}>Cancel</button>
+                <button type="submit" className={btnPrimary} disabled={busy}>Save</button>
+              </div>
+            </form>
+          )}
+
+          <ul className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
+            {heroItems.length === 0 && <li className="p-4 text-sm text-slate-500">No featured courses yet.</li>}
+            {heroItems.map((h, i) => {
+              const c = courseById.get(h.courseId);
+              const shown = h.active && !!c?.public;
+              return (
+                <li key={h.id} className="flex flex-wrap items-center gap-3 p-3.5">
+                  {canUpdate && (
+                    <div className="flex flex-col gap-1">
+                      <button className={iconBtn} disabled={busy || i === 0} onClick={() => move('heroCourse', heroItems, i, -1)} aria-label="Move up"><ArrowUp className="h-3.5 w-3.5" /></button>
+                      <button className={iconBtn} disabled={busy || i === heroItems.length - 1} onClick={() => move('heroCourse', heroItems, i, 1)} aria-label="Move down"><ArrowDown className="h-3.5 w-3.5" /></button>
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-slate-900">{h.headline || c?.title || `Course #${h.courseId}`}</p>
+                    <p className="mt-0.5 truncate text-xs text-slate-500">
+                      Course: {c ? c.title : `#${h.courseId} (not found)`}{c?.exam ? ` · ${c.exam}` : ''}{h.description ? ' · custom description' : ''}
+                    </p>
+                  </div>
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${shown ? 'bg-[#21164D] text-white' : 'bg-slate-100 text-slate-500'}`}>
+                    {shown ? 'In hero' : !h.active ? 'Inactive' : 'Course not public'}
+                  </span>
+                  {canUpdate && (
+                    <>
+                      <button className={iconBtn} disabled={busy} onClick={() => run(() => call('PUT', { id: h.id, active: !h.active }), h.active ? 'Removed from the hero.' : 'Shown in the hero.')} aria-label={h.active ? 'Deactivate' : 'Activate'}>
+                        {h.active ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                      <button className={iconBtn} onClick={() => setEditH({ ...h, headline: h.headline || '', description: h.description || '' })} aria-label="Edit"><Pencil className="h-3.5 w-3.5" /></button>
+                    </>
+                  )}
+                  {canDelete && (
+                    <button className={iconBtn} disabled={busy} onClick={() => { if (confirm('Remove this course from the hero list? The course itself is not changed.')) run(() => call('DELETE', undefined, `?id=${h.id}`), 'Removed from the hero list.'); }} aria-label="Remove from hero"><Trash2 className="h-3.5 w-3.5" /></button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         </section>
       )}
 

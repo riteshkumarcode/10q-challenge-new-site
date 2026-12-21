@@ -5,6 +5,7 @@ import {
 } from '@/lib/site/public-data';
 import { JsonLd } from '@/components/site/JsonLd';
 import { listPublicAnnouncements, listPublicVideoTestimonials } from '@/lib/site/homepage-content';
+import { listHeroCourses } from '@/lib/site/hero-courses';
 import '@/app/home.css';
 
 export const dynamic = 'force-dynamic';
@@ -34,6 +35,8 @@ export default function HomePage() {
   // Admin-managed homepage content (ticker items; approved + active video testimonials only).
   const announcements = listPublicAnnouncements();
   const videoTestimonials = listPublicVideoTestimonials();
+  // Hero carousel: featured courses from Homepage Content, else the homepage course list.
+  const heroCourses = listHeroCourses();
 
   return (
     <>
@@ -46,7 +49,7 @@ export default function HomePage() {
           ],
         }}
       />
-      <Home courses={courses} exams={exams} blogs={blogs} announcements={announcements} videoTestimonials={videoTestimonials} />
+      <Home courses={courses} exams={exams} blogs={blogs} announcements={announcements} videoTestimonials={videoTestimonials} heroCourses={heroCourses} />
     </>
   );
 }

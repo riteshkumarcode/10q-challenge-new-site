@@ -11,9 +11,12 @@
 //   * a video testimonial is public ONLY when it is active AND approved. Nothing else (pending,
 //     rejected, inactive, internal fields) ever leaves the server through the public readers.
 //   * there are no built-in testimonials: nothing is invented when the store is empty.
+//   * hero courses only REFERENCE existing course records (courseId) with an optional headline /
+//     short-description override; course data itself always comes from the course backend.
 
 import { mutateJsonStores, readJsonArraySafe, readJsonArray, nextId } from '@/lib/academic/json-store';
 import { parseVimeoUrl } from '@/lib/video/vimeo';
+import { readCoursesFromDb } from '@/lib/db/courses';
 
 export const HOMEPAGE_STORE = 'homepage-content.json';
 
@@ -54,7 +57,17 @@ export interface VideoTestimonial extends BaseRecord {
   approvedAt: string | null;
 }
 
-export type HomepageRecord = Announcement | VideoTestimonial;
+/** A course featured in the homepage hero carousel (a reference, never a copy of the course). */
+export interface HeroCourse extends BaseRecord {
+  kind: 'heroCourse';
+  courseId: number;
+  /** Optional promotional headline shown instead of the course title. */
+  headline: string | null;
+  /** Optional short description shown instead of the course's own short description. */
+  description: string | null;
+}
+
+export type HomepageRecord = Announcement | VideoTestimonial | HeroCourse;
 
 /** Built-in ticker copy (supplied by 10Q Challenge), used until an announcement is saved. */
 export const DEFAULT_ANNOUNCEMENTS: Array<Pick<Announcement, 'text' | 'href' | 'icon'>> = [
@@ -165,6 +178,20 @@ function validateVideo(input: Record<string, unknown>, prev?: VideoTestimonial) 
   };
 }
 
+function validateHeroCourse(input: Record<string, unknown>, list: HomepageRecord[], prev?: HeroCourse) {
+  const courseId = 'courseId' in input ? Number(input.courseId) : prev?.courseId;
+  if (!Number.isInteger(courseId) || (courseId as number) < 1) throw new HomepageContentError('Choose a course.');
+  if (!readCoursesFromDb().some((c) => Number(c.id) === courseId)) throw new HomepageContentError('That course does not exist.', 404, 'COURSE_NOT_FOUND');
+  if (list.some((r) => r?.kind === 'heroCourse' && r.courseId === courseId && r.id !== prev?.id)) {
+    throw new HomepageContentError('This course is already featured in the hero.', 409, 'ALREADY_FEATURED');
+  }
+  const opt = (k: 'headline' | 'description', max: number) => {
+    const v = k in input ? clean(input[k], max) : prev?.[k] ?? '';
+    return v ? v : null;
+  };
+  return { courseId: courseId as number, headline: opt('headline', 90), description: opt('description', 200), active: bool(input.active, prev?.active ?? true) };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Reads
 // ---------------------------------------------------------------------------------------------
@@ -173,7 +200,7 @@ const byOrder = (a: BaseRecord, b: BaseRecord) => a.order - b.order || a.id - b.
 
 /** Admin read: every record. A corrupted store throws (the admin must see the problem). */
 export function listHomepageRecords(): HomepageRecord[] {
-  return readJsonArray<HomepageRecord>(HOMEPAGE_STORE).filter((r) => r && (r.kind === 'announcement' || r.kind === 'video')).sort(byOrder);
+  return readJsonArray<HomepageRecord>(HOMEPAGE_STORE).filter((r) => r && isKind(r.kind)).sort(byOrder);
 }
 
 export interface PublicAnnouncement { key: string; text: string; href: string | null; icon: TickerIcon }
@@ -220,10 +247,10 @@ export function listPublicVideoTestimonials(): PublicVideoTestimonial[] {
 // ---------------------------------------------------------------------------------------------
 
 type Kind = HomepageRecord['kind'];
-const isKind = (k: unknown): k is Kind => k === 'announcement' || k === 'video';
+function isKind(k: unknown): k is Kind { return k === 'announcement' || k === 'video' || k === 'heroCourse'; }
 
 export async function createHomepageRecord(input: Record<string, unknown>, actor: string): Promise<HomepageRecord> {
-  if (!isKind(input.kind)) throw new HomepageContentError('kind must be "announcement" or "video".');
+  if (!isKind(input.kind)) throw new HomepageContentError('kind must be "announcement", "video" or "heroCourse".');
   const kind = input.kind;
   const now = new Date().toISOString();
   return mutateJsonStores<HomepageRecord>([HOMEPAGE_STORE], (rows) => {
@@ -233,6 +260,8 @@ export async function createHomepageRecord(input: Record<string, unknown>, actor
     let rec: HomepageRecord;
     if (kind === 'announcement') {
       rec = { ...base, kind, ...validateAnnouncement(input) };
+    } else if (kind === 'heroCourse') {
+      rec = { ...base, kind, ...validateHeroCourse(input, list) };
     } else {
       const v = validateVideo(input);
       rec = { ...base, kind, ...v, approvedBy: v.approval === 'APPROVED' ? actor : null, approvedAt: v.approval === 'APPROVED' ? now : null };
@@ -265,6 +294,8 @@ export async function updateHomepageRecord(id: number, input: Record<string, unk
     let after: HomepageRecord;
     if (before.kind === 'announcement') {
       after = { ...before, ...validateAnnouncement(input, before), updatedAt: now, updatedBy: actor };
+    } else if (before.kind === 'heroCourse') {
+      after = { ...before, ...validateHeroCourse(input, list, before), updatedAt: now, updatedBy: actor };
     } else {
       const v = validateVideo(input, before);
       const newlyApproved = v.approval === 'APPROVED' && before.approval !== 'APPROVED';
@@ -282,7 +313,7 @@ export async function updateHomepageRecord(id: number, input: Record<string, unk
 
 /** Re-numbers one kind's records in the given order. Every record of that kind must be listed once. */
 export async function reorderHomepageRecords(kind: unknown, ids: unknown, actor: string): Promise<HomepageRecord[]> {
-  if (!isKind(kind)) throw new HomepageContentError('kind must be "announcement" or "video".');
+  if (!isKind(kind)) throw new HomepageContentError('kind must be "announcement", "video" or "heroCourse".');
   if (!Array.isArray(ids) || !ids.every((x) => Number.isInteger(x))) throw new HomepageContentError('ids must be a list of record ids.');
   const now = new Date().toISOString();
   return mutateJsonStores([HOMEPAGE_STORE], (rows) => {

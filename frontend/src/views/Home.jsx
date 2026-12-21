@@ -1,7 +1,7 @@
 'use client';
 import React from 'react';
 import AnnouncementTicker from '@/components/home/AnnouncementTicker';
-import HomepageHeroSlider from '@/components/home/HomepageHeroSlider';
+import HomepageHero from '@/components/home/HomepageHero';
 import StudentVideoTestimonials from '@/components/home/StudentVideoTestimonials';
 import FeatureSection from '../components/FeatureCard';
 import CategorySection from '../components/CategoryCard';
@@ -13,15 +13,15 @@ import FaqAccordion from '../components/FaqAccordion';
 import BlogSection from '../components/BlogCard';
 
 /** @param {Record<string, any>} props */
-export default function Home({ courses = [], exams = [], blogs = [], announcements = [], videoTestimonials = [] }) {
+export default function Home({ courses = [], exams = [], blogs = [], announcements = [], videoTestimonials = [], heroCourses = [] }) {
   return (
     <main className="min-h-screen bg-white text-slate-900">
       <div className="home-top">
         {/* 1. Announcement ticker, directly below the fixed navigation (admin-managed) */}
         <AnnouncementTicker items={announcements} />
 
-        {/* 2. Hero slider: BITSAT, JEE Main, VITEEE, Test Series */}
-        <HomepageHeroSlider />
+        {/* 2. Hero: headline + featured-course carousel (real published courses) */}
+        <HomepageHero courses={heroCourses} />
       </div>
 
       {/* 3. Exam categories */}

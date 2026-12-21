@@ -5,8 +5,11 @@ import {
   listHomepageRecords, createHomepageRecord, updateHomepageRecord, reorderHomepageRecords, deleteHomepageRecord,
   adoptDefaultAnnouncements, DEFAULT_ANNOUNCEMENTS, TICKER_ICONS, HomepageContentError, thumbnailFor,
 } from '@/lib/site/homepage-content';
+import { readCoursesFromDb } from '@/lib/db/courses';
+import { listPublicCourses } from '@/lib/site/public-data';
+import { listHeroCourses } from '@/lib/site/hero-courses';
 
-// Homepage content (announcement ticker + student video testimonials).
+// Homepage content (announcement ticker, hero featured courses, student video testimonials).
 // Website content is managed under the SEO module (Content Manager: read / create / update;
 // deleting a record needs the delete permission, i.e. Super Admin). Authentication, CSRF and
 // Origin checks are enforced by requireAdmin for every state-changing method.
@@ -46,6 +49,16 @@ export async function GET(req: NextRequest) {
       data: {
         announcements: records.filter((r) => r.kind === 'announcement'),
         videos: records.filter((r) => r.kind === 'video').map((v) => ({ ...v, previewThumbnailUrl: v.kind === 'video' ? thumbnailFor(v) : null })),
+        heroCourses: records.filter((r) => r.kind === 'heroCourse'),
+        // Course choices for the hero (existing course records only; "public" = shown to visitors).
+        courses: (() => {
+          const pub = new Set(listPublicCourses().map((c) => c.id));
+          return readCoursesFromDb()
+            .map((c) => ({ id: Number(c.id), title: String(c.title || `Course ${c.id}`), exam: c.exam || null, public: pub.has(Number(c.id)) }))
+            .sort((a, b) => Number(b.public) - Number(a.public) || a.title.localeCompare(b.title));
+        })(),
+        // What the hero shows right now (featured list, or the automatic homepage list).
+        heroPreview: listHeroCourses().map((c) => ({ id: c.id, heading: c.heading })),
         defaults: DEFAULT_ANNOUNCEMENTS,
         icons: TICKER_ICONS,
       },
@@ -68,7 +81,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, data: created }, { status: 201 });
     }
     const rec = await createHomepageRecord(b, actor);
-    audit(auth.user.id, rec.kind === 'video' ? 'CREATE_VIDEO_TESTIMONIAL' : 'CREATE_ANNOUNCEMENT', String(rec.id), { after: rec });
+    audit(auth.user.id, rec.kind === 'video' ? 'CREATE_VIDEO_TESTIMONIAL' : rec.kind === 'heroCourse' ? 'FEATURE_HERO_COURSE' : 'CREATE_ANNOUNCEMENT', String(rec.id), { after: rec });
     return NextResponse.json({ success: true, data: rec }, { status: 201 });
   } catch (err) {
     return fail(err);
@@ -85,7 +98,7 @@ export async function PUT(req: NextRequest) {
     const id = Number(b.id);
     if (!Number.isInteger(id) || id < 1) throw new HomepageContentError('id is required.');
     const { before, after } = await updateHomepageRecord(id, b, actor);
-    audit(auth.user.id, after.kind === 'video' ? 'UPDATE_VIDEO_TESTIMONIAL' : 'UPDATE_ANNOUNCEMENT', String(id), { before, after });
+    audit(auth.user.id, after.kind === 'video' ? 'UPDATE_VIDEO_TESTIMONIAL' : after.kind === 'heroCourse' ? 'UPDATE_HERO_COURSE' : 'UPDATE_ANNOUNCEMENT', String(id), { before, after });
     return NextResponse.json({ success: true, data: after });
   } catch (err) {
     return fail(err);
@@ -114,7 +127,7 @@ export async function DELETE(req: NextRequest) {
     const id = Number(new URL(req.url).searchParams.get('id'));
     if (!Number.isInteger(id) || id < 1) throw new HomepageContentError('id is required.');
     const rec = await deleteHomepageRecord(id);
-    audit(auth.user.id, rec.kind === 'video' ? 'DELETE_VIDEO_TESTIMONIAL' : 'DELETE_ANNOUNCEMENT', String(id), { before: rec });
+    audit(auth.user.id, rec.kind === 'video' ? 'DELETE_VIDEO_TESTIMONIAL' : rec.kind === 'heroCourse' ? 'REMOVE_HERO_COURSE' : 'DELETE_ANNOUNCEMENT', String(id), { before: rec });
     return NextResponse.json({ success: true, data: { id } });
   } catch (err) {
     return fail(err);
