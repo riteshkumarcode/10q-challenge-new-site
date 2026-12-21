@@ -19,9 +19,10 @@ function CreateTestInner() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; details?: string[] } | null>(null);
 
-  const categories: any[] = cats.data?.categories || [];
+  const allCategories: any[] = cats.data?.categories || [];
+  const categories: any[] = allCategories.filter((c) => c.status === 'Active');
   const seriesRows: any[] = (overview.data?.series || []).filter((s: any) => s.status !== 'Archived');
-  const catOfSeries = (id: number) => categories.find((c) => c.seriesIds.includes(Number(id)));
+  const catOfSeries = (id: number) => allCategories.find((c) => c.seriesIds.includes(Number(id)));
   // Preselected series → its category.
   useEffect(() => {
     if (f.seriesId && !f.category && cats.data) { const c = catOfSeries(Number(f.seriesId)); if (c) setF((x) => ({ ...x, category: c.key })); }
@@ -30,7 +31,10 @@ function CreateTestInner() {
   const cat = categories.find((c) => c.key === f.category);
   const inCategory = seriesRows.filter((s) => (cat ? cat.seriesIds.includes(Number(s.id)) : !catOfSeries(Number(s.id))));
   const series = seriesRows.find((s) => String(s.id) === f.seriesId);
-  const cfg = cat?.configuration;
+  const baseCfg = cat?.configuration;
+  // The series' own stream (for example BITSAT Biology) when it is one of the exam's built-in configurations.
+  const stream = series?.pattern && baseCfg?.pattern && series.pattern.id !== baseCfg.pattern.id ? (baseCfg.pattern.alternatives || []).find((x: any) => x.id === series.pattern.id) : null;
+  const cfg = baseCfg && stream ? { ...baseCfg, pattern: { ...baseCfg.pattern, ...stream, bonus: { ...baseCfg.pattern.bonus, ...stream.bonus }, alternatives: [] } } : baseCfg;
   const pattern = cfg?.pattern && cfg.state !== 'ARCHIVED' && cfg.state !== 'MISSING' ? cfg.pattern : null;
   const section = pattern?.sections.find((s: any) => s.key === f.sectionKey);
   const usablePatternId = pattern ? pattern.id : null;

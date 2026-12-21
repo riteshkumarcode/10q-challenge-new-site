@@ -19,9 +19,9 @@ const t = async (name, fn) => { try { await fn(); pass++; console.log(`PASS ${na
 const pattern = (o) => ({ id: 1, name: 'P', version: 1, status: 'Draft', durationMinutes: 180, totalMarks: 390, navigation: { mode: 'FREE' }, sections: [{ key: 'PHY', name: 'Physics', subjectId: null, questionCount: 30, questionTypes: ['objective'] }], bonus: { enabled: true, questionCount: 12, separateTimer: false, unlockRule: 'ALL_MAIN_ANSWERED' }, submission: {}, verification: { status: 'UNVERIFIED' }, ...o });
 
 (async () => {
-  await t('C1 built-in categories: BITSAT, JEE Main, COMEDK in that order, Active, no configuration', () => {
+  await t('C1 built-in categories: BITSAT, JEE Main, VITEEE Active with built-in configurations; COMEDK kept but Hidden', () => {
     const cats = C.listCategories([]);
-    assert.deepStrictEqual(cats.map((c) => [c.key, c.name, c.status, c.defaultPatternId]), [['BITSAT', 'BITSAT', 'Active', null], ['JEE_MAIN', 'JEE Main', 'Active', null], ['COMEDK', 'COMEDK', 'Active', null]]);
+    assert.deepStrictEqual(cats.map((c) => [c.key, c.name, c.status, c.defaultPatternId]), [['BITSAT', 'BITSAT', 'Active', 9101], ['JEE_MAIN', 'JEE Main', 'Active', 9111], ['VITEEE', 'VITEEE', 'Active', 9121], ['COMEDK', 'COMEDK', 'Hidden', null]]);
   });
   await t('C2 tag match is exact after trim/case fold; "JEE" and "BITSAT NEW 2028" are NOT matched', () => {
     const cats = C.listCategories([]);
@@ -39,13 +39,14 @@ const pattern = (o) => ({ id: 1, name: 'P', version: 1, status: 'Draft', duratio
     assert.deepStrictEqual([groups.get('BITSAT'), groups.get('JEE_MAIN'), groups.get('COMEDK'), uncategorised], [[1], [2], [3], [4, 5]]);
   });
   await t('C4 configuration states: NOT_CONFIGURED, MISSING, ARCHIVED, UNVERIFIED, VERIFIED', () => {
-    const base = C.listCategories([])[0];
+    const base = { ...C.listCategories([])[0], defaultPatternId: null };
     assert.strictEqual(C.configurationOf(base, []).state, 'NOT_CONFIGURED');
     assert.strictEqual(C.configurationOf({ ...base, defaultPatternId: 9 }, [pattern()]).state, 'MISSING');
     assert.strictEqual(C.configurationOf({ ...base, defaultPatternId: 1 }, [pattern({ status: 'Archived' })]).state, 'ARCHIVED');
     const u = C.configurationOf({ ...base, defaultPatternId: 1 }, [pattern()]);
     assert.strictEqual(u.state, 'UNVERIFIED');
-    assert.deepStrictEqual(u.pattern.bonus, { enabled: true, questionCount: 12, separateTimer: false, unlockRule: 'ALL_MAIN_ANSWERED' });
+    const { enabled, questionCount, separateTimer, unlockRule } = u.pattern.bonus;
+    assert.deepStrictEqual({ enabled, questionCount, separateTimer, unlockRule }, { enabled: true, questionCount: 12, separateTimer: false, unlockRule: 'ALL_MAIN_ANSWERED' });
     assert.strictEqual(C.configurationOf({ ...base, defaultPatternId: 1 }, [pattern({ verification: { status: 'VERIFIED', source: '' } })]).state, 'UNVERIFIED', 'VERIFIED without a recorded source is not shown as verified');
     assert.strictEqual(C.configurationOf({ ...base, defaultPatternId: 1 }, [pattern({ verification: { status: 'VERIFIED', source: 'Official brochure p.4' } })]).state, 'VERIFIED');
   });
@@ -54,12 +55,12 @@ const pattern = (o) => ({ id: 1, name: 'P', version: 1, status: 'Draft', duratio
     const all = C.listCategories([]);
     assert.match(C.normCategoryInput({ key: 'x', name: 'X', examTags: ['X'] }, null, all, ctx).error, /Key must be/);
     assert.match(C.normCategoryInput({ key: 'BITSAT', name: 'B', examTags: ['B2'] }, null, all, ctx).error, /already exists/);
-    assert.match(C.normCategoryInput({ key: 'VITEEE', name: 'VITEEE', examTags: ['bitsat'] }, null, all, ctx).error, /already belongs/);
-    assert.match(C.normCategoryInput({ key: 'VITEEE', name: 'VITEEE', examTags: ['VITEEE'], defaultPatternId: 2 }, null, all, ctx).error, /archived/);
-    assert.match(C.normCategoryInput({ key: 'VITEEE', name: 'VITEEE', examTags: ['VITEEE'], defaultPatternId: 5 }, null, all, ctx).error, /does not exist/);
-    assert.match(C.normCategoryInput({ key: 'VITEEE', name: 'VITEEE', examTags: ['VITEEE'], examId: 8 }, null, all, ctx).error, /Exam Master/);
-    assert.match(C.normCategoryInput({ key: 'VITEEE', name: 'VITEEE', examTags: [] }, null, all, ctx).error, /1–5 exam tags/);
-    assert.strictEqual(C.normCategoryInput({ key: 'viteee', name: 'VITEEE', examTags: ['VITEEE'], examId: 7 }, null, all, ctx).error, null);
+    assert.match(C.normCategoryInput({ key: 'MET', name: 'MET', examTags: ['bitsat'] }, null, all, ctx).error, /already belongs/);
+    assert.match(C.normCategoryInput({ key: 'MET', name: 'MET', examTags: ['MET'], defaultPatternId: 2 }, null, all, ctx).error, /archived/);
+    assert.match(C.normCategoryInput({ key: 'MET', name: 'MET', examTags: ['MET'], defaultPatternId: 5 }, null, all, ctx).error, /does not exist/);
+    assert.match(C.normCategoryInput({ key: 'MET', name: 'MET', examTags: ['MET'], examId: 8 }, null, all, ctx).error, /Exam Master/);
+    assert.match(C.normCategoryInput({ key: 'MET', name: 'MET', examTags: [] }, null, all, ctx).error, /1–5 exam tags/);
+    assert.strictEqual(C.normCategoryInput({ key: 'met', name: 'MET', examTags: ['MET'], examId: 7 }, null, all, ctx).error, null);
   });
   await t('C6 built-in exam tags cannot be changed (existing series are matched by them)', () => {
     const all = C.listCategories([]);
@@ -71,19 +72,21 @@ const pattern = (o) => ({ id: 1, name: 'P', version: 1, status: 'Draft', duratio
     const before = fs.readdirSync(path.join(ROOT, 'data')).sort();
     const r1 = await C.saveCategory('COMEDK', { name: 'COMEDK UGET' }, 'tester', { examIds: new Set() });
     assert.ok(r1.ok, r1.error);
-    const r2 = await C.saveCategory(null, { key: 'VITEEE', name: 'VITEEE', examTags: ['VITEEE'] }, 'tester', { examIds: new Set() });
+    const r2 = await C.saveCategory(null, { key: 'MET', name: 'MET', examTags: ['MET'] }, 'tester', { examIds: new Set() });
     assert.ok(r2.ok, r2.error);
     const r3 = await C.saveCategory('NOPE', { name: 'x' }, 'tester', { examIds: new Set() });
     assert.strictEqual(r3.ok, false); assert.strictEqual(r3.status, 404);
     const after = fs.readdirSync(path.join(ROOT, 'data')).filter((f) => !before.includes(f) && !f.startsWith('.'));
     assert.deepStrictEqual(after.filter((f) => f.endsWith('.json')), ['exam-categories.json']);
     const stored = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'exam-categories.json'), 'utf8'));
-    assert.deepStrictEqual(stored.map((c) => c.key).sort(), ['COMEDK', 'VITEEE']);
+    assert.deepStrictEqual(stored.map((c) => c.key).sort(), ['COMEDK', 'MET']);
     assert.ok(stored.every((c) => !('builtIn' in c)), 'builtIn flag is not persisted');
     const cats = C.listCategories();
-    assert.deepStrictEqual(cats.map((c) => c.key), ['BITSAT', 'JEE_MAIN', 'COMEDK', 'VITEEE']);
-    assert.strictEqual(cats[2].name, 'COMEDK UGET');
-    assert.deepStrictEqual(cats[2].examTags, ['COMEDK'], 'built-in tags kept');
+    const ck = cats.find((c) => c.key === 'COMEDK');
+    assert.ok(cats.some((c) => c.key === 'MET') && cats.some((c) => c.key === 'VITEEE'));
+    assert.strictEqual(ck.name, 'COMEDK UGET');
+    assert.strictEqual(ck.status, 'Hidden', 'a rename does not un-hide COMEDK');
+    assert.deepStrictEqual(ck.examTags, ['COMEDK'], 'built-in tags kept');
   });
 
   await t('C8 hidden category: series matched by exact tag only; kept for students who already use it (purchase / course / earlier attempt), never for discovery', async () => {

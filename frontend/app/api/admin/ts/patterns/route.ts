@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { MODULE, adminFor, readJson, respond, bad, posId, serverError, audit } from '@/lib/testseries/admin-api';
-import { createPattern, loadReferenceConfigurations, patternTotals, patternUsage, readPapers, readPatterns } from '@/lib/testseries/library';
+import { createPattern, patternTotals, patternUsage, readPapers, readPatterns } from '@/lib/testseries/library';
 import { readExamsFromDb } from '@/lib/db/exams';
 
 export const dynamic = 'force-dynamic';
@@ -25,18 +25,8 @@ export async function POST(req: NextRequest) {
   if (!body) return bad('Invalid request body.');
   try {
     if (body.action === 'load-reference') {
-      const exams = new Set(readExamsFromDb().map((e: any) => Number(e.id)));
-      const ids: Record<string, number | null> = {};
-      for (const k of ['BITSAT', 'JEE', 'VITEEE']) {
-        const raw = body.examIds?.[k];
-        if (raw === null || raw === undefined || raw === '') { ids[k] = null; continue; }
-        const id = posId(raw);
-        if (!id || !exams.has(id)) return bad(`Exam for ${k} does not exist.`);
-        ids[k] = id;
-      }
-      const created = await loadReferenceConfigurations(ids, a.actor);
-      audit(req, { userId: a.user.id, module: MODULE, action: 'LOAD_REFERENCE_PATTERNS', entityType: 'exam-pattern', entityId: null, operation: 'create', status: 200, after: { created } });
-      return NextResponse.json({ success: true, data: { created } });
+      // Retired: BITSAT, JEE Main and VITEEE are built-in versioned configurations (lib/testseries/canonical.ts).
+      return bad('The BITSAT, JEE Main and VITEEE exam configurations are built in; nothing needs to be loaded.', 410);
     }
     const r = await createPattern(body, a.actor);
     return respond(req, a, r, { action: 'CREATE_PATTERN', entityType: 'exam-pattern', entityId: r.ok ? r.value.id : null, operation: 'create' }, 201);

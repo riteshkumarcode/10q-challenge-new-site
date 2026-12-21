@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { Plus, Download } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { TsHeader, useLoad, call, useFlash, card, inp, btnPrimary, btnGhost, btnDanger, Field, Loading, Notice, Pill, fmtDay, confirmAction } from '@/components/admin/ts/kit';
 import { BonusEditor, NavigationEditor, SubmissionEditor, n, sv } from '@/components/admin/ts/rule-forms';
 
@@ -21,7 +21,6 @@ export default function PatternsPage() {
   const exams = useLoad<any>('/api/admin/ts/overview');
   const { node, fromResult, setFlash } = useFlash();
   const [edit, setEdit] = useState<any | null>(null);
-  const [ref, setRef] = useState<{ BITSAT: string; JEE: string; VITEEE: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const examList: any[] = exams.data?.exams || [];
   const readOnly = !!edit?.id && edit.status !== 'Draft';
@@ -54,43 +53,22 @@ export default function PatternsPage() {
       if (r.ok) open((r.data as any).id);
     }
   };
-  const loadRef = async () => {
-    setBusy(true);
-    const r = await call('POST', '/api/admin/ts/patterns', { action: 'load-reference', examIds: { BITSAT: ref!.BITSAT || null, JEE: ref!.JEE || null, VITEEE: ref!.VITEEE || null } });
-    setBusy(false);
-    if (fromResult(r, r.ok ? ((r.data as any).created.length ? `Created: ${(r.data as any).created.join('; ')}` : 'Reference configurations already exist; nothing was changed.') : '')) { setRef(null); reload(); schemes.reload(); }
-  };
-
   return (
     <div className="space-y-4">
       <TsHeader title="Exam Pattern Library" subtitle="Versioned exam patterns. A pattern must be verified against an official source before publishing, and is immutable once published."
         actions={<>
-          <button type="button" className={btnGhost} onClick={() => setRef({ BITSAT: '', JEE: '', VITEEE: '' })}><Download className="h-4 w-4" aria-hidden="true" />Load reference configurations</button>
           <button type="button" className={btnPrimary} onClick={() => { setFlash(null); setEdit(blank()); }}><Plus className="h-4 w-4" aria-hidden="true" />New pattern</button>
         </>} />
       {node}
       {error && <Notice kind="error">{error}</Notice>}
-      {ref && (
-        <div className={`${card} space-y-3`}>
-          <h2 className="text-sm font-black text-[#172B4D]">Load reference configurations</h2>
-          <p className="text-xs text-slate-600">Creates draft, <strong>unverified</strong> BITSAT, JEE Main and VITEEE patterns plus their marking schemes from the platform brief, only if they do not already exist. Nothing is published. COMEDK and MET are not included. Choose the exam each belongs to (optional).</p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {(['BITSAT', 'JEE', 'VITEEE'] as const).map((k) => (
-              <Field key={k} label={`${k === 'JEE' ? 'JEE Main' : k} exam`}>
-                <select className={inp} value={ref[k]} onChange={(e) => setRef({ ...ref, [k]: e.target.value })}><option value="">Not linked</option>{examList.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>
-              </Field>
-            ))}
-          </div>
-          <div className="flex justify-end gap-2"><button type="button" className={btnGhost} onClick={() => setRef(null)}>Cancel</button><button type="button" className={btnPrimary} disabled={busy} onClick={loadRef}>Create drafts</button></div>
-        </div>
-      )}
+      <Notice kind="info">BITSAT, JEE Main and VITEEE configurations are built in and read-only (marked <strong>Built-in</strong>). Custom patterns created here are for practice tests only.</Notice>
       {edit && (
         <div className={`${card} space-y-4 border-[#1455C0]`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-black text-[#172B4D]">{edit.id ? `${edit.name} · v${edit.version}` : 'New pattern'} {edit.status && <Pill v={edit.status} />}</h2>
             <div className="flex flex-wrap gap-1">
               {edit.id && edit.status === 'Draft' && <button type="button" className={btnGhost} onClick={() => act(edit, 'publish')}>Publish</button>}
-              {edit.id && edit.status !== 'Draft' && <button type="button" className={btnGhost} onClick={() => act(edit, 'new-version')}>Create new version</button>}
+              {edit.id && edit.status !== 'Draft' && !edit.builtIn && <button type="button" className={btnGhost} onClick={() => act(edit, 'new-version')}>Create new version</button>}
               <button type="button" className={btnGhost} onClick={() => setEdit(null)}>Close</button>
             </div>
           </div>
@@ -151,17 +129,17 @@ export default function PatternsPage() {
             <tbody className="divide-y divide-slate-100">
               {(data || []).map((p) => (
                 <tr key={p.id}>
-                  <td className="px-3 py-2"><div className="font-semibold">{p.name}</div><div className="text-[11px] text-slate-500">v{p.version} · {p.sections.length} section(s)</div></td>
+                  <td className="px-3 py-2"><div className="font-semibold">{p.name} {p.builtIn && <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-black uppercase text-slate-600">Built-in</span>}</div><div className="text-[11px] text-slate-500">v{p.version} · {p.sections.length} section(s)</div></td>
                   <td className="px-3 py-2">{p.examName || '—'}</td>
                   <td className="px-3 py-2">{p.totals?.questions ?? "—"}{p.bonus?.enabled ? ` + ${p.bonus.questionCount} bonus` : ''}</td>
                   <td className="px-3 py-2">{p.durationMinutes} min</td>
-                  <td className="px-3 py-2"><Pill v={p.verification.status} /></td>
+                  <td className="px-3 py-2"><Pill v={p.source?.lifecycle || p.verification.status} label={String(p.source?.lifecycle || p.verification.status).replace(/_/g, " ").toLowerCase()} /></td>
                   <td className="px-3 py-2"><Pill v={p.status} /></td>
                   <td className="px-3 py-2">{p.usage.length}</td>
                   <td className="px-3 py-2">{fmtDay(p.updatedAt)}</td>
                   <td className="px-3 py-2 text-right"><div className="flex justify-end gap-1">
-                    <button type="button" className={btnGhost} onClick={() => open(p.id)}>{p.status === 'Draft' ? 'Edit' : 'View'}</button>
-                    {p.status === 'Archived' ? <button type="button" className={btnGhost} onClick={() => act(p, 'restore')}>Restore</button> : <button type="button" className={btnGhost} onClick={() => act(p, 'archive')}>Archive</button>}
+                    <button type="button" className={btnGhost} onClick={() => open(p.id)}>{p.status === 'Draft' && !p.builtIn ? 'Edit' : 'View'}</button>
+                    {!p.builtIn && (p.status === 'Archived' ? <button type="button" className={btnGhost} onClick={() => act(p, 'restore')}>Restore</button> : <button type="button" className={btnGhost} onClick={() => act(p, 'archive')}>Archive</button>)}
                   </div></td>
                 </tr>
               ))}

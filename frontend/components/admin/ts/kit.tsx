@@ -50,10 +50,16 @@ export function useLoad<T>(url: string | null) {
  */
 export const TS_NAV = [
   { href: '/admin/test-series/categories', label: 'Exam Categories', also: ['/admin/test-series/patterns', '/admin/test-series/marking-schemes'] },
-  { href: '/admin/test-series/series', label: 'Test Series', also: ['/admin/test-series/library', '/admin/test-series/overview', '/admin/test-series/pages', '/admin/test-series/sales'] },
-  { href: '/admin/test-series/create-test', label: 'Create Test', also: ['/admin/test-series/tests', '/admin/test-series/assign'] },
-  { href: '/admin/questions', label: 'Question Bank', also: [] as string[] },
+  { href: '/admin/test-series/series', label: 'Test Series', also: ['/admin/test-series/library', '/admin/test-series/overview', '/admin/test-series/pages', '/admin/test-series/sales', '/admin/test-series/create-test', '/admin/test-series/tests', '/admin/test-series/assign', '/admin/test-series/imports'] },
   { href: '/admin/test-series/results', label: 'Results & Reports', also: ['/admin/test-series/attempts', '/admin/test-series/analytics'] },
+];
+/** Shown under "Test Series". */
+export const TS_SERIES_NAV = [
+  { href: '/admin/test-series/series/new', label: 'Create Test Series', exact: true },
+  { href: '/admin/test-series/series', label: 'Manage Test Series', exact: false },
+  { href: '/admin/test-series/create-test', label: 'Add / Edit Mock Tests', exact: false, also: ['/admin/test-series/tests'] },
+  { href: '/admin/test-series/imports', label: 'Excel Question Imports', exact: false },
+  { href: '/admin/questions', label: 'Question Bank', exact: false },
 ];
 
 export function TsHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) {
@@ -70,6 +76,14 @@ export function TsHeader({ title, subtitle, actions }: { title: string; subtitle
           </Link>
         ))}
       </nav>
+      {active(TS_NAV[1]) && (
+        <nav aria-label="Test Series menu" className="-mx-1 -mt-1 flex gap-1 overflow-x-auto pb-1">
+          {TS_SERIES_NAV.map((n) => {
+            const on = n.exact ? path === n.href : (under(n.href) && !(n.href === '/admin/test-series/series' && path === '/admin/test-series/series/new')) || ((n as any).also || []).some(under);
+            return <Link key={n.href} href={n.href} aria-current={on ? 'page' : undefined} className={`whitespace-nowrap rounded-md px-2.5 py-1 text-[11px] font-bold ${on ? 'bg-[#1455C0]/10 text-[#1455C0]' : 'text-slate-600 hover:bg-slate-100'}`}>{n.label}</Link>;
+          })}
+        </nav>
+      )}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-xl font-black text-[#172B4D]">{title}</h1>
@@ -87,6 +101,9 @@ const PILL: Record<string, string> = {
   ACTIVE: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   COMPLETED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   VERIFIED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  PROVISIONAL: 'bg-amber-50 text-amber-800 border-amber-200',
+  PENDING_VERIFICATION: 'bg-amber-50 text-amber-800 border-amber-200',
+  RETIRED: 'bg-slate-100 text-slate-600 border-slate-200',
   Draft: 'bg-amber-50 text-amber-800 border-amber-200',
   IN_PROGRESS: 'bg-sky-50 text-sky-700 border-sky-200',
   UNVERIFIED: 'bg-amber-50 text-amber-800 border-amber-200',

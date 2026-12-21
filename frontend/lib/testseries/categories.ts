@@ -14,7 +14,8 @@
 //    "requires verification" everywhere. No exam pattern values are created here.
 // ==============================================================================
 import { mutateJsonStores, readJsonArraySafe } from '../academic/json-store';
-import { readPatterns } from './library';
+import { readPatterns, readSchemes } from './library';
+import { CANONICAL_DEFAULTS } from './canonical';
 import type { ExamPattern } from './types';
 
 export const CATEGORIES = 'exam-categories.json';
@@ -37,9 +38,12 @@ export interface ExamCategory {
 }
 
 export const BUILT_IN_CATEGORIES: ReadonlyArray<ExamCategory> = Object.freeze([
-  { key: 'BITSAT', name: 'BITSAT', examTags: ['BITSAT'], defaultPatternId: null, examId: null, displayOrder: 1, status: 'Active', builtIn: true },
-  { key: 'JEE_MAIN', name: 'JEE Main', examTags: ['JEE Main'], defaultPatternId: null, examId: null, displayOrder: 2, status: 'Active', builtIn: true },
-  { key: 'COMEDK', name: 'COMEDK', examTags: ['COMEDK'], defaultPatternId: null, examId: null, displayOrder: 3, status: 'Active', builtIn: true },
+  { key: 'BITSAT', name: 'BITSAT', examTags: ['BITSAT'], defaultPatternId: CANONICAL_DEFAULTS.BITSAT, examId: null, displayOrder: 1, status: 'Active', builtIn: true },
+  { key: 'JEE_MAIN', name: 'JEE Main', examTags: ['JEE Main'], defaultPatternId: CANONICAL_DEFAULTS.JEE_MAIN, examId: null, displayOrder: 2, status: 'Active', builtIn: true },
+  { key: 'VITEEE', name: 'VITEEE', examTags: ['VITEEE'], defaultPatternId: CANONICAL_DEFAULTS.VITEEE, examId: null, displayOrder: 3, status: 'Active', builtIn: true },
+  // No longer offered for new series. Hidden never deletes or revokes: existing COMEDK series, questions,
+  // purchases, attempts and reports stay, and students who already have access keep it.
+  { key: 'COMEDK', name: 'COMEDK', examTags: ['COMEDK'], defaultPatternId: null, examId: null, displayOrder: 9, status: 'Hidden', builtIn: true },
 ] as ExamCategory[]);
 
 type R<T> = { ok: true; value: T } | { ok: false; status: number; error: string; details?: string[] };
@@ -99,7 +103,13 @@ export function configurationOf(cat: ExamCategory, patterns: ExamPattern[] = rea
       verification: p.verification,
       navigation: p.navigation?.mode || 'FREE',
       sections: (p.sections || []).map((s) => ({ key: s.key, name: s.name, subjectId: s.subjectId ?? null, questionCount: s.questionCount, questionTypes: s.questionTypes, durationMinutes: s.durationMinutes ?? null })),
-      bonus: { enabled: !!p.bonus?.enabled, questionCount: p.bonus?.questionCount || 0, separateTimer: !!p.bonus?.separateTimer, unlockRule: p.bonus?.unlockRule || null },
+      bonus: { enabled: !!p.bonus?.enabled, questionCount: p.bonus?.questionCount || 0, separateTimer: !!p.bonus?.separateTimer, unlockRule: p.bonus?.unlockRule || null, locksMainAnswers: !!p.bonus?.locksMainAnswers, canReturnToMain: !!p.bonus?.canReturnToMain, maxBonusScore: p.bonus?.maxBonusScore ?? null, distribution: (p.bonus?.distribution || []).map((d) => ({ label: d.label, count: d.count, subjectId: d.subjectId ?? null })) },
+      marking: (() => { const sc = readSchemes().find((x) => Number(x.id) === Number(p.defaultMarkingSchemeId)); return sc ? { id: sc.id, name: sc.name, rules: sc.rules.map((r) => ({ questionType: r.questionType, correct: r.correct, incorrect: r.incorrect, unanswered: r.unanswered, integerOnly: !!r.numerical?.integerOnly })) } : null; })(),
+      builtIn: !!(p as any).builtIn,
+      source: (p as any).source || null,
+      lifecycle: (p as any).source?.lifecycle || (state === 'VERIFIED' ? 'VERIFIED' : 'PENDING_VERIFICATION'),
+      academicYear: p.academicYear ?? null,
+      alternatives: patterns.filter((x) => x.patternKey !== p.patternKey && x.patternKey.split('-')[0] === p.patternKey.split('-')[0] && (x as any).builtIn && x.status !== 'Archived').map((x) => ({ id: x.id, name: x.name, version: x.version, durationMinutes: x.durationMinutes, totalMarks: x.totalMarks, sections: (x.sections || []).map((s) => ({ key: s.key, name: s.name, subjectId: s.subjectId ?? null, questionCount: s.questionCount, questionTypes: s.questionTypes, durationMinutes: s.durationMinutes ?? null })), bonus: { enabled: !!x.bonus?.enabled, questionCount: x.bonus?.questionCount || 0, distribution: (x.bonus?.distribution || []).map((d) => ({ label: d.label, count: d.count, subjectId: d.subjectId ?? null })) } })),
       submission: p.submission || null,
       defaultMarkingSchemeId: p.defaultMarkingSchemeId ?? null,
     },

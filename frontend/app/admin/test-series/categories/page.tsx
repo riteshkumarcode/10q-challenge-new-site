@@ -36,17 +36,8 @@ export default function ExamCategoriesPage() {
     if (fromResult(r, okText)) { setEditing(null); setAdding(null); cats.reload(); }
   };
 
-  const loadReference = async () => {
-    setBusy(true);
-    // Exam Master links are left empty on purpose: duplicates there are resolved by a separate review.
-    const r = await call('POST', '/api/admin/ts/patterns', { action: 'load-reference', examIds: { BITSAT: null, JEE: null, VITEEE: null } });
-    setBusy(false);
-    if (fromResult(r, r.ok && (r.data as any).created.length ? `Loaded: ${(r.data as any).created.join(', ')}. All are drafts that require verification.` : 'Reference configurations were already loaded.')) cats.reload();
-  };
-
   const d = cats.data;
   const patterns: any[] = d?.patterns || [];
-  const hasReference = patterns.some((p) => /\(reference\)$/.test(p.name));
 
   return (
     <div className="space-y-5">
@@ -132,13 +123,17 @@ export default function ExamCategoriesPage() {
 
           <div className={`${card} space-y-2`}>
             <h2 className="text-sm font-black text-[#172B4D]">Exam configurations</h2>
-            {!hasReference && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3">
-                <p className="text-xs text-slate-700">Start from reference values for <strong>BITSAT</strong> and <strong>JEE Main</strong> (also VITEEE). They are created as drafts that <strong>require verification</strong> against the official brochure. COMEDK is not pre-filled.</p>
-                <button type="button" className={btnGhost} disabled={busy} onClick={loadReference}>Load reference configurations</button>
-              </div>
-            )}
-            <Notice kind="warn">Official exam patterns are never guessed. A configuration stays marked <strong>requires verification</strong> until an administrator records the official source. The BITSAT bonus questions use the main timer; a separate bonus timer stays off until verified.</Notice>
+            <p className="text-xs text-slate-700">BITSAT, JEE Main and VITEEE use built-in, versioned configurations (read-only). New official patterns are added as a new version; tests and attempts keep the version they were built with.</p>
+            <ul className="space-y-3">
+              {d.categories.filter((c: any) => c.configuration?.pattern?.builtIn).map((c: any) => (
+                <li key={c.key} className="rounded-lg border border-slate-200 p-3">
+                  <div className="mb-1 flex items-center justify-between gap-2"><span className="text-sm font-black text-[#172B4D]">{c.name}</span><ConfigBadge cfg={c.configuration} /></div>
+                  <ConfigSummary cfg={c.configuration} detailed />
+                  {c.configuration.pattern.alternatives?.length > 0 && <p className="mt-1 text-[11px] text-slate-500">Also available: {c.configuration.pattern.alternatives.map((x: any) => x.name).join(', ')}.</p>}
+                </li>
+              ))}
+            </ul>
+            <Notice kind="warn">Exam patterns are never guessed. Provisional and pending configurations stay labelled until the official source, page, review date, reviewer and second reviewer are recorded. The BITSAT bonus questions share the main timer.</Notice>
             <details className="text-xs text-slate-700">
               <summary className="cursor-pointer font-bold text-slate-600">Advanced tools (specialists only)</summary>
               <ul className="mt-2 grid grid-cols-1 gap-1 sm:grid-cols-2">

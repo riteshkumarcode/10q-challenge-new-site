@@ -62,3 +62,32 @@ A audit/plan · B exams + pattern library · C marking schemes + scoring engine 
 - BITSAT bonus timer: configurable, no timer by default; confirm before publishing.
 - Exam Master duplicates (BITSAT vs BITSAT NEW 2028, JEE vs JEE MAIN): admin decides the mapping.
 - AI recommendations: no AI provider is configured. Level 3 uses transparent rule-based suggestions, labelled as suggestions; no ranks, percentiles or admission chances.
+
+## Built-in exam configurations and Excel import (2026-12-21)
+
+- **Exams for new work:** BITSAT, JEE Main and VITEEE. COMEDK is a *Hidden* category: its series, questions,
+  attempts, purchases and reports are kept; students who already use it keep access; it is not offered for new work.
+- **Configurations** live in code (`frontend/lib/testseries/canonical.ts`), not in a data file. IDs 9001–9199 are
+  reserved; they are read-only (update / version / archive / delete return 409). A new official pattern is added as a
+  new entry (same `patternKey`, version + 1). Published tests freeze their configuration in the test snapshot, so
+  attempts and historical scores never change.
+
+| Config | Exam | Lifecycle | Duration | Questions | Marks | Marking |
+|---|---|---|---|---|---|---|
+| 9101 / 9102 | BITSAT 2027 (Maths / Biology stream) | PROVISIONAL (2026 values) | 180 min | 130 + 12 bonus | 390 + 36 = 426 | +3 / −1 / 0 |
+| 9111 | JEE Main 2027 Paper 1 | PENDING_VERIFICATION | 180 min | 75 (20 MCQ + 5 numerical × 3) | 300 | +4 / −1 / 0, integer numerical |
+| 9121 / 9122 | VITEEE 2027 (Maths / Biology stream) | PENDING_VERIFICATION | 120 min (50/30/30/5/5) | 100 MCQ | 400 | +4 / −1 / 0 |
+
+  None is VERIFIED. Marking one verified needs a reviewed code change recording official URL, document, page,
+  verification date, reviewer and second reviewer.
+- **Subjects** are matched by name at read time (Physics, Chemistry, Mathematics, Biology, English / LR & English,
+  Logical Reasoning / LR & English, Aptitude). A section with no matching subject shows "no subject linked" and
+  cannot be published until the subject exists.
+- **Excel import** (`/admin/test-series/imports`, also step 4 of the create-series wizard): template per exam
+  (`.xlsx` one sheet per subject + Bonus + Instructions, or `.csv`); preview writes nothing; commit is all-or-nothing,
+  never overwrites, and a file can be imported once (batch id = sha-256 of configuration + rows, history in
+  `ts-question-imports.json`). Chapters and topics must already exist. Marks always come from the configuration;
+  `marks` / `negative_marks` columns are ignored with a warning.
+- **Known limit:** where English and Logical Reasoning share one subject ("LR & English"), the publish check counts
+  BITSAT bonus questions per subject; the importer enforces "no English bonus" by section name.
+- Tests: `scripts/test-ts-final-offline.js` (offline), `scripts/test-ts-final-http.js` (isolated environment).

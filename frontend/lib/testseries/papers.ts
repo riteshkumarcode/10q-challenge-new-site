@@ -134,6 +134,34 @@ export function validatePaper(p: Pick<TestPaper, 'title' | 'durationMinutes' | '
         if (!s) errs.push(`Full mock: section "${ps.name}" from the pattern is missing.`);
         else if (s.questionIds.length !== ps.questionCount) errs.push(`Full mock: "${ps.name}" needs ${ps.questionCount} questions (it has ${s.questionIds.length}).`);
       }
+      // Built-in exam configurations (BITSAT / JEE Main / VITEEE): the full mock must match the official structure.
+      if (pat && (pat as any).builtIn) {
+        if (p.durationMinutes !== pat.durationMinutes) errs.push(`Full mock: the duration must be ${pat.durationMinutes} minutes for ${pat.name} (it is ${p.durationMinutes}).`);
+        if (!p.legacyMarking && p.defaultMarkingSchemeId !== pat.defaultMarkingSchemeId) errs.push(`Full mock: the marking scheme must be the one of ${pat.name}.`);
+        if (Object.keys(p.questionOverrides || {}).length) errs.push('Full mock: per-question mark overrides are not allowed on a built-in exam configuration.');
+        if (p.navigation.mode !== pat.navigation.mode) errs.push(`Full mock: navigation must be ${pat.navigation.mode.toLowerCase()} for ${pat.name}.`);
+        for (const ps of pat.sections) {
+          const s = p.sections.find((x) => x.key === ps.key);
+          if (s && (s.durationMinutes ?? null) !== (ps.durationMinutes ?? null)) errs.push(`Full mock: "${ps.name}" must have ${ps.durationMinutes ? `${ps.durationMinutes} minutes` : 'no separate time'}.`);
+          if (!ps.subjectId) { errs.push(`Full mock: "${ps.name}" has no subject linked; create the subject first.`); continue; }
+          for (const qid of s?.questionIds || []) { const q = qs.get(qid); if (q && Number(q.subjectId) !== Number(ps.subjectId)) errs.push(`Full mock: question #${qid} in "${ps.name}" belongs to another subject.`); }
+        }
+        if (pat.bonus.enabled !== p.bonus.enabled) errs.push(`Full mock: bonus questions must be ${pat.bonus.enabled ? 'on' : 'off'} for ${pat.name}.`);
+        if (pat.bonus.enabled && bonusSections[0]) {
+          const want = new Map<number, number>();
+          for (const d of pat.bonus.distribution) if (d.subjectId && d.count > 0) want.set(Number(d.subjectId), (want.get(Number(d.subjectId)) || 0) + d.count);
+          const have = new Map<number, number>();
+          for (const qid of bonusSections[0].questionIds) { const q = qs.get(qid); if (q) have.set(Number(q.subjectId), (have.get(Number(q.subjectId)) || 0) + 1); }
+          for (const [sid, n] of have) if (!want.has(sid)) errs.push(`Full mock: the bonus has ${n} question(s) of a subject that has no bonus questions.`);
+          for (const d of pat.bonus.distribution) {
+            if (!d.count) continue;
+            if (!d.subjectId) { errs.push(`Full mock: bonus "${d.label}" has no subject linked.`); continue; }
+            const got = have.get(Number(d.subjectId)) || 0, need = want.get(Number(d.subjectId)) || 0;
+            if (got !== need) errs.push(`Full mock: the bonus needs ${need} ${d.label} question(s) (it has ${got}).`);
+          }
+          if (pat.bonus.locksMainAnswers !== p.bonus.locksMainAnswers || pat.bonus.canReturnToMain !== p.bonus.canReturnToMain || pat.bonus.unlockRule !== p.bonus.unlockRule || p.bonus.separateTimer !== pat.bonus.separateTimer) errs.push(`Full mock: the bonus rules must match ${pat.name}.`);
+        }
+      }
     }
     const pat = p.patternId ? getPattern(p.patternId) : null;
     for (const s of p.sections) {

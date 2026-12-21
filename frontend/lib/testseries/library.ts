@@ -10,6 +10,7 @@
 // a published test or a submitted score. A scheme referenced by a pattern or test cannot be deleted
 // (archive instead) and its rules can only be removed when nothing references the scheme.
 // ==============================================================================
+import { canonicalPatterns, canonicalSchemes, isCanonicalId } from './canonical';
 import { mutateJsonStores, nextId, readJsonArraySafe } from '../academic/json-store';
 import { validateScheme } from './marking';
 import type { BonusRules, ExamPattern, MarkingRule, MarkingScheme, NavigationRules, PatternSection, SubmissionRules, TestPaper, TsQuestionType } from './types';
@@ -26,8 +27,12 @@ const num = (v: unknown, d: number | null = null) => (v === null || v === undefi
 const str = (v: unknown, max = 500) => String(v ?? '').trim().slice(0, max);
 const bool = (v: unknown, d = false) => (typeof v === 'boolean' ? v : d);
 
-export const readSchemes = () => readJsonArraySafe<MarkingScheme>(SCHEMES);
-export const readPatterns = () => readJsonArraySafe<ExamPattern>(PATTERNS);
+// Built-in canonical configurations (canonical.ts) come first; they are read-only and never stored.
+export const readSchemes = () => [...canonicalSchemes(), ...readJsonArraySafe<MarkingScheme>(SCHEMES).filter((s) => !isCanonicalId(s?.id))];
+/** Next stored id, skipping the range reserved for built-in configurations. */
+const storedId = (list: { id: number }[]) => { const id = nextId(list); return isCanonicalId(id) ? 9200 : id; };
+export const readPatterns = () => [...canonicalPatterns(), ...readJsonArraySafe<ExamPattern>(PATTERNS).filter((p) => !isCanonicalId(p?.id))];
+const BUILT_IN_READ_ONLY = 'This is a built-in exam configuration and cannot be changed here. New official patterns are added as a new configuration version in a reviewed release.';
 export const readPapers = () => readJsonArraySafe<TestPaper>(PAPERS);
 export const getScheme = (id: number) => readSchemes().find((s) => Number(s.id) === Number(id)) || null;
 export const getPattern = (id: number) => readPatterns().find((p) => Number(p.id) === Number(id)) || null;
@@ -132,12 +137,13 @@ export async function createScheme(input: any, user: string): Promise<R<MarkingS
   return mutateJsonStores<any>([SCHEMES], (rows) => {
     const list = rows[SCHEMES] as MarkingScheme[];
     if (list.some((x) => x.name.toLowerCase() === s.name.toLowerCase() && x.status !== 'Archived')) return { rows: null, result: fail(409, 'A marking scheme with this name already exists.') };
-    const rec: MarkingScheme = { id: nextId(list), ...s, status: 'Active', version: 1, createdAt: now(), updatedAt: now(), createdBy: user, updatedBy: user };
+    const rec: MarkingScheme = { id: storedId(list), ...s, status: 'Active', version: 1, createdAt: now(), updatedAt: now(), createdBy: user, updatedBy: user };
     return { rows: { [SCHEMES]: [...list, rec] }, result: { ok: true as const, value: rec } };
   });
 }
 
 export async function updateScheme(id: number, input: any, expectedVersion: number | null, user: string): Promise<R<MarkingScheme>> {
+  if (isCanonicalId(id)) return fail(409, BUILT_IN_READ_ONLY);
   const s = normScheme(input);
   const errs = validateScheme(s);
   if (errs.length) return fail(400, errs[0], errs);
@@ -169,6 +175,7 @@ export async function duplicateScheme(id: number, user: string): Promise<R<Marki
 }
 
 export async function setSchemeStatus(id: number, status: 'Active' | 'Archived', user: string): Promise<R<MarkingScheme>> {
+  if (isCanonicalId(id)) return fail(409, BUILT_IN_READ_ONLY);
   if (status === 'Archived') {
     const u = schemeUsage(id);
     if (u.patterns.some((p: any) => readPatterns().find((x) => x.id === p.id)?.status === 'Draft') || u.tests.some((t: any) => readPapers().find((x) => x.id === t.id)?.status === 'Draft')) {
@@ -185,6 +192,7 @@ export async function setSchemeStatus(id: number, status: 'Active' | 'Archived',
 }
 
 export async function deleteScheme(id: number): Promise<R<{ id: number }>> {
+  if (isCanonicalId(id)) return fail(409, BUILT_IN_READ_ONLY);
   const u = schemeUsage(id);
   const allRefs = schemeUsage(id, readPatterns().map((p) => ({ ...p, status: 'Draft' as const })), readPapers().map((p) => ({ ...p, status: 'Draft' as const })));
   if (u.patterns.length || u.tests.length || allRefs.patterns.length || allRefs.tests.length) return fail(409, 'This scheme is referenced by a pattern or test and cannot be deleted. Archive it instead.');
@@ -263,12 +271,13 @@ export async function createPattern(input: any, user: string): Promise<R<ExamPat
     const list = rows[PATTERNS] as ExamPattern[];
     let key = keyOf(p.name); let k = 2;
     while (list.some((x) => x.patternKey === key)) key = `${keyOf(p.name)}-${k++}`;
-    const rec: ExamPattern = { id: nextId(list), patternKey: key, version: 1, status: 'Draft', ...p, publishedAt: null, createdAt: now(), updatedAt: now(), createdBy: user, updatedBy: user };
+    const rec: ExamPattern = { id: storedId(list), patternKey: key, version: 1, status: 'Draft', ...p, publishedAt: null, createdAt: now(), updatedAt: now(), createdBy: user, updatedBy: user };
     return { rows: { [PATTERNS]: [...list, rec] }, result: { ok: true as const, value: rec } };
   });
 }
 
 export async function updatePattern(id: number, input: any, expectedUpdatedAt: string | null, user: string): Promise<R<ExamPattern>> {
+  if (isCanonicalId(id)) return fail(409, BUILT_IN_READ_ONLY);
   const p = normPattern(input);
   const errs = validatePattern(p, false);
   if (errs.length) return fail(400, errs[0], errs);
@@ -301,6 +310,7 @@ export async function publishPattern(id: number, user: string): Promise<R<ExamPa
 }
 
 export async function newPatternVersion(id: number, user: string): Promise<R<ExamPattern>> {
+  if (isCanonicalId(id)) return fail(409, BUILT_IN_READ_ONLY);
   return mutateJsonStores<any>([PATTERNS], (rows) => {
     const list = rows[PATTERNS] as ExamPattern[];
     const src = list.find((x) => Number(x.id) === Number(id));
@@ -308,12 +318,13 @@ export async function newPatternVersion(id: number, user: string): Promise<R<Exa
     if (list.some((x) => x.patternKey === src.patternKey && x.status === 'Draft')) return { rows: null, result: fail(409, 'A draft version of this pattern already exists. Edit that draft instead.') };
     const version = Math.max(...list.filter((x) => x.patternKey === src.patternKey).map((x) => Number(x.version) || 1)) + 1;
     const { id: _i, publishedAt: _p, createdAt: _c, updatedAt: _u, createdBy: _cb, updatedBy: _ub, ...body } = src;
-    const rec: ExamPattern = { ...body, id: nextId(list), version, status: 'Draft', verification: { ...src.verification, status: 'UNVERIFIED' }, publishedAt: null, createdAt: now(), updatedAt: now(), createdBy: user, updatedBy: user };
+    const rec: ExamPattern = { ...body, id: storedId(list), version, status: 'Draft', verification: { ...src.verification, status: 'UNVERIFIED' }, publishedAt: null, createdAt: now(), updatedAt: now(), createdBy: user, updatedBy: user };
     return { rows: { [PATTERNS]: [...list, rec] }, result: { ok: true as const, value: rec } };
   });
 }
 
 export async function setPatternArchived(id: number, archived: boolean, user: string): Promise<R<ExamPattern>> {
+  if (isCanonicalId(id)) return fail(409, BUILT_IN_READ_ONLY);
   return mutateJsonStores<any>([PATTERNS], (rows) => {
     const list = rows[PATTERNS] as ExamPattern[];
     const i = list.findIndex((x) => Number(x.id) === Number(id));
@@ -327,6 +338,7 @@ export async function setPatternArchived(id: number, archived: boolean, user: st
 }
 
 export async function deletePattern(id: number): Promise<R<{ id: number }>> {
+  if (isCanonicalId(id)) return fail(409, BUILT_IN_READ_ONLY);
   const cur = getPattern(id);
   if (!cur) return fail(404, 'Pattern not found.');
   if (cur.status !== 'Draft' || cur.publishedAt) return fail(409, 'Only a never-published draft can be deleted. Archive it instead.');

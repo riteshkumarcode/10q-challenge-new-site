@@ -198,6 +198,9 @@ export const ALL_JSON_STORES = [
   // Test Series platform (optional: missing means none): exam patterns, marking schemes,
   // individual tests, course bundles and public detail pages.
   'exam-patterns.json', 'marking-schemes.json', 'test-papers.json', 'test-series-bundles.json', 'test-series-pages.json',
+  // Exam categories (optional: missing means the built-in BITSAT / JEE Main / VITEEE list) and the
+  // question-import history (optional: missing means no imports yet).
+  'exam-categories.json', 'ts-question-imports.json',
   ...MUTABLE_STUDENT_JSON_STORES,
 ] as const;
 

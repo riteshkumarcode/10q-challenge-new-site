@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 // ==============================================================================
+// SUPERSEDED (2026-12-21) by scripts/test-ts-final-http.js: this suite exercises the retired "load reference
+// configurations" step and COMEDK as an active exam; both were replaced by built-in BITSAT / JEE Main /
+// VITEEE configurations with COMEDK hidden. Kept for history; expected to fail from S02 onward.
 // 10Q CHALLENGE — simplified Test Series workflow (Exam Categories → series → tests → questions →
 // publish → student) for BITSAT, JEE Main and COMEDK, over HTTP.
 //
