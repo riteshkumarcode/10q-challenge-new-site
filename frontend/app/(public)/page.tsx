@@ -4,6 +4,8 @@ import {
   listPublicCourses, listNavigationExams, listPublishedBlogs, blogSummary, absoluteUrl, SITE_NAME, SOCIAL_LINKS,
 } from '@/lib/site/public-data';
 import { JsonLd } from '@/components/site/JsonLd';
+import { listPublicAnnouncements, listPublicVideoTestimonials } from '@/lib/site/homepage-content';
+import '@/app/home.css';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,6 +31,9 @@ export default function HomePage() {
   // Exam lists shown to visitors follow Exam Master's "Display in Website Exam Dropdown" setting.
   const exams = listNavigationExams().map((e) => ({ slug: e.slug, name: e.name }));
   const blogs = listPublishedBlogs().slice(0, 3).map(blogSummary);
+  // Admin-managed homepage content (ticker items; approved + active video testimonials only).
+  const announcements = listPublicAnnouncements();
+  const videoTestimonials = listPublicVideoTestimonials();
 
   return (
     <>
@@ -41,7 +46,7 @@ export default function HomePage() {
           ],
         }}
       />
-      <Home courses={courses} featuredCourse={courses[0] || null} exams={exams} blogs={blogs} />
+      <Home courses={courses} exams={exams} blogs={blogs} announcements={announcements} videoTestimonials={videoTestimonials} />
     </>
   );
 }

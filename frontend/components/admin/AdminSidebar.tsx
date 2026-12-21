@@ -19,6 +19,7 @@ import {
   Bell,
   Edit3,
   Globe,
+  Megaphone,
   MessageSquare,
   Receipt,
   Clock,
@@ -275,6 +276,12 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
         name: 'SEO Page',
         href: '/admin/seo',
         icon: Globe
+      },
+      {
+        id: 'Homepage Content',
+        name: 'Homepage Content',
+        href: '/admin/homepage',
+        icon: Megaphone
       },
       {
         id: 'Student Doubt',

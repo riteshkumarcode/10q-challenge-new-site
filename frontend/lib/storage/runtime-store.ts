@@ -201,6 +201,9 @@ export const ALL_JSON_STORES = [
   // Exam categories (optional: missing means the built-in BITSAT / JEE Main / VITEEE list) and the
   // question-import history (optional: missing means no imports yet).
   'exam-categories.json', 'ts-question-imports.json',
+  // Homepage announcement ticker + student video testimonials (optional: missing means the built-in
+  // ticker list and no testimonials).
+  'homepage-content.json',
   ...MUTABLE_STUDENT_JSON_STORES,
 ] as const;
 

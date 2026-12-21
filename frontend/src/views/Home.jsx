@@ -1,48 +1,52 @@
 'use client';
 import React from 'react';
-import HeroSlider from '../components/HeroSlider';
+import AnnouncementTicker from '@/components/home/AnnouncementTicker';
+import HomepageHeroSlider from '@/components/home/HomepageHeroSlider';
+import StudentVideoTestimonials from '@/components/home/StudentVideoTestimonials';
 import FeatureSection from '../components/FeatureCard';
 import CategorySection from '../components/CategoryCard';
 import VideoShowcase from '../components/VideoShowcase';
 import FeaturedCoursesSection from '../components/CourseCard';
 import CounterStats from '../components/CounterStats';
 import TestimonialSlider from '../components/TestimonialSlider';
-import VideoTestimonial from '../components/VideoTestimonial';
 import FaqAccordion from '../components/FaqAccordion';
 import BlogSection from '../components/BlogCard';
 
 /** @param {Record<string, any>} props */
-export default function Home({ courses = [], featuredCourse = null, exams = [], blogs = [] }) {
+export default function Home({ courses = [], exams = [], blogs = [], announcements = [], videoTestimonials = [] }) {
   return (
     <main className="min-h-screen bg-white text-slate-900">
-      {/* 1. Hero Section (Dark Navy) */}
-      <HeroSlider featuredCourse={featuredCourse} />
+      <div className="home-top">
+        {/* 1. Announcement ticker, directly below the fixed navigation (admin-managed) */}
+        <AnnouncementTicker items={announcements} />
 
-      {/* 2. "Why Top Rankers Choose 10Q Challenge" Section (White) */}
-      <FeatureSection />
+        {/* 2. Hero slider: BITSAT, JEE Main, VITEEE, Test Series */}
+        <HomepageHeroSlider />
+      </div>
 
-      {/* 3. "Top Courses & Categories" Section (Light Gray) */}
+      {/* 3. Exam categories */}
       <CategorySection exams={exams} />
 
-      {/* 4 & 5. Intro Video Section + "What is 10Q Challenge?" Section (White + Dark Card) */}
-      <VideoShowcase />
+      {/* 4. Why choose 10Q Challenge */}
+      <FeatureSection />
 
-      {/* 6. Featured Courses Section (Light Gray) */}
+      {/* 5. Courses & mentorship: "What is 10Q Challenge?" + featured courses */}
+      <VideoShowcase />
       <FeaturedCoursesSection courses={courses} limit={6} />
 
-      {/* 7. Value Propositions Section (Light Gray) */}
+      {/* 6. Value propositions */}
       <CounterStats />
 
-      {/* 8. Testimonials Section (White) — renders only when real testimonials exist */}
+      {/* 7. Written testimonials — renders only when real testimonials exist */}
       <TestimonialSlider />
 
-      {/* 9. Video Testimonials Section (Light Gray) — renders only when real videos exist */}
-      <VideoTestimonial />
-
-      {/* 10. FAQ Section (White) */}
+      {/* 8. FAQ */}
       <FaqAccordion />
 
-      {/* 11. Latest Blogs Section (Light Gray) */}
+      {/* 9. Student video testimonials — approved and active videos only; hidden when there are none */}
+      <StudentVideoTestimonials items={videoTestimonials} />
+
+      {/* 10. Latest blogs */}
       <BlogSection blogs={blogs} limit={3} showHeader={true} />
     </main>
   );

@@ -114,6 +114,8 @@ export const ADMIN_PAGE_MODULES: Record<string, AdminModule> = {
   settlements: 'ORDERS', invoices: 'INVOICES', settings: 'SETTINGS', roles: 'ROLES', 'audit-logs': 'AUDIT_LOGS',
   assignments: 'COURSES',
   'pdf-library': 'DOCUMENTS',
+  // Homepage ticker + video testimonials are website content (Content Manager via the SEO module).
+  homepage: 'SEO',
   // Shared pages; each section/record is additionally gated by its own module permission.
   'recycle-bin': 'RECYCLE_BIN', 'data-transfer': 'OVERVIEW',
 };

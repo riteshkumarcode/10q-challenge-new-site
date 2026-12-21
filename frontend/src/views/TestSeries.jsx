@@ -6,7 +6,7 @@ import LegacyTestSeriesCard from '../components/LegacyTestSeriesCard';
 
 /** Original "Online CBT Mock Test Series" page, rendered from published test series. */
 /** @param {Record<string, any>} props */
-export default function TestSeries({ series = [], heading = null }) {
+export default function TestSeries({ series = [], heading = null, filters = [], activeFilter = null, activeLabel = null }) {
   return (
     <main className="min-h-screen bg-white text-slate-900 pt-24 pb-16">
       {/* Hero Header */}
@@ -27,12 +27,35 @@ export default function TestSeries({ series = [], heading = null }) {
       {/* Packages */}
       <section className="py-16 bg-white">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          {filters.length > 0 && (
+            <nav aria-label="Filter test series by exam" className="flex flex-wrap items-center justify-center gap-2 mb-10">
+              {[{ slug: null, label: 'All exams' }, ...filters].map((f) => {
+                const active = (f.slug || null) === activeFilter;
+                return (
+                  <Link
+                    key={f.slug || 'all'}
+                    to={f.slug ? `/test-series?exam=${f.slug}` : '/test-series'}
+                    aria-current={active ? 'page' : undefined}
+                    className={`px-4 py-2 rounded-lg text-sm font-semibold border transition-colors ${
+                      active ? 'bg-[#21164D] border-[#21164D] text-white' : 'bg-white border-slate-200 text-slate-700 hover:border-[#302064] hover:text-[#302064]'
+                    }`}
+                  >
+                    {f.label}
+                  </Link>
+                );
+              })}
+            </nav>
+          )}
           {series.length === 0 ? (
             <div className="bg-slate-50 rounded-3xl border border-slate-200 p-12 text-center max-w-md mx-auto shadow-xs space-y-4">
               <FileText className="w-12 h-12 text-amber-500 mx-auto" />
-              <h2 className="text-xl font-extrabold text-slate-900">No Test Series Published Yet</h2>
+              <h2 className="text-xl font-extrabold text-slate-900">
+                {activeLabel ? `No ${activeLabel} Test Series Published Yet` : 'No Test Series Published Yet'}
+              </h2>
               <p className="text-xs text-slate-500 leading-relaxed">
-                Mock test series packages will appear here once they are published.
+                {activeLabel
+                  ? `${activeLabel} test series will appear here once they are published. Meanwhile, explore the other exams or our courses.`
+                  : 'Mock test series packages will appear here once they are published.'}
               </p>
               <Link
                 to="/courses"
