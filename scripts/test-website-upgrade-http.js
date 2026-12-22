@@ -96,6 +96,66 @@ const examsFile = path.join(ROOT, 'data', 'data', 'exams.json');
     assert.ok(!(await anon.req('GET', '/exam/bitsat')).text.includes(`${TAG} Headline`), 'back to defaults');
     assert.strictEqual(fs.readFileSync(examsFile, 'utf8'), examsBefore, 'CBT exam configuration byte-identical');
   });
+  // Simplified exam page: hero -> Our Courses -> Related Blogs -> Website Content -> footer only.
+  const REMOVED = [/How we help you prepare/i, /Chapter-wise practice and learning resources/i, /id="exam-test-series"/, /Test Series<\/h2>/,
+    /Exam Pattern &amp; Highlights|Exam Pattern & Highlights/, /Subject Breakdown/i, /More [^<]{0,40} programmes/i, /id="exam-cta-title"/,
+    /Start your [^<]{0,30} preparation today/i, /Preparation programme<\/p><ul/];
+  const structure = (html) => {
+    const at = (re) => { const m = re.exec(html); return m ? m.index : -1; };
+    return { hero: at(/id="exam-hero-title"/), courses: at(/id="exam-courses"/), blogs: at(/id="exam-blogs"/), content: at(/id="exam-content"/), footer: at(/<footer[\s>]/), mainEnd: html.indexOf('</main>', at(/id="exam-hero-title"/)) };
+  };
+  await step('W02b', 'every exam page has only hero, courses, blogs, published content, footer; one H1; no removed sections', async () => {
+    const exams = JSON.parse(fs.readFileSync(examsFile, 'utf8')).filter((e) => e.isActive !== false);
+    for (const e of exams) {
+      const r = await anon.req('GET', `/exam/${e.slug}`);
+      ok(r, 200, e.slug);
+      const body = r.text.slice(r.text.indexOf("</head>")).replace(/<script[\s\S]*?<\/script>/g, "");
+      for (const re of REMOVED) assert.ok(!re.test(body), `${e.slug}: removed section still present: ${re}`);
+      assert.strictEqual((r.text.match(/<h1[\s>]/g) || []).length, 1, `${e.slug}: exactly one H1`);
+      const s = structure(r.text);
+      assert.ok(s.hero > 0 && s.footer > s.hero, `${e.slug}: hero then footer`);
+      const order = [s.hero, s.courses, s.blogs, s.content].filter((x) => x >= 0);
+      assert.deepStrictEqual(order, [...order].sort((a, b) => a - b), `${e.slug}: section order`);
+      assert.ok(s.content < 0, `${e.slug}: no Website Content before anything is published`);
+      // Nothing between the end of the exam <main> and the footer.
+      const between = r.text.slice(s.mainEnd + 7, s.footer).replace(/<script[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+      assert.ok(!/<(section|nav|main)[\s>]/.test(between), `${e.slug}: extra block before the footer`);
+      // Course and blog cards unique.
+      const courseLinks = [...r.text.matchAll(/aria-label="Explore course: ([^"]+)"/g)].map((m) => m[1]);
+      assert.strictEqual(new Set(courseLinks).size, courseLinks.length, `${e.slug}: duplicate course cards`);
+      assert.ok(courseLinks.length <= 6, `${e.slug}: at most 6 courses`);
+      const blogLinks = [...r.text.matchAll(/aria-label="Read article: ([^"]+)"/g)].map((m) => m[1]);
+      assert.strictEqual(new Set(blogLinks).size, blogLinks.length, `${e.slug}: duplicate blog cards`);
+      assert.ok(blogLinks.length <= 6, `${e.slug}: at most 6 blogs`);
+      if (s.courses < 0) assert.ok(!/Our Courses/.test(r.text), `${e.slug}: no empty course section`);
+      // Hero Test Series button goes to the filtered catalogue.
+      assert.match(r.text, /href="\/test-series\?exam=[a-z0-9-]+"/, `${e.slug}: Explore Test Series link`);
+    }
+  });
+  await step('W02c', 'Website Content: draft hidden; published intro, custom section (table, figure, video) and FAQs render after blogs, sanitised', async () => {
+    const g = (await admin.req('GET', '/api/admin/exam-pages/1')).json.page.draft;
+    const custom = { id: `c${RUN}`, title: `${TAG} Strategy`, bodyHtml: `<h3>Physics</h3><table><tbody><tr><td>${TAG} cell</td></tr></tbody></table><figure class="image align-center size-full"><img src="/site/assets/img/logo.png" alt="logo"><figcaption>${TAG} caption</figcaption></figure><div class="video-embed"><iframe src="https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ" title="v"></iframe></div><iframe src="https://evil.example/x"></iframe><a href="javascript:alert(1)">x</a>` };
+    const doc = { ...g, introHtml: `<p>${TAG} published intro</p>`, custom: [custom], faqs: [{ id: 'f1', question: `${TAG} question?`, answer: 'An answer.', active: true }],
+      layout: [...g.layout.filter((l) => !l.key.startsWith('custom:')), { key: `custom:${custom.id}`, active: true }] };
+    ok(await admin.req('PUT', '/api/admin/exam-pages/1', { doc }), 200, 'save draft');
+    assert.ok(!(await anon.req('GET', '/exam/bitsat')).text.includes(`${TAG} published intro`), 'draft content not public');
+    ok(await admin.req('POST', '/api/admin/exam-pages/1', { action: 'publish', doc }), 200, 'publish');
+    const r = await anon.req('GET', '/exam/bitsat');
+    const s = structure(r.text);
+    assert.ok(s.content > 0, 'content section rendered');
+    for (const t of [`${TAG} published intro`, `${TAG} Strategy`, `${TAG} cell`, `${TAG} caption`, `${TAG} question?`, 'youtube-nocookie.com/embed/aqz-KE-bpKQ', 'class="video-embed"', '<figcaption>']) {
+      const i = r.text.indexOf(t, s.content);
+      assert.ok(i > s.content && i < s.footer, `${t} inside the content section`);
+    }
+    assert.ok(!r.text.includes('evil.example') && !r.text.includes('javascript:alert'), 'unsafe iframe/link stripped');
+    assert.ok(s.blogs < 0 || s.blogs < s.content, 'content after blogs');
+    assert.ok(r.text.includes('"@type":"FAQPage"'), 'FAQ structured data for published FAQs');
+    ok(await admin.req('POST', '/api/admin/exam-pages/1', { action: 'unpublish' }), 200, 'unpublish');
+    const after = await anon.req('GET', '/exam/bitsat');
+    assert.ok(structure(after.text).content < 0 && !after.text.includes('"@type":"FAQPage"'), 'unpublished -> no content, no FAQ data');
+    assert.strictEqual(fs.readFileSync(examsFile, 'utf8'), examsBefore, 'CBT exam configuration byte-identical');
+  });
+
   await step('W04', 'CSRF: exam page save without a valid token is refused', async () => {
     const g = (await admin.req('GET', '/api/admin/exam-pages/1')).json.page.draft;
     ok(await admin.req('PUT', '/api/admin/exam-pages/1', { doc: g }, { 'x-csrf-token': 'forged' }), 403, 'forged token');

@@ -1,12 +1,9 @@
 import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
-import Link from 'next/link';
 import ExamLanding from '@/components/exam/ExamLanding';
 import { publicExamLanding } from '@/lib/site/exam-page-view';
 import { absoluteUrl, SITE_NAME } from '@/lib/site/public-data';
-import { listLegacyInfoPages } from '@/lib/site/legacy-pages';
 import { LEGACY_EXAM_SEO } from '@/lib/site/legacy-seo';
-import { LegacyProgrammes } from '@/components/site/LegacyProgrammes';
 import { serializeJsonLd } from '@/lib/content/json-ld';
 import '@/app/home.css';
 import '@/app/site-content.css';
@@ -52,11 +49,13 @@ export default async function ExamPage({ params }: Props) {
       ],
     },
   ];
-  if (props.faqs.length && props.sections.some((s) => s.key === 'faqs')) {
+  // FAQ structured data only for FAQs an admin published on this page (and that are shown).
+  const faqBlock = props.content.find((b) => b.kind === 'faqs');
+  if (faqBlock && faqBlock.kind === 'faqs') {
     jsonLd.push({
       '@context': 'https://schema.org',
       '@type': 'FAQPage',
-      mainEntity: props.faqs.map((f) => ({ '@type': 'Question', name: f.question, acceptedAnswer: { '@type': 'Answer', text: f.answer } })),
+      mainEntity: faqBlock.faqs.map((f) => ({ '@type': 'Question', name: f.question, acceptedAnswer: { '@type': 'Answer', text: f.answer } })),
     });
   }
 
@@ -64,13 +63,6 @@ export default async function ExamPage({ params }: Props) {
     <>
       {jsonLd.map((d, i) => <script key={i} type="application/ld+json" dangerouslySetInnerHTML={{ __html: serializeJsonLd(d) }} />)}
       <ExamLanding {...props} />
-      <LegacyProgrammes pages={listLegacyInfoPages({ examSlug: exam.slug })} examName={exam.name} />
-      <nav aria-label={`More ${exam.name} pages`} className="border-t border-slate-200 bg-slate-50">
-        <ul className="mx-auto flex max-w-7xl flex-wrap gap-x-6 gap-y-2 px-4 py-6 text-sm font-bold sm:px-6 lg:px-8">
-          <li><Link href={`/testseries/${exam.slug}`} className="text-amber-700 hover:text-amber-800">{exam.name} test series &amp; mock tests</Link></li>
-          <li><Link href={`/mentorship/${exam.slug}`} className="text-amber-700 hover:text-amber-800">{exam.name} mentorship</Link></li>
-        </ul>
-      </nav>
     </>
   );
 }

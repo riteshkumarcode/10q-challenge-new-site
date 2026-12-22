@@ -44,19 +44,30 @@ interface Load {
   };
 }
 
+// The public exam page is: hero, Our Courses, Related Blogs, then the published Website Content
+// (introduction, custom sections, FAQs in the order set under "Content order").
 const TABS = [
   { id: 'hero', label: 'Hero' },
+  { id: 'products', label: 'Courses' },
+  { id: 'social', label: 'Related blogs' },
   { id: 'intro', label: 'Introduction' },
-  { id: 'benefits', label: 'Benefit cards' },
-  { id: 'resources', label: 'Practice & resources' },
-  { id: 'products', label: 'Courses & Test Series' },
-  { id: 'social', label: 'Testimonials & blogs' },
+  { id: 'custom', label: 'Content sections' },
   { id: 'faqs', label: 'FAQs' },
-  { id: 'cta', label: 'Final CTA' },
-  { id: 'custom', label: 'Custom sections' },
-  { id: 'layout', label: 'Section order' },
+  { id: 'layout', label: 'Content order' },
   { id: 'seo', label: 'SEO' },
 ] as const;
+const CONTENT_KEYS = ['intro', 'faqs'];
+const isContentKey = (k: string) => CONTENT_KEYS.includes(k) || k.startsWith('custom:');
+/** Move a content block up/down among the content blocks only (other stored keys keep their places). */
+function moveContent<T extends { key: string }>(layout: T[], key: string, dir: -1 | 1): T[] {
+  const idx = layout.map((l, i) => (isContentKey(l.key) ? i : -1)).filter((i) => i >= 0);
+  const at = idx.findIndex((i) => layout[i].key === key);
+  const to = at + dir;
+  if (at < 0 || to < 0 || to >= idx.length) return layout;
+  const next = [...layout];
+  [next[idx[at]], next[idx[to]]] = [next[idx[to]], next[idx[at]]];
+  return next;
+}
 type TabId = (typeof TABS)[number]['id'];
 
 const uid = (p: string) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
@@ -312,47 +323,9 @@ export default function ExamWebsiteEditor({ examId }: { examId: number }) {
             )}
 
             {tab === 'intro' && (
-              <Field label="Exam introduction" hint="Empty = the Exam Master overview / description is shown.">
+              <Field label="Exam introduction" hint="Shown in the Website Content area after Related Blogs once published. Empty = not shown.">
                 <RichEditor label="Exam introduction" value={doc.introHtml} onChange={(html) => set((d) => ({ ...d, introHtml: html }))} placeholder={`Introduce ${exam.name}: who it is for, what it tests and how to prepare.`} />
               </Field>
-            )}
-
-            {tab === 'benefits' && (
-              <>
-                <p className="text-sm text-slate-600">Preparation benefit cards (title, short text and icon). These describe how 10Q helps — never exam statistics.</p>
-                {doc.benefits.map((b, i) => (
-                  <div key={b.id} className="space-y-3 rounded-xl border border-slate-200 p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <select className={`${input} max-w-[180px]`} value={b.icon} aria-label="Icon" onChange={(e) => set((d) => ({ ...d, benefits: d.benefits.map((x) => (x.id === b.id ? { ...x, icon: e.target.value } : x)) }))}>
-                        {data.icons.map((ic) => <option key={ic} value={ic}>{ic}</option>)}
-                      </select>
-                      <RowTools i={i} n={doc.benefits.length} active={b.active} onToggle={() => set((d) => ({ ...d, benefits: d.benefits.map((x) => (x.id === b.id ? { ...x, active: !x.active } : x)) }))} onMove={(dir) => set((d) => ({ ...d, benefits: move(d.benefits, i, dir) }))} onDelete={() => set((d) => ({ ...d, benefits: d.benefits.filter((x) => x.id !== b.id) }))} />
-                    </div>
-                    <Field label="Title" count={b.title.length} max={80}><input className={input} value={b.title} onChange={(e) => set((d) => ({ ...d, benefits: d.benefits.map((x) => (x.id === b.id ? { ...x, title: e.target.value } : x)) }))} /></Field>
-                    <Field label="Description" count={b.text.length} max={260}><textarea className={`${input} min-h-[64px]`} value={b.text} onChange={(e) => set((d) => ({ ...d, benefits: d.benefits.map((x) => (x.id === b.id ? { ...x, text: e.target.value } : x)) }))} /></Field>
-                  </div>
-                ))}
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" disabled={doc.benefits.length >= 12} onClick={() => set((d) => ({ ...d, benefits: [...d.benefits, { id: uid('b'), icon: 'target', title: '', text: '', active: true }] }))} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Plus className="h-4 w-4" />Add card</button>
-                  <button type="button" onClick={() => set((d) => ({ ...d, benefits: data.defaults.benefits }))} className="rounded-lg px-3 py-2 text-sm font-bold text-slate-500 hover:text-purple-800">Reset to default cards</button>
-                </div>
-              </>
-            )}
-
-            {tab === 'resources' && (
-              <>
-                <p className="text-sm text-slate-600">Chapter-wise practice and learning resource blocks. With no blocks the page shows links to the Test Series, courses and blog.</p>
-                {doc.resources.map((r, i) => (
-                  <div key={r.id} className="space-y-3 rounded-xl border border-slate-200 p-4">
-                    <div className="flex items-center justify-between gap-2">
-                      <input className={input} placeholder="Block title" value={r.title} maxLength={120} onChange={(e) => set((d) => ({ ...d, resources: d.resources.map((x) => (x.id === r.id ? { ...x, title: e.target.value } : x)) }))} />
-                      <RowTools i={i} n={doc.resources.length} active={r.active} onToggle={() => set((d) => ({ ...d, resources: d.resources.map((x) => (x.id === r.id ? { ...x, active: !x.active } : x)) }))} onMove={(dir) => set((d) => ({ ...d, resources: move(d.resources, i, dir) }))} onDelete={() => set((d) => ({ ...d, resources: d.resources.filter((x) => x.id !== r.id) }))} />
-                    </div>
-                    <RichEditor compact label={`${r.title || 'Resource'} content`} minHeight={140} value={r.bodyHtml} onChange={(html) => set((d) => ({ ...d, resources: d.resources.map((x) => (x.id === r.id ? { ...x, bodyHtml: html } : x)) }))} />
-                  </div>
-                ))}
-                <button type="button" disabled={doc.resources.length >= 12} onClick={() => set((d) => ({ ...d, resources: [...d.resources, { id: uid('r'), title: '', bodyHtml: '', active: true }] }))} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Plus className="h-4 w-4" />Add block</button>
-              </>
             )}
 
             {tab === 'products' && (
@@ -364,16 +337,7 @@ export default function ExamWebsiteEditor({ examId }: { examId: number }) {
                     <label className="flex items-center gap-2"><input type="radio" checked={doc.courseIds !== null} onChange={() => set((d) => ({ ...d, courseIds: autoCourses.map((c) => c.id).slice(0, 12) }))} />Choose courses</label>
                   </div>
                   {doc.courseIds !== null && <OrderedPicker all={choices.courses} chosen={doc.courseIds} max={12} render={(c) => `${c.title}${c.exam ? ` · ${c.exam}` : ''}`} onChange={(ids) => set((d) => ({ ...d, courseIds: ids }))} />}
-                  <p className="text-[11px] text-slate-500">Only published, active courses are ever shown.</p>
-                </section>
-                <section className="space-y-3 border-t border-slate-100 pt-5">
-                  <h3 className="text-sm font-extrabold text-slate-900">Test Series</h3>
-                  <div className="flex flex-wrap gap-4 text-sm">
-                    <label className="flex items-center gap-2"><input type="radio" checked={doc.testSeriesIds === null} onChange={() => set((d) => ({ ...d, testSeriesIds: null }))} />Automatic — public series tagged {exam.name} ({autoSeries.length})</label>
-                    <label className="flex items-center gap-2"><input type="radio" checked={doc.testSeriesIds !== null} onChange={() => set((d) => ({ ...d, testSeriesIds: autoSeries.map((t) => t.id).slice(0, 12) }))} />Choose series</label>
-                  </div>
-                  {doc.testSeriesIds !== null && <OrderedPicker all={choices.testSeries} chosen={doc.testSeriesIds} max={12} render={(t) => `${t.title}${t.examTag ? ` · ${t.examTag}` : ''}`} onChange={(ids) => set((d) => ({ ...d, testSeriesIds: ids }))} />}
-                  <p className="text-[11px] text-slate-500">Draft, hidden and unavailable series are never shown, even when selected.</p>
+                  <p className="text-[11px] text-slate-500">Only published, active courses are ever shown (up to 6; “View All Courses” appears when more exist). Test Series are not listed on exam pages; the hero’s Explore Test Series button opens the filtered Test Series catalogue.</p>
                 </section>
               </>
             )}
@@ -381,16 +345,6 @@ export default function ExamWebsiteEditor({ examId }: { examId: number }) {
             {tab === 'social' && (
               <>
                 <section className="space-y-2">
-                  <h3 className="text-sm font-extrabold text-slate-900">Student video testimonials</h3>
-                  <p className="text-sm text-slate-600">Approved, active testimonials tagged with {exam.name} (or marked “all exams”) appear here automatically. Tag them in <Link href="/admin/homepage" className="font-bold text-purple-800">Homepage Content → Video testimonials</Link>. With none, the section is hidden.</p>
-                  <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 text-sm">
-                    {choices.testimonials.filter((t) => t.shownHere).length === 0 && <li className="p-3 text-slate-500">No testimonials are tagged for {exam.name} yet.</li>}
-                    {choices.testimonials.filter((t) => t.shownHere).map((t) => (
-                      <li key={t.id} className="flex items-center justify-between gap-3 p-3"><span>{t.studentName} — {t.title}</span><span className={`text-xs font-bold ${t.approved ? 'text-emerald-700' : 'text-slate-400'}`}>{t.approved ? 'Shown' : 'Not approved / inactive'}</span></li>
-                    ))}
-                  </ul>
-                </section>
-                <section className="space-y-2 border-t border-slate-100 pt-5">
                   <h3 className="text-sm font-extrabold text-slate-900">Related blogs</h3>
                   <p className="text-sm text-slate-600">Pinned articles are shown first; published articles tagged or categorised with {exam.name} fill the rest (up to 6). Unrelated articles are never added.</p>
                   <OrderedPicker all={choices.blogs} chosen={doc.blogIds} max={6} render={(b) => b.title} onChange={(ids) => set((d) => ({ ...d, blogIds: ids }))} />
@@ -400,7 +354,7 @@ export default function ExamWebsiteEditor({ examId }: { examId: number }) {
 
             {tab === 'faqs' && (
               <>
-                <p className="text-sm text-slate-600">With no FAQs here, the Exam Master FAQs are shown.</p>
+                <p className="text-sm text-slate-600">Published FAQs appear in the Website Content area (with FAQ structured data). With none, no FAQ block is shown.</p>
                 {doc.faqs.map((f, i) => (
                   <div key={f.id} className="space-y-3 rounded-xl border border-slate-200 p-4">
                     <div className="flex items-center justify-between gap-2">
@@ -415,20 +369,9 @@ export default function ExamWebsiteEditor({ examId }: { examId: number }) {
               </>
             )}
 
-            {tab === 'cta' && (
-              <>
-                <Field label="Headline" hint={`Empty = “Start your ${exam.name} preparation today”.`} count={doc.cta.headline.length} max={120}><input className={input} value={doc.cta.headline} onChange={(e) => set((d) => ({ ...d, cta: { ...d.cta, headline: e.target.value } }))} /></Field>
-                <Field label="Supporting text" count={doc.cta.text.length} max={300}><textarea className={`${input} min-h-[70px]`} value={doc.cta.text} onChange={(e) => set((d) => ({ ...d, cta: { ...d.cta, text: e.target.value } }))} /></Field>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Button label" hint="Empty label and destination = Explore Courses + Explore Test Series buttons."><input className={input} value={doc.cta.label} maxLength={40} onChange={(e) => set((d) => ({ ...d, cta: { ...d.cta, label: e.target.value } }))} /></Field>
-                  <Field label="Button destination"><input className={input} value={doc.cta.href} maxLength={500} onChange={(e) => set((d) => ({ ...d, cta: { ...d.cta, href: e.target.value } }))} /></Field>
-                </div>
-              </>
-            )}
-
             {tab === 'custom' && (
               <>
-                <p className="text-sm text-slate-600">Extra content sections. Place them on the page in <button type="button" className="font-bold text-purple-800" onClick={() => setTab('layout')}>Section order</button>.</p>
+                <p className="text-sm text-slate-600">Exam-specific content (strategy, subject-wise advice, revision tips…) with headings, images and captions, tables, lists, links and YouTube / Vimeo videos. Arrange the blocks in <button type="button" className="font-bold text-purple-800" onClick={() => setTab('layout')}>Content order</button>.</p>
                 {doc.custom.map((c, i) => (
                   <div key={c.id} className="space-y-3 rounded-xl border border-slate-200 p-4">
                     <div className="flex items-center justify-between gap-2">
@@ -438,21 +381,21 @@ export default function ExamWebsiteEditor({ examId }: { examId: number }) {
                     <RichEditor label={`${c.title || 'Custom section'} content`} minHeight={180} value={c.bodyHtml} onChange={(html) => set((d) => ({ ...d, custom: d.custom.map((x) => (x.id === c.id ? { ...x, bodyHtml: html } : x)) }))} />
                   </div>
                 ))}
-                <button type="button" disabled={doc.custom.length >= 10} onClick={() => set((d) => { const id = uid('c'); const ctaIndex = d.layout.findIndex((l) => l.key === 'cta'); const layout = [...d.layout]; layout.splice(ctaIndex < 0 ? layout.length : ctaIndex, 0, { key: `custom:${id}`, active: true }); return { ...d, custom: [...d.custom, { id, title: '', bodyHtml: '' }], layout }; })} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Plus className="h-4 w-4" />Add section</button>
+                <button type="button" disabled={doc.custom.length >= 10} onClick={() => set((d) => { const id = uid('c'); const layout = [...d.layout, { key: `custom:${id}`, active: true }]; return { ...d, custom: [...d.custom, { id, title: '', bodyHtml: '' }], layout }; })} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2 text-sm font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"><Plus className="h-4 w-4" />Add section</button>
               </>
             )}
 
             {tab === 'layout' && (
               <>
-                <p className="text-sm text-slate-600">Order and visibility of the sections below the hero. Hidden sections keep their content.</p>
+                <p className="text-sm text-slate-600">Order and visibility of the Website Content blocks (shown after Our Courses and Related Blogs). Hidden blocks keep their content.</p>
                 <ol className="space-y-1.5">
-                  {doc.layout.map((l, i) => (
+                  {doc.layout.filter((l) => isContentKey(l.key)).map((l, i, shownList) => (
                     <li key={l.key} className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm ${l.active ? 'border-slate-200 bg-white' : 'border-dashed border-slate-300 bg-slate-50 text-slate-400'}`}>
                       <span className="font-semibold">{i + 1}. {layoutLabel(l.key)}</span>
                       <div className="flex items-center gap-1">
                         <button type="button" onClick={() => set((d) => ({ ...d, layout: d.layout.map((x) => (x.key === l.key ? { ...x, active: !x.active } : x)) }))} aria-label={l.active ? 'Hide section' : 'Show section'} className={`rounded-md p-1.5 ${l.active ? 'text-emerald-700 hover:bg-emerald-50' : 'text-slate-400 hover:bg-slate-100'}`}>{l.active ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}</button>
-                        <button type="button" disabled={i === 0} onClick={() => set((d) => ({ ...d, layout: move(d.layout, i, -1) }))} aria-label="Move up" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
-                        <button type="button" disabled={i === doc.layout.length - 1} onClick={() => set((d) => ({ ...d, layout: move(d.layout, i, 1) }))} aria-label="Move down" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
+                        <button type="button" disabled={i === 0} onClick={() => set((d) => ({ ...d, layout: moveContent(d.layout, l.key, -1) }))} aria-label="Move up" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ArrowUp className="h-4 w-4" /></button>
+                        <button type="button" disabled={i === shownList.length - 1} onClick={() => set((d) => ({ ...d, layout: moveContent(d.layout, l.key, 1) }))} aria-label="Move down" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"><ArrowDown className="h-4 w-4" /></button>
                       </div>
                     </li>
                   ))}
