@@ -87,3 +87,7 @@ frontend/.next_prod_verify/
 # Audit and internal verification reports
 10Q_*.md
 FEATURE_*.md
+
+# Repository-root public/ is a DERIVED mirror of frontend/public written by sync-build.js on every build.
+# frontend/public is the only source of truth; the mirror is not tracked.
+/public/
