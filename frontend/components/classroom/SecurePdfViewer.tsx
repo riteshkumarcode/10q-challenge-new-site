@@ -194,7 +194,7 @@ export function SecurePdfViewer({
           ) : (
             <span
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/80 text-slate-400 text-xs font-medium border border-slate-700/60 cursor-not-allowed"
-              title="Downloading disabled by administrator"
+              title="Study material is available to view inside 10Q Challenge"
             >
               <Lock className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">View Only</span>

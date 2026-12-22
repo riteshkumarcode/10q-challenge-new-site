@@ -83,7 +83,8 @@ export async function getStudentCoursesData(userId: number): Promise<StudentCour
       );
       for (const row of res.rows) {
         // Test-series purchases ("TS:<paperId>") are not courses; they are listed under My Tests.
-        if (isTestSeriesKey(row.course_id)) continue;
+        // Mentorship programs ("MP:<id>") are listed under My Mentorship.
+        if (isTestSeriesKey(row.course_id) || /^MP:\d+$/.test(String(row.course_id))) continue;
         if (String(row.access_state || '').toUpperCase() === 'REVOKED' && currentCourses.has(String(row.course_id))) continue;
         // Enrolled students keep seeing the real title of a course that was later archived (historical
         // Course 1 enrolments); this is display only, access is decided by the entitlement checks.

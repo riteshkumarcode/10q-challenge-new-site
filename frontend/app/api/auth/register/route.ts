@@ -6,6 +6,7 @@ import { checkNewPassword } from '@/lib/auth/password-policy';
 import { createAuthSession, setAuthCookies } from '@/lib/auth/session';
 import { checkRateLimit, recordFailedAttempt, clearRateLimit, consumeRateLimit } from '@/lib/auth/rateLimiter';
 import { validateOrigin } from '@/lib/auth/serverAuth';
+import { requestEmailVerification } from '@/lib/auth/account';
 import { checkMobileNumber, normalizeTargetExam, DEFAULT_TARGET_EXAM, NAME_MIN, NAME_MAX } from '@/lib/auth/registration-fields';
 
 export const dynamic = 'force-dynamic';
@@ -129,9 +130,20 @@ export async function POST(req: NextRequest) {
     // Create session
     const sessionResult = await createAuthSession(newUser, ip, userAgent);
 
+    // Send the e-mail verification link (single-use, hashed, 24 h). Registration never fails because
+    // of e-mail delivery; the student can request a new link from the profile page.
+    let emailVerification: string = 'NOT_AVAILABLE';
+    try {
+      const v = await requestEmailVerification(newUser.id);
+      if (v.ok) emailVerification = v.emailStatus;
+    } catch {
+      emailVerification = 'NOT_AVAILABLE';
+    }
+
     const response = NextResponse.json({
       success: true,
       message: 'Account successfully registered.',
+      emailVerification,
       user: sessionResult.user,
       csrfToken: sessionResult.csrfToken,
     });

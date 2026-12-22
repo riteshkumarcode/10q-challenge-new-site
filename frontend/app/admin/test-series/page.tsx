@@ -45,6 +45,7 @@ interface TestSeriesItem {
   courseMissing?: boolean;
   independent?: boolean;
   showOnPublicSite?: boolean;
+  featured?: boolean;
   isFree?: boolean;
   instructions?: string[] | string;
 }
@@ -72,6 +73,7 @@ export default function AdminTestSeriesPage() {
   const [formData, setFormData] = useState({
     courseId: '',
     showOnPublicSite: true,
+    featured: false,
     isFree: false,
     instructions: '',
     title: '',
@@ -145,6 +147,7 @@ export default function AdminTestSeriesPage() {
     setFormData({
       courseId: '',
       showOnPublicSite: true,
+      featured: false,
       isFree: false,
       instructions: '',
       title: '',
@@ -167,6 +170,7 @@ export default function AdminTestSeriesPage() {
     setFormData({
       courseId: t.courseId && !t.courseMissing ? String(t.courseId) : t.courseId ? '' : INDEPENDENT,
       showOnPublicSite: t.showOnPublicSite !== false,
+      featured: t.featured === true,
       isFree: t.isFree === true,
       instructions: instructionsText(t.instructions),
       title: t.title,
@@ -571,6 +575,9 @@ export default function AdminTestSeriesPage() {
                 <p className="text-[11px] text-gray-500 mt-1">
                   Only controls the public Test Series catalogue{formData.courseId === INDEPENDENT ? ' and whether it can be bought there' : ''}. It never gives or removes access: students who already have access keep it when the series is hidden.
                 </p>
+                <label className="mt-2 inline-flex items-center gap-1.5 text-sm">
+                  <input type="checkbox" checked={formData.featured} onChange={(e) => setFormData({ ...formData, featured: e.target.checked })} /> Featured in the catalogue
+                </label>
               </fieldset>
 
               <div>

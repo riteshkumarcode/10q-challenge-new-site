@@ -14,7 +14,7 @@
 
 export const SERIES_UPDATE_FIELDS = [
   'title', 'description', 'examTag', 'targetYear', 'durationMinutes', 'totalQuestions', 'totalMarks',
-  'price', 'isFree', 'courseId', 'showOnPublicSite', 'status', 'instructions', 'thumbnailUrl',
+  'price', 'isFree', 'courseId', 'showOnPublicSite', 'featured', 'status', 'instructions', 'thumbnailUrl',
 ] as const;
 export type SeriesUpdateField = (typeof SERIES_UPDATE_FIELDS)[number];
 
@@ -62,7 +62,7 @@ export function parseSeriesUpdate(body: unknown): Out {
   if ('totalQuestions' in b) { const n = int(b.totalQuestions, 0, 10000); if (n === null) return fail('totalQuestions', 'must be a whole number, 0–10000.'); v.totalQuestions = n; }
   if ('totalMarks' in b) { const n = numIn(b.totalMarks, 0, 100000); if (n === null) return fail('totalMarks', 'must be a number, 0–100000.'); v.totalMarks = n; }
   if ('price' in b) { const n = numIn(b.price, 0, 1_000_000); if (n === null) return fail('price', 'must be a number between 0 and 10,00,000.'); v.price = n; }
-  for (const f of ['isFree', 'showOnPublicSite'] as const) if (f in b) { if (typeof b[f] !== 'boolean') return fail(f, 'must be true or false.'); v[f] = b[f]; }
+  for (const f of ['isFree', 'showOnPublicSite', 'featured'] as const) if (f in b) { if (typeof b[f] !== 'boolean') return fail(f, 'must be true or false.'); v[f] = b[f]; }
   if ('courseId' in b) {
     const c = b.courseId;
     if (c === null || c === '') v.courseId = null;

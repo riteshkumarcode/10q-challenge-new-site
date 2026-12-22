@@ -8,7 +8,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { storeFilePaths } from '../storage/runtime-store';
-import { parseProductKey, testSeriesCatalogueEntry } from './products';
+import { parseProductKey, testSeriesCatalogueEntry, mentorshipCatalogueEntry } from './products';
 
 export interface CalculatedOrderPrice {
   courseId: string;
@@ -67,6 +67,9 @@ export class PricingEngine {
           : 'This test series is not available for purchase.',
       };
     }
+    if (course?.productType === 'MENTORSHIP' && course.isActive === false) {
+      return { purchasable: false, reason: 'Enrolment for this mentorship program is not open.' };
+    }
     if (course.isActive === false || String(course.status || '').toLowerCase() === 'archived') {
       return {
         purchasable: false,
@@ -94,6 +97,12 @@ export class PricingEngine {
     if (product && product.type === 'TEST_SERIES') {
       const entry = testSeriesCatalogueEntry(product.id);
       if (!entry) throw new Error(`COURSE_NOT_FOUND: Test series "${courseId}" does not exist.`);
+      return entry;
+    }
+    // Mentorship programs (key "MP:<programId>") are priced from the mentorship store only.
+    if (product && product.type === 'MENTORSHIP') {
+      const entry = mentorshipCatalogueEntry(product.id);
+      if (!entry) throw new Error(`COURSE_NOT_FOUND: Mentorship program "${courseId}" does not exist.`);
       return entry;
     }
     const cwd = process.cwd();

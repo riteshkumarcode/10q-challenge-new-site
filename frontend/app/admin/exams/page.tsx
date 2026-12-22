@@ -19,6 +19,7 @@ import {
   HelpCircle,
   Eye,
   EyeOff,
+  Globe,
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import { apiClient } from '@/lib/apiClient';
@@ -501,6 +502,14 @@ export default function AdminExamsPage() {
                     {/* Actions */}
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        <Link
+                          href={`/admin/exams/${exam.id}/website`}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold text-purple-700 hover:bg-purple-50 transition-colors"
+                          title="Edit the public exam page content"
+                        >
+                          <Globe size={14} />
+                          Website Content
+                        </Link>
                         <button
                           onClick={() => openEditModal(exam)}
                           className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"

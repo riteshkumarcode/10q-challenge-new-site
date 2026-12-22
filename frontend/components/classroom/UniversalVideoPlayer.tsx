@@ -79,6 +79,22 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
   const initialTimeRef = useRef(initialTime);
   initialTimeRef.current = initialTime;
   const html5VideoRef = useRef<HTMLVideoElement | null>(null);
+  const youtubeFrameRef = useRef<HTMLIFrameElement | null>(null);
+
+  // Seek requests (e.g. a note's timestamp) arrive as a window event so the player is never
+  // remounted: playback position and state are kept, only the time changes.
+  useEffect(() => {
+    const onSeek = (ev: Event) => {
+      const seconds = Number((ev as CustomEvent<{ seconds: number }>).detail?.seconds);
+      if (!Number.isFinite(seconds) || seconds < 0) return;
+      if (vimeoPlayerRef.current) { vimeoPlayerRef.current.setCurrentTime(seconds).catch(() => {}); return; }
+      if (html5VideoRef.current) { html5VideoRef.current.currentTime = seconds; return; }
+      const yt = youtubeFrameRef.current?.contentWindow;
+      if (yt) yt.postMessage(JSON.stringify({ event: 'command', func: 'seekTo', args: [seconds, true] }), 'https://www.youtube-nocookie.com');
+    };
+    window.addEventListener('tenq:video-seek', onSeek);
+    return () => window.removeEventListener('tenq:video-seek', onSeek);
+  }, []);
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -398,6 +414,7 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
       {/* Provider B: YOUTUBE Privacy-Enhanced Embed */}
       {normalizedProvider === 'YOUTUBE' && cleanYouTubeId && !error && (
         <iframe
+          ref={youtubeFrameRef}
           src={`https://www.youtube-nocookie.com/embed/${cleanYouTubeId}?autoplay=${
             autoPlay ? 1 : 0
           }&rel=0&modestbranding=1&enablejsapi=1${initialTime && initialTime > 0 ? `&start=${Math.floor(initialTime)}` : ''}`}

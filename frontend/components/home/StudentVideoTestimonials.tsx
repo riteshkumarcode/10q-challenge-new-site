@@ -29,7 +29,12 @@ function perViewNow(): number {
  * re-positioned onto the identical real card with the transition switched off, which is invisible,
  * so there is never a visible jump back to the first card.
  */
-export default function StudentVideoTestimonials({ items }: { items: PublicVideoTestimonial[] }) {
+export default function StudentVideoTestimonials({
+  items,
+  eyebrow = 'Real students. Real experiences.',
+  heading = 'Hear It From Our Students.',
+  sub = 'Discover the experiences, preparation journeys and learning stories of students from 10Q Challenge.',
+}: { items: PublicVideoTestimonial[]; eyebrow?: string; heading?: string; sub?: string }) {
   const n = items.length;
   const [perView, setPerView] = useState(3);
   const [pos, setPos] = useState(CLONES);
@@ -144,9 +149,9 @@ export default function StudentVideoTestimonials({ items }: { items: PublicVideo
       <div className="tv-container">
         <div className="tv-header">
           <div className="max-w-2xl">
-            <p className="tv-eyebrow">Real students. Real experiences.</p>
-            <h2 id="tv-heading" className="tv-heading">Hear It From Our Students.</h2>
-            <p className="tv-sub">Discover the experiences, preparation journeys and learning stories of students from 10Q Challenge.</p>
+            <p className="tv-eyebrow">{eyebrow}</p>
+            <h2 id="tv-heading" className="tv-heading">{heading}</h2>
+            <p className="tv-sub">{sub}</p>
           </div>
           {loops && (
             <div className="tv-nav">

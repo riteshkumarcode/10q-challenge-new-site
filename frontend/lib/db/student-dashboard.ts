@@ -24,6 +24,9 @@ import { resultDisplayMax } from '../testseries/score-display';
 import { isInHiddenCategory, keepHiddenForStudent, listCategories } from '../testseries/categories';
 import { readPapers } from '../testseries/library';
 
+import { studyDay, shiftDay, startOfStudyWeek } from '../learning/study-day';
+export { studyDay, shiftDay, startOfStudyWeek };
+
 export interface DashboardStudentProfile {
   id: number;
   fullName: string;
@@ -199,6 +202,10 @@ export interface DashboardStreakMetrics {
   activeDaysCount: number;
   studyTimeMinutes: number;
   recentActiveDates: string[];
+  /** Active days in the current Monday–Sunday week (India time). */
+  activeDaysThisWeek?: number;
+  /** Monday of the current week, YYYY-MM-DD (India time). */
+  weekStart?: string;
 }
 
 export interface DashboardActivityItem {
@@ -561,6 +568,31 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
       chName = ch ? ch.chapterName : null;
     }
 
+    // Resume at the exact last lesson: the most recent persisted learning event of this course.
+    let resumeUrl = targetCourseItem.continueUrl;
+    let lessonTitle: string | null = chName ? `Chapter: ${chName}` : 'Resume Curriculum';
+    let lessonType: DashboardContinueLearning['lessonType'] = 'TOPIC';
+    const lastEvent = learningEventsRows.find((ev: any) => Number(ev.course_id) === Number(targetCourseItem.courseId));
+    if (lastEvent) {
+      const ident = String(lastEvent.content_identifier ?? '');
+      const type = String(lastEvent.content_type || '').toUpperCase();
+      if (type === 'VIDEO' && /^\d+$/.test(ident)) {
+        const v = readVideosFromDb().find((x: any) => String(x.id) === ident || String(x.vimeoVideoId) === ident);
+        if (v) { resumeUrl = `${targetCourseItem.continueUrl}?video=${Number(v.id)}`; lessonTitle = String(v.title || lessonTitle); lessonType = 'VIDEO'; }
+      } else if (type === 'DOCUMENT' && /^\d+$/.test(ident)) {
+        const d = readDocumentsFromDb().find((x: any) => String(x.id) === ident);
+        if (d) { resumeUrl = `${targetCourseItem.continueUrl}?document=${Number(d.id)}`; lessonTitle = String((d as any).title || lessonTitle); lessonType = 'DOCUMENT'; }
+      } else if (lastEvent.topic_id) {
+        resumeUrl = `${targetCourseItem.continueUrl}?topic=${Number(lastEvent.topic_id)}`;
+      } else if (lastEvent.chapter_id) {
+        resumeUrl = `${targetCourseItem.continueUrl}?chapter=${Number(lastEvent.chapter_id)}`;
+      }
+    } else if (loc?.topicId) {
+      resumeUrl = `${targetCourseItem.continueUrl}?topic=${Number(loc.topicId)}`;
+    } else if (loc?.chapterId) {
+      resumeUrl = `${targetCourseItem.continueUrl}?chapter=${Number(loc.chapterId)}`;
+    }
+
     continueLearning = {
       courseId: targetCourseItem.courseId,
       courseTitle: targetCourseItem.title,
@@ -569,11 +601,11 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
       examTag: targetCourseItem.examTag,
       subjectName: subName,
       chapterName: chName,
-      lessonTitle: chName ? `Chapter: ${chName}` : 'Resume Curriculum',
-      lessonType: 'TOPIC',
+      lessonTitle,
+      lessonType,
       progressPercentage: targetCourseItem.progressPercentage,
       lastActivityAt: targetCourseItem.lastActivityAt || targetCourseItem.enrolledAt,
-      resumeUrl: targetCourseItem.continueUrl,
+      resumeUrl,
     };
   }
 
@@ -829,49 +861,42 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
   });
 
   // 8. Learning Streak & Study Time Calculation
+  // Days are calendar days in India time (Asia/Kolkata), so late-evening study counts for the
+  // day the student actually studied. Only real persisted activity counts (learning events and
+  // test attempts).
   const activeDateSet = new Set<string>();
   for (const ev of learningEventsRows) {
-    if (ev.event_at) {
-      activeDateSet.add(new Date(ev.event_at).toISOString().split('T')[0]);
-    }
+    const day = studyDay(ev.event_at);
+    if (day) activeDateSet.add(day);
   }
   for (const att of studentAttempts) {
-    if (att.startedAt) {
-      activeDateSet.add(new Date(att.startedAt).toISOString().split('T')[0]);
-    }
-    if (att.submittedAt) {
-      activeDateSet.add(new Date(att.submittedAt).toISOString().split('T')[0]);
-    }
+    const a = studyDay(att.startedAt);
+    if (a) activeDateSet.add(a);
+    const b = studyDay(att.submittedAt);
+    if (b) activeDateSet.add(b);
   }
 
   const sortedDates = Array.from(activeDateSet).sort().reverse();
-  const todayStr = new Date().toISOString().split('T')[0];
-  const yesterdayDate = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const yesterdayStr = yesterdayDate.toISOString().split('T')[0];
+  const todayStr = studyDay(new Date())!;
+  const yesterdayStr = shiftDay(todayStr, -1);
 
   let currentStreakDays = 0;
-  if (sortedDates.length > 0) {
-    let checkDate = new Date();
-    if (!activeDateSet.has(todayStr)) {
-      if (activeDateSet.has(yesterdayStr)) {
-        checkDate = yesterdayDate;
-      } else {
-        checkDate = new Date(0); // broken streak
-      }
-    }
-
-    if (checkDate.getTime() > 0) {
-      while (true) {
-        const dStr = checkDate.toISOString().split('T')[0];
-        if (activeDateSet.has(dStr)) {
-          currentStreakDays++;
-          checkDate = new Date(checkDate.getTime() - 24 * 60 * 60 * 1000);
-        } else {
-          break;
-        }
-      }
-    }
+  let cursor = activeDateSet.has(todayStr) ? todayStr : activeDateSet.has(yesterdayStr) ? yesterdayStr : null;
+  while (cursor && activeDateSet.has(cursor)) {
+    currentStreakDays++;
+    cursor = shiftDay(cursor, -1);
   }
+  // Longest run of consecutive active days (not the number of active days).
+  let longestStreakDays = 0;
+  let run = 0;
+  let prev: string | null = null;
+  for (const day of [...sortedDates].reverse()) {
+    run = prev && shiftDay(prev, 1) === day ? run + 1 : 1;
+    longestStreakDays = Math.max(longestStreakDays, run);
+    prev = day;
+  }
+  const weekStart = startOfStudyWeek(todayStr);
+  const activeDaysThisWeek = sortedDates.filter((d) => d >= weekStart && d <= todayStr).length;
 
   // Calculate total study time: completed video durations + completed test durations
   let studyTimeMinutes = 0;
@@ -1144,7 +1169,9 @@ export async function getStudentDashboardData(userId: number): Promise<StudentDa
     recommendations,
     streak: {
       currentStreakDays,
-      longestStreakDays: Math.max(currentStreakDays, sortedDates.length),
+      longestStreakDays: Math.max(currentStreakDays, longestStreakDays),
+      activeDaysThisWeek,
+      weekStart,
       activeDaysCount: activeDateSet.size,
       studyTimeMinutes,
       recentActiveDates: sortedDates.slice(0, 14),

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { DoubtRecord, DoubtSummaryMetrics, DoubtStatus } from '@/lib/doubts/types';
 import { DoubtModal } from '@/components/student/DoubtModal';
+import { studentDoubtLabel } from '@/lib/doubts/student-status';
 
 export default function StudentDoubtsPage() {
   const [doubts, setDoubts] = useState<DoubtRecord[]>([]);
@@ -71,17 +72,17 @@ export default function StudentDoubtsPage() {
   const getStatusBadge = (status: DoubtStatus) => {
     switch (status) {
       case 'OPEN':
-        return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">Open</span>;
+        return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">Submitted</span>;
       case 'ASSIGNED':
-        return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">Assigned</span>;
+        return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">Under Review</span>;
       case 'IN_PROGRESS':
-        return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200">In Progress</span>;
+        return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200">Under Review</span>;
       case 'ANSWERED':
         return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1"><CheckCircle2 size={12} /> Answered</span>;
       case 'RESOLVED':
-        return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-gray-100 text-gray-700 border border-gray-300">Resolved</span>;
+        return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-gray-100 text-gray-700 border border-gray-300">Closed</span>;
       case 'REOPENED':
-        return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">Reopened</span>;
+        return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">Submitted (reopened)</span>;
       default:
         return <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-gray-50 text-gray-600">{status}</span>;
     }
@@ -149,7 +150,7 @@ export default function StudentDoubtsPage() {
             >
               {st === 'ALL'
                 ? 'All Doubts'
-                : st.replace('_', ' ')}
+                : st === 'REOPENED' ? 'Reopened' : studentDoubtLabel(st)}
             </button>
           ))}
         </div>

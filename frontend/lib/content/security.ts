@@ -3,34 +3,78 @@
 // ==============================================================================
 
 import crypto from 'crypto';
+import sanitizeHtmlLib from 'sanitize-html';
 
 /**
- * Permitted HTML tags for blog editorial body
+ * Rich-text sanitiser for every admin-authored HTML body (blogs, course pages, exam pages, mentorship
+ * programmes, CMS sections), applied server-side on save AND before public rendering.
+ *
+ * Built on the maintained `sanitize-html` parser (real HTML parsing and entity decoding, so encoded
+ * schemes such as "jav&#x61;script:" are caught). Policy:
+ *   * tags: text structure, lists, links, images with captions, tables, quotes, code, marks;
+ *   * links / images: http(s), mailto, tel and site-relative URLs only (no javascript:, data:, vbscript:,
+ *     protocol-relative); external links get rel="noopener noreferrer";
+ *   * iframes only for YouTube (nocookie) and Vimeo players (video embeds);
+ *   * inline styles limited to text colour, highlight colour and text alignment;
+ *   * no event handlers, scripts, style blocks, forms, objects or SVG.
  */
-const ALLOWED_TAGS = new Set([
-  'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-  'p', 'br', 'hr',
-  'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'mark',
-  'a',
-  'ul', 'ol', 'li',
-  'blockquote', 'code', 'pre',
-  'img', 'figure', 'figcaption',
-  'table', 'thead', 'tbody', 'tr', 'th', 'td',
-  'span', 'div',
-]);
-
-/**
- * Permitted attributes per tag
- */
-const ALLOWED_ATTRS: Record<string, Set<string>> = {
-  a: new Set(['href', 'title', 'target', 'rel']),
-  img: new Set(['src', 'alt', 'title', 'width', 'height', 'loading']),
-  th: new Set(['colspan', 'rowspan', 'scope', 'align']),
-  td: new Set(['colspan', 'rowspan', 'align']),
-  code: new Set(['class']),
-  pre: new Set(['class']),
-  span: new Set(['class']),
-  div: new Set(['class']),
+const COLOR = [/^#(0x)?[0-9a-f]{3,8}$/i, /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*(0|1|0?\.\d+)\s*)?\)$/i];
+const SANITIZE_OPTIONS: sanitizeHtmlLib.IOptions = {
+  allowedTags: [
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    'p', 'br', 'hr',
+    'strong', 'b', 'em', 'i', 'u', 's', 'strike', 'mark', 'sub', 'sup',
+    'a',
+    'ul', 'ol', 'li',
+    'blockquote', 'code', 'pre',
+    'img', 'figure', 'figcaption',
+    'table', 'caption', 'colgroup', 'col', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
+    'span', 'div',
+    'iframe',
+  ],
+  allowedAttributes: {
+    a: ['href', 'title', 'target', 'rel'],
+    img: ['src', 'alt', 'title', 'width', 'height', 'loading', 'class'],
+    figure: ['class'],
+    th: ['colspan', 'rowspan', 'scope', 'align', 'style'],
+    td: ['colspan', 'rowspan', 'align', 'style'],
+    col: ['span', 'style'],
+    code: ['class'],
+    pre: ['class'],
+    span: ['class', 'style'],
+    div: ['class'],
+    mark: ['style', 'data-color'],
+    p: ['style'], h1: ['style'], h2: ['style'], h3: ['style'], h4: ['style'], h5: ['style'], h6: ['style'], li: ['style'],
+    iframe: ['src', 'width', 'height', 'title', 'allow', 'allowfullscreen', 'frameborder', 'loading', 'referrerpolicy'],
+  },
+  allowedClasses: {
+    img: ['align-left', 'align-right', 'align-center'],
+    figure: ['align-left', 'align-right', 'align-center', 'image', 'size-full', 'size-large', 'size-medium', 'size-small'],
+  },
+  allowedStyles: {
+    '*': { color: COLOR, 'background-color': COLOR, 'text-align': [/^(left|right|center|justify)$/] },
+    col: { width: [/^\d{1,4}px$/] },
+  },
+  allowedSchemes: ['http', 'https', 'mailto', 'tel'],
+  allowedSchemesByTag: { img: ['http', 'https'], iframe: ['https'] },
+  allowProtocolRelative: false,
+  allowedIframeHostnames: ['www.youtube-nocookie.com', 'www.youtube.com', 'youtube.com', 'player.vimeo.com'],
+  disallowedTagsMode: 'discard',
+  // An embed whose source was refused is dropped entirely.
+  exclusiveFilter: (frame) => frame.tag === 'iframe' && !frame.attribs.src,
+  nonTextTags: ['script', 'style', 'textarea', 'option', 'noscript', 'title', 'template', 'svg', 'math', 'object', 'embed', 'form'],
+  transformTags: {
+    a: (tagName, attribs) => {
+      const out: Record<string, string> = { ...attribs };
+      if (/^https?:\/\//i.test(String(out.href || ''))) out.rel = 'noopener noreferrer';
+      if (out.target && out.target !== '_blank') delete out.target;
+      return { tagName, attribs: out };
+    },
+    iframe: (tagName, attribs) => ({
+      tagName,
+      attribs: { ...attribs, loading: 'lazy', referrerpolicy: 'strict-origin-when-cross-origin', allowfullscreen: 'true' },
+    }),
+  },
 };
 
 /**
@@ -38,80 +82,7 @@ const ALLOWED_ATTRS: Record<string, Set<string>> = {
  */
 export function sanitizeHtml(rawHtml: string): string {
   if (!rawHtml || typeof rawHtml !== 'string') return '';
-
-  // 1. Remove dangerous blocks entirely including content
-  let cleaned = rawHtml
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
-    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
-    .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '')
-    .replace(/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/gi, '')
-    .replace(/<form\b[^<]*(?:(?!<\/form>)<[^<]*)*<\/form>/gi, '')
-    .replace(/<svg\b[^<]*(?:(?!<\/svg>)<[^<]*)*<\/svg>/gi, '')
-    .replace(/<math\b[^<]*(?:(?!<\/math>)<[^<]*)*<\/math>/gi, '');
-
-  // 2. Parse and filter tags
-  cleaned = cleaned.replace(/<\/?([a-zA-Z0-9\-]+)([^>]*)>/g, (match, tagName, rawAttrs) => {
-    const tag = tagName.toLowerCase();
-    const isClosing = match.startsWith('</');
-
-    // If tag not allowed, strip it entirely
-    if (!ALLOWED_TAGS.has(tag)) {
-      return '';
-    }
-
-    if (isClosing) {
-      return `</${tag}>`;
-    }
-
-    // Filter attributes
-    const allowedTagAttrs = ALLOWED_ATTRS[tag] || new Set();
-    const safeAttrs: string[] = [];
-
-    // Match attribute pairs: attr="val" or attr='val' or attr=val
-    const attrRegex = /([a-zA-Z0-9\-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
-    let attrMatch;
-
-    while ((attrMatch = attrRegex.exec(rawAttrs)) !== null) {
-      const attrName = attrMatch[1].toLowerCase();
-      const attrVal = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? '';
-
-      // Reject all event handlers (on*)
-      if (attrName.startsWith('on')) continue;
-
-      // Only allow approved attributes for this tag
-      if (!allowedTagAttrs.has(attrName)) continue;
-
-      // Validate URL schemes on href and src
-      if (attrName === 'href' || attrName === 'src') {
-        const trimmedVal = attrVal.trim().toLowerCase();
-        // Disallow dangerous schemes
-        if (
-          trimmedVal.startsWith('javascript:') ||
-          trimmedVal.startsWith('vbscript:') ||
-          trimmedVal.startsWith('data:text') ||
-          trimmedVal.startsWith('data:application')
-        ) {
-          continue;
-        }
-      }
-
-      // Automatically enforce safe rel for external links
-      if (tag === 'a' && attrName === 'href' && (attrVal.startsWith('http://') || attrVal.startsWith('https://'))) {
-        safeAttrs.push(`rel="noopener noreferrer"`);
-      }
-
-      // Escape quotes in attribute value
-      const escapedVal = attrVal.replace(/"/g, '&quot;');
-      safeAttrs.push(`${attrName}="${escapedVal}"`);
-    }
-
-    // Self-closing tags
-    const isSelfClosing = tag === 'img' || tag === 'br' || tag === 'hr';
-    return `<${tag}${safeAttrs.length ? ' ' + safeAttrs.join(' ') : ''}${isSelfClosing ? ' /' : ''}>`;
-  });
-
-  return cleaned;
+  return sanitizeHtmlLib(rawHtml, SANITIZE_OPTIONS);
 }
 
 /**

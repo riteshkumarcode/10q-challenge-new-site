@@ -282,7 +282,7 @@ export default function TestPaperDetailPage({ params }: TestPaperDetailPageProps
             const p = studyPdfs.find((x) => x.id === openPdfId);
             return p ? (
               <SecurePdfViewer key={p.id} documentId={p.id} title={p.title} pageCount={p.pageCount} fileSizeBytes={p.sizeLabel}
-                streamUrl={p.streamUrl} allowDownload={p.allowDownload} studentName="Student" courseTitle={testPaper.title} />
+                streamUrl={p.streamUrl} allowDownload={false} studentName="Student" courseTitle={testPaper.title} />
             ) : null;
           })()}
         </div>

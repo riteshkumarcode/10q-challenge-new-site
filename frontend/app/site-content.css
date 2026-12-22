@@ -1,0 +1,48 @@
+/* Admin-authored rich text on public pages (exam pages, mentorship programmes, CMS sections) and the
+   shared editor's preview. Content is sanitised server-side before it reaches these styles. */
+.rich-prose { color: #3b3756; font-size: 1rem; line-height: 1.75; overflow-wrap: anywhere; }
+.rich-prose > * + * { margin-top: 1em; }
+.rich-prose h1, .rich-prose h2, .rich-prose h3, .rich-prose h4 { color: #17152b; font-weight: 800; letter-spacing: -0.015em; line-height: 1.25; margin-top: 1.6em; }
+.rich-prose > :first-child { margin-top: 0; }
+.rich-prose h1 { font-size: 1.85rem; } .rich-prose h2 { font-size: 1.5rem; } .rich-prose h3 { font-size: 1.25rem; } .rich-prose h4 { font-size: 1.07rem; }
+.rich-prose a { color: #3f2a8f; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.rich-prose a:hover { color: #21164d; }
+.rich-prose strong { color: #17152b; }
+.rich-prose ul, .rich-prose ol { padding-left: 1.4em; }
+.rich-prose ul { list-style: disc; } .rich-prose ol { list-style: decimal; }
+.rich-prose li + li { margin-top: 0.35em; }
+.rich-prose li::marker { color: #6d5bd0; }
+.rich-prose blockquote { border-left: 4px solid #ffc000; background: #faf8ff; padding: 0.9em 1.2em; border-radius: 0 12px 12px 0; color: #2d2a45; font-style: italic; }
+.rich-prose hr { border: 0; border-top: 1px solid #e7e3f5; margin: 2em 0; }
+.rich-prose img { max-width: 100%; height: auto; border-radius: 12px; }
+.rich-prose figure { margin: 1.5em 0; }
+.rich-prose figure.align-center, .rich-prose img.align-center { margin-left: auto; margin-right: auto; }
+.rich-prose figure.align-left { float: left; max-width: 50%; margin: 0.3em 1.5em 1em 0; }
+.rich-prose figure.align-right { float: right; max-width: 50%; margin: 0.3em 0 1em 1.5em; }
+.rich-prose figure.size-large { max-width: 75%; } .rich-prose figure.size-medium { max-width: 50%; } .rich-prose figure.size-small { max-width: 30%; }
+.rich-prose figure img { display: block; width: 100%; }
+.rich-prose figcaption { margin-top: 0.5em; font-size: 0.85em; color: #6b6787; text-align: center; }
+.rich-prose table { width: 100%; border-collapse: collapse; font-size: 0.92em; display: block; overflow-x: auto; }
+.rich-prose th, .rich-prose td { border: 1px solid #e7e3f5; padding: 0.6em 0.8em; text-align: left; vertical-align: top; }
+.rich-prose th { background: #f6f4ff; color: #17152b; font-weight: 700; }
+.rich-prose mark { background: #fff1b8; color: inherit; padding: 0 0.15em; border-radius: 3px; }
+.rich-prose pre { background: #17152b; color: #f4f2ff; padding: 1em; border-radius: 12px; overflow-x: auto; font-size: 0.88em; }
+.rich-prose code { font-size: 0.9em; background: #f3f0ff; padding: 0.1em 0.35em; border-radius: 5px; }
+.rich-prose pre code { background: none; padding: 0; }
+.rich-prose .video-embed { position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #000; }
+.rich-prose .video-embed iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.rich-prose::after { content: ''; display: block; clear: both; }
+@media (max-width: 639px) { .rich-prose figure.align-left, .rich-prose figure.align-right { float: none; max-width: 100%; margin: 1.2em 0; } }
+
+/* Shared admin editor (components/editor/RichEditor.tsx). */
+.rich-editor .ProseMirror { min-height: inherit; }
+.rich-editor .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); float: left; height: 0; color: #98a2b3; pointer-events: none; }
+.rich-editor .ProseMirror-selectednode { outline: 3px solid #a48bff; outline-offset: 2px; border-radius: 12px; }
+.rich-editor .ProseMirror table { display: table; table-layout: fixed; }
+.rich-editor .ProseMirror td, .rich-editor .ProseMirror th { position: relative; min-width: 60px; }
+.rich-editor .ProseMirror .selectedCell::after { content: ''; position: absolute; inset: 0; background: rgba(124, 92, 255, 0.14); pointer-events: none; }
+.rich-editor .ProseMirror .video-embed iframe { pointer-events: none; }
+.rich-editor .ProseMirror figure a { pointer-events: none; }
+
+/* Headings inside dark bands: a global heading colour must not make them dark-on-dark. */
+.on-dark :is(h1, h2, h3, h4) { color: #fff; }

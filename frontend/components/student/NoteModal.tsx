@@ -38,6 +38,8 @@ interface NoteContext {
   videoId?: number;
   videoTitle?: string;
   videoTimestampMinutes?: string;
+  /** Learning page only: returns the current playback position in seconds. */
+  getVideoTime?: () => number;
   documentId?: number;
   documentTitle?: string;
 }
@@ -220,6 +222,30 @@ export function NoteModal({
     };
   }, [title, content, tagsInput, isPinned]);
 
+  // Video timestamps are written into the note as [mm:ss] / [h:mm:ss]; on the learning page each
+  // one becomes a button that seeks the (still playing) video to that moment.
+  const canTimestamp = Boolean(context?.videoId && context?.getVideoTime);
+  const formatTs = (sec: number) => {
+    const t = Math.max(0, Math.floor(sec));
+    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+    return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+  };
+  const insertTimestamp = () => {
+    if (!context?.getVideoTime) return;
+    const tag = `[${formatTs(context.getVideoTime())}] `;
+    const el = textareaRef.current;
+    const at = el ? el.selectionStart : content.length;
+    const next = content.slice(0, at) + tag + content.slice(at);
+    setContent(next);
+    setTimeout(() => { if (el) { el.focus(); el.setSelectionRange(at + tag.length, at + tag.length); } }, 0);
+  };
+  const timestamps = Array.from(new Set((content.match(/\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]/g) || []))).slice(0, 20);
+  const seekTo = (tag: string) => {
+    const parts = tag.slice(1, -1).split(':').map(Number);
+    const seconds = parts.reduce((acc, n) => acc * 60 + n, 0);
+    window.dispatchEvent(new CustomEvent('tenq:video-seek', { detail: { seconds } }));
+  };
+
   // Insert markdown tag helper
   const insertFormatting = (prefix: string, suffix: string = '') => {
     const el = textareaRef.current;
@@ -260,8 +286,8 @@ export function NoteModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+    <div className="fixed z-50 inset-x-0 bottom-0 sm:inset-x-auto sm:top-0 sm:right-0 sm:bottom-0 flex pointer-events-none">
+      <div role="dialog" aria-modal="false" aria-label={activeNote?.id ? 'Edit study note' : 'Create study note'} onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }} className="pointer-events-auto bg-white w-full sm:w-[460px] max-h-[85vh] sm:max-h-none sm:h-full rounded-t-3xl sm:rounded-none sm:rounded-l-3xl flex flex-col shadow-2xl border border-gray-200 overflow-hidden animate-in slide-in-from-bottom sm:slide-in-from-right duration-200">
         {/* Header */}
         <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-3">
@@ -478,6 +504,19 @@ export function NoteModal({
                 onChange={(e) => setContent(e.target.value)}
                 className="w-full text-sm text-gray-800 placeholder:text-gray-300 border-none outline-none focus:ring-0 p-0 resize-none font-sans leading-relaxed"
               />
+            </div>
+          )}
+
+          {canTimestamp && (
+            <div className="flex flex-wrap items-center gap-2 pt-2">
+              <button type="button" onClick={insertTimestamp} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 text-purple-700 border border-purple-100 text-xs font-bold hover:bg-purple-100">
+                <Video className="h-3 w-3" /> Add video timestamp
+              </button>
+              {timestamps.map((t) => (
+                <button key={t} type="button" onClick={() => seekTo(t)} className="px-2 py-1 rounded-lg bg-white border border-gray-200 text-xs font-mono text-gray-700 hover:border-purple-300 hover:text-purple-700" aria-label={`Jump video to ${t.slice(1, -1)}`}>
+                  {t.slice(1, -1)}
+                </button>
+              ))}
             </div>
           )}
 

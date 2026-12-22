@@ -55,6 +55,10 @@ export interface VideoTestimonial extends BaseRecord {
   verifiedStudent: boolean;
   approvedBy: string | null;
   approvedAt: string | null;
+  /** Exam pages (Exam Master slugs) this testimonial appears on. Absent on records saved before. */
+  examSlugs?: string[];
+  /** Shown on every exam page (explicit admin choice). */
+  allExams?: boolean;
 }
 
 /** A course featured in the homepage hero carousel (a reference, never a copy of the course). */
@@ -171,8 +175,13 @@ function validateVideo(input: Record<string, unknown>, prev?: VideoTestimonial) 
   const thumbnailUrl = normaliseLink(pick('thumbnailUrl'), 'Thumbnail');
   const approvalRaw = String(pick('approval') ?? 'PENDING').toUpperCase();
   const approval = (APPROVAL_STATES as readonly string[]).includes(approvalRaw) ? (approvalRaw as ApprovalState) : 'PENDING';
+  const rawSlugs = pick('examSlugs');
+  const examSlugs = Array.isArray(rawSlugs)
+    ? Array.from(new Set(rawSlugs.map((x) => String(x ?? '').trim().toLowerCase()).filter((x) => /^[a-z0-9][a-z0-9-]{0,59}$/.test(x)))).slice(0, 12)
+    : [];
   return {
-    studentName, exam, title, description, videoUrl, thumbnailUrl, approval,
+    studentName, exam, title, description, videoUrl, thumbnailUrl, approval, examSlugs,
+    allExams: bool(pick('allExams'), false),
     verifiedStudent: bool(pick('verifiedStudent'), false),
     active: bool(input.active, prev?.active ?? false),
   };
@@ -231,9 +240,24 @@ export function thumbnailFor(v: Pick<VideoTestimonial, 'thumbnailUrl' | 'videoUr
 }
 
 /** Public testimonials: active AND approved only, with a playable source. Internal fields are dropped. */
-export function listPublicVideoTestimonials(): PublicVideoTestimonial[] {
+/**
+ * Approved + active testimonials. With `forExam`, only those meant for that exam page: tagged with
+ * the exam, marked "all exams", or (records saved before exam tagging existed) whose exam label is
+ * the exam's name or slug.
+ */
+export function testimonialMatchesExam(v: Pick<VideoTestimonial, 'exam' | 'examSlugs' | 'allExams'>, forExam: { slug: string; name: string }): boolean {
+  if (v.allExams === true) return true;
+  const slugs = Array.isArray(v.examSlugs) ? v.examSlugs : [];
+  if (slugs.length) return slugs.includes(forExam.slug);
+  const norm = (x: string) => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const label = norm(v.exam);
+  return Boolean(label) && (label === norm(forExam.name) || label === norm(forExam.slug));
+}
+
+export function listPublicVideoTestimonials(forExam?: { slug: string; name: string }): PublicVideoTestimonial[] {
   return readJsonArraySafe<HomepageRecord>(HOMEPAGE_STORE)
     .filter((r): r is VideoTestimonial => r?.kind === 'video' && r.active === true && r.approval === 'APPROVED')
+    .filter((v) => !forExam || testimonialMatchesExam(v, forExam))
     .sort(byOrder)
     .flatMap((v) => {
       const source = resolveVideoSource(v.videoUrl);

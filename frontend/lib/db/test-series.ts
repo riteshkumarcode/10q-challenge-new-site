@@ -69,6 +69,8 @@ export interface TestSeriesRecord {
   courseId?: number | null;
   /** Shown in the public catalogue (default true). Never grants or revokes access. */
   showOnPublicSite?: boolean;
+  /** Highlighted in the public Test Series catalogue ("Featured"). Presentation only. */
+  featured?: boolean;
   /** Optional card image: an uploaded file (/uploads/courses/<file>) or an https URL. */
   thumbnailUrl?: string;
   /** Independent series only: explicitly free for every signed-in student (price must be 0). */
@@ -737,6 +739,7 @@ export async function createTestSeries(
         version: 1,
         courseId: courseCheck.courseId,
         showOnPublicSite,
+        ...((data as any).featured === true ? { featured: true } : {}),
         isFree,
         ...(thumb.value ? { thumbnailUrl: thumb.value } : {}),
         questionIds: deduplicatedQuestionIds,

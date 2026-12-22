@@ -8,6 +8,7 @@ import {
 import { readCoursesFromDb } from '@/lib/db/courses';
 import { listPublicCourses } from '@/lib/site/public-data';
 import { listHeroCourses } from '@/lib/site/hero-courses';
+import { readExamsFromDb } from '@/lib/db/exams';
 
 // Homepage content (announcement ticker, hero featured courses, student video testimonials).
 // Website content is managed under the SEO module (Content Manager: read / create / update;
@@ -59,6 +60,8 @@ export async function GET(req: NextRequest) {
         })(),
         // What the hero shows right now (featured list, or the automatic homepage list).
         heroPreview: listHeroCourses().map((c) => ({ id: c.id, heading: c.heading })),
+        // Exam choices for tagging testimonials to exam pages (Exam Master records).
+        exams: (() => { try { return readExamsFromDb().map((e: any) => ({ slug: String(e.slug), name: String(e.name), active: e.isActive !== false })); } catch { return []; } })(),
         defaults: DEFAULT_ANNOUNCEMENTS,
         icons: TICKER_ICONS,
       },

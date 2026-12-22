@@ -22,10 +22,11 @@ import { getCommerceDb } from './db';
 import { getTestSeriesById } from '../db/test-series';
 import { decideForUser, isStandalonePurchasable, linkedCourseId, standalonePrice } from './test-series-access';
 import { isInHiddenCategory } from '../testseries/categories';
+import { getProgramById, activeFreeEnrolmentCount } from '../mentorship/programs';
 
-export { ACCESS_GRANTING_ENROLMENT_SQL, TEST_SERIES_KEY_PREFIX, testSeriesProductKey, parseProductKey, isTestSeriesKey } from './product-keys';
+export { ACCESS_GRANTING_ENROLMENT_SQL, TEST_SERIES_KEY_PREFIX, MENTORSHIP_KEY_PREFIX, testSeriesProductKey, mentorshipProductKey, parseProductKey, isTestSeriesKey, isMentorshipKey, isCourseKey } from './product-keys';
 export type { ProductType } from './product-keys';
-import { ACCESS_GRANTING_ENROLMENT_SQL, testSeriesProductKey, parseProductKey, isTestSeriesKey, type ProductType } from './product-keys';
+import { ACCESS_GRANTING_ENROLMENT_SQL, testSeriesProductKey, mentorshipProductKey, parseProductKey, isTestSeriesKey, type ProductType } from './product-keys';
 
 /** Price of a test paper in INR (0 or missing = free). */
 export function testPaperPrice(paper: any): number {
@@ -66,6 +67,57 @@ export function testSeriesCatalogueEntry(paperId: number): any | null {
     linkedCourseId: linkedCourseId(paper),
     expiryDate: paper.endDate || null,
   };
+}
+
+/**
+ * A paid mentorship program as a catalogue entry (shaped like a Course Master record so the
+ * existing pricing / purchasability rules apply). Purchasable only while the program is
+ * PUBLISHED, paid, enrolment is OPEN and free-enrolment seats have not filled it; paid seats are
+ * checked at order creation (paidMentorshipSeatsTaken). Free programs are never sold.
+ */
+export function mentorshipCatalogueEntry(programId: number): any | null {
+  const p = getProgramById(programId);
+  if (!p) return null;
+  const price = Number(p.fee) || 0;
+  const seatsFull = p.seats ? activeFreeEnrolmentCount(p.id) >= p.seats : false;
+  const purchasable = p.visibility === 'PUBLISHED' && price > 0 && p.enrollmentStatus === 'OPEN' && !seatsFull;
+  return {
+    id: mentorshipProductKey(p.id),
+    productType: 'MENTORSHIP' as ProductType,
+    programId: p.id,
+    slug: mentorshipProductKey(p.id),
+    title: `Mentorship: ${p.name}`,
+    price,
+    discountedPrice: price,
+    originalPrice: Number(p.originalFee ?? price) || price,
+    isActive: purchasable,
+    status: purchasable ? 'active' : 'archived',
+    grantable: p.visibility !== 'DRAFT',
+    seats: p.seats,
+    expiryDate: null,
+  };
+}
+
+/** Current access-granting paid enrolments of a mentorship program (for the seat limit). */
+export async function paidMentorshipSeatsTaken(programId: number): Promise<number> {
+  const db = await getCommerceDb();
+  const r = await db.query(
+    `SELECT COUNT(DISTINCT e.user_id)::int AS n FROM commerce.enrollments e WHERE e.course_id = $1 AND ${ACCESS_GRANTING_ENROLMENT_SQL}`,
+    [mentorshipProductKey(programId)]
+  );
+  return Number(r.rows[0]?.n || 0);
+}
+
+/** Mentorship program ids the student holds a paid / granted entitlement for. */
+export async function entitledMentorshipIds(userId: number): Promise<number[]> {
+  const uid = Number(userId);
+  if (!Number.isInteger(uid) || uid <= 0) return [];
+  const db = await getCommerceDb();
+  const r = await db.query(
+    `SELECT DISTINCT e.course_id FROM commerce.enrollments e WHERE e.user_id = $1 AND e.course_id LIKE 'MP:%' AND ${ACCESS_GRANTING_ENROLMENT_SQL}`,
+    [uid]
+  );
+  return r.rows.map((x: any) => parseProductKey(x.course_id)).filter((p: any) => p && p.type === 'MENTORSHIP').map((p: any) => p.id);
 }
 
 /** Does the student hold a current, access-granting entitlement for this product key? */
@@ -121,9 +173,14 @@ export function productDisplayTitle(key: unknown, courseTitle: (id: string) => s
     const paper = getTestSeriesById(p.id);
     return paper ? `Test Series: ${paper.title}` : `Test Series #${p.id}`;
   }
+  if (p?.type === 'MENTORSHIP') {
+    const program = getProgramById(p.id);
+    return program ? `Mentorship: ${program.name}` : `Mentorship #${p.id}`;
+  }
   return courseTitle(String(key)) || `Course #${key}`;
 }
 
 export function productTypeOf(key: unknown): ProductType {
-  return isTestSeriesKey(key) ? 'TEST_SERIES' : 'COURSE';
+  const p = parseProductKey(key);
+  return p?.type === 'MENTORSHIP' ? 'MENTORSHIP' : isTestSeriesKey(key) ? 'TEST_SERIES' : 'COURSE';
 }

@@ -128,6 +128,10 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
   // Mutation and interactive state
   const [isDoubtModalOpen, setIsDoubtModalOpen] = useState(false);
   const [isNoteModalOpen, setIsNoteModalOpen] = useState(false);
+  // Latest player position (seconds): feeds note timestamps and the doubt form, never re-renders.
+  const videoTimeRef = React.useRef(0);
+  const [doubtVideoSeconds, setDoubtVideoSeconds] = useState(0);
+  const openDoubtPanel = () => { setDoubtVideoSeconds(Math.floor(videoTimeRef.current)); setIsNoteModalOpen(false); setIsDoubtModalOpen(true); };
   const [noteModalContext, setNoteModalContext] = useState<any>(null);
   const [mutatingTopicId, setMutatingTopicId] = useState<number | null>(null);
   const [mutatingVideoId, setMutatingVideoId] = useState<string | null>(null);
@@ -149,8 +153,10 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
       videoTitle: activeVideo?.title,
       documentId: activeDocument?.id,
       documentTitle: activeDocument?.title,
+      getVideoTime: () => videoTimeRef.current,
       ...customContext,
     });
+    setIsDoubtModalOpen(false);
     setIsNoteModalOpen(true);
   };
 
@@ -1125,7 +1131,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => setIsDoubtModalOpen(true)}
+                    onClick={openDoubtPanel}
                     className="px-4 py-2.5 rounded-xl bg-[#FFE8ED] hover:bg-[#FFCCD6] text-[#FF3F68] font-bold text-xs transition-colors flex items-center gap-1.5 shadow-xs"
                   >
                     <HelpCircle size={15} />
@@ -1276,6 +1282,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                   title={activeVideo.title}
                   initialTime={videoPlaybackConfig.initialTime || 0}
                   onProgress={(percent, currentTime) => {
+                    videoTimeRef.current = currentTime;
                     // Phase 3.18: report the player position (throttled); the server credits only
                     // natural forward playback and decides when the video counts as watched.
                     reportWatchPosition(itemKey(activeVideo), currentTime);
@@ -1328,7 +1335,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
 
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => setIsDoubtModalOpen(true)}
+                      onClick={openDoubtPanel}
                       className="px-4 py-2.5 rounded-xl bg-[#FFE8ED] hover:bg-[#FFCCD6] text-[#FF3F68] font-bold text-xs transition-colors flex items-center gap-1.5 shadow-xs"
                     >
                       <HelpCircle size={15} />
@@ -1404,7 +1411,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                           pageCount={a.pageCount}
                           fileSizeBytes={a.sizeLabel}
                           streamUrl={a.streamUrl}
-                          allowDownload={a.allowDownload}
+                          allowDownload={false}
                           studentName="Enrolled Student"
                           courseTitle={curriculum?.courseTitle || '10Q Challenge LMS'}
                         />
@@ -1429,7 +1436,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
                 fileSizeBytes={activeDocument.fileSizeBytes}
                 pageCount={activeDocument.pageCount}
                 streamUrl={`/api/student/classroom/${courseId}/document/${activeDocument.id}${assignmentQuery(activeDocument)}`}
-                allowDownload={activeDocument.allowDownload !== false}
+                allowDownload={false}
                 studentName="Enrolled Student"
                 courseTitle={curriculum?.courseTitle || '10Q Challenge LMS'}
               />
@@ -1452,7 +1459,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
 
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => setIsDoubtModalOpen(true)}
+                    onClick={openDoubtPanel}
                     className="px-4 py-2 rounded-xl bg-[#FFE8ED] hover:bg-[#FFCCD6] text-[#FF3F68] font-bold text-xs transition-colors flex items-center gap-1.5 shadow-xs"
                   >
                     <HelpCircle size={14} />
@@ -1736,6 +1743,7 @@ function ClassroomPageContent({ params }: ClassroomPageProps) {
         lessonId={activeVideo?.id}
         lessonTitle={activeTopic?.topicName || activeVideo?.title || activeDocument?.title || 'General Curriculum Question'}
         documentId={activeDocument?.id}
+        videoTimestampSeconds={contentType === 'VIDEO' && activeVideo ? doubtVideoSeconds : 0}
       />
 
       {/* Student Study Note Modal */}

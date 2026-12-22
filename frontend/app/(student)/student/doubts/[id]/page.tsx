@@ -197,17 +197,17 @@ export default function StudentDoubtDetailPage({ params }: DoubtDetailPageProps)
   const getStatusBadge = (status: DoubtStatus) => {
     switch (status) {
       case 'OPEN':
-        return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">Open Query</span>;
+        return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">Submitted</span>;
       case 'ASSIGNED':
-        return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">Faculty Assigned</span>;
+        return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">Under Review</span>;
       case 'IN_PROGRESS':
         return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200">Under Review</span>;
       case 'ANSWERED':
-        return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1"><CheckCircle2 size={13} /> Faculty Answered</span>;
+        return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1"><CheckCircle2 size={13} /> Answered</span>;
       case 'RESOLVED':
-        return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-gray-100 text-gray-700 border border-gray-300">Resolved</span>;
+        return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-gray-100 text-gray-700 border border-gray-300">Closed</span>;
       case 'REOPENED':
-        return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">Reopened</span>;
+        return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">Submitted (reopened)</span>;
       default:
         return <span className="px-3 py-1 rounded-xl text-xs font-bold bg-gray-50 text-gray-600">{status}</span>;
     }

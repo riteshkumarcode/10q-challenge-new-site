@@ -20,6 +20,8 @@ import {
   RefundEntity,
 } from './types';
 import { resolveStudentUuid } from '../identity/student-uuid';
+import { paidMentorshipSeatsTaken } from './products';
+import { activeFreeEnrolmentCount } from '../mentorship/programs';
 
 /** R4 refusal identifying the student's existing live pending order. */
 function pendingOrderRefusal(row: { order_number?: string; expires_at?: any }): CheckoutRefusedError {
@@ -73,6 +75,17 @@ export class OrderService {
     const purchasability = PricingEngine.isPurchasable(course);
     if (!purchasability.purchasable) throw new CheckoutRefusedError('COURSE_NOT_PURCHASABLE', String(purchasability.reason));
     await assertCheckoutAllowed(input.userId, String(course.id));
+    // Mentorship programs: a verified e-mail address is required before checkout.
+    if (course.productType === 'MENTORSHIP') {
+      const { emailVerificationStatus } = await import('../auth/account');
+      const ev = emailVerificationStatus(Number(input.userId));
+      if (!ev.schemaReady || !ev.verified) throw new CheckoutRefusedError('COURSE_NOT_PURCHASABLE', 'Verify your e-mail address before enrolling. Request a verification link from your profile.');
+    }
+    // Mentorship seat limit (free enrolments + current paid entitlements).
+    if (course.productType === 'MENTORSHIP' && course.seats) {
+      const taken = (await paidMentorshipSeatsTaken(Number(course.programId))) + activeFreeEnrolmentCount(Number(course.programId));
+      if (taken >= Number(course.seats)) throw new CheckoutRefusedError('COURSE_NOT_PURCHASABLE', 'All seats in this mentorship program are taken.');
+    }
     const standardDisplayPrice = course.discountedPrice ?? course.price ?? course.originalPrice ?? 0;
 
     // Optional Coupon Validation
@@ -200,7 +213,7 @@ export class OrderService {
           price.taxAmount,
           price.discountAmount,
           price.netPayableAmount,
-          /^TS:\d+$/.test(String(price.courseId)) ? 'TEST_SERIES' : 'COURSE',
+          /^TS:\d+$/.test(String(price.courseId)) ? 'TEST_SERIES' : /^MP:\d+$/.test(String(price.courseId)) ? 'MENTORSHIP' : 'COURSE',
         ]
       );
 

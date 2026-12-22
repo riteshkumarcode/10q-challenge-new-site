@@ -49,7 +49,7 @@ export async function learningAnalytics() {
   const testSeriesBuyers = new Map<number, Set<number>>();
   for (const r of enrol) {
     const p = parseProductKey(r.course_id);
-    if (!p) continue;
+    if (!p || p.type === 'MENTORSHIP') continue;
     if (p.type === 'TEST_SERIES') { if (!testSeriesBuyers.has(p.id)) testSeriesBuyers.set(p.id, new Set()); testSeriesBuyers.get(p.id)!.add(Number(r.user_id)); continue; }
     const k = String(p.id);
     if (!courseLearners.has(k)) courseLearners.set(k, new Set());

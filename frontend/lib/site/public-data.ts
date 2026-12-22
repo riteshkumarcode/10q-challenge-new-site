@@ -27,6 +27,7 @@ import { readPlatformSettings } from '@/lib/db/settings';
 import { PricingEngine } from '@/lib/commerce/pricing';
 import { bundledCourseIds, independentSaleEnabled, isPubliclyListed, isStandalonePurchasable, saleModelOf } from '@/lib/commerce/test-series-rules';
 import { attachSelling } from '@/lib/testseries/selling';
+import { readPapersStore } from '@/lib/testseries/papers';
 import { isInHiddenCategory, listCategories } from '@/lib/testseries/categories';
 import { sanitizeHtml } from '@/lib/content/security';
 import { publicCoursePath } from './legacy-pages';
@@ -372,6 +373,16 @@ export function getPublicExam(slug: string): { exam: PublicExam; canonical: bool
   }
 }
 
+/** Admin (preview / Website Content): any exam by id, including inactive ones. */
+export function getExamForAdmin(id: number): PublicExam | null {
+  try {
+    const e: any = getExamBySlugOrId(String(id), true);
+    return e && Number(e.id) === Number(id) ? toPublicExam(e) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Matches the existing exam→course association (course.exam text). */
 export function coursesForExam(exam: PublicExam): PublicCourse[] {
   return listPublicCourses({ exam: exam.name });
@@ -399,13 +410,18 @@ export interface PublicTestSeries {
   purchasable: boolean;
   /** Optional card image (only when the file / link is servable). */
   thumbnailUrl: string | null;
+  /** Published tests in the series (null when the series has no separately published tests). */
+  testCount: number | null;
+  /** Admin "featured" flag on the series record (false when absent). */
+  featured: boolean;
+  createdAt: string | null;
 }
 
 export function testSeriesSlug(t: { id: number; title: string }): string {
   return `${slugify(t.title) || 'test-series'}-${t.id}`;
 }
 
-function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>): PublicTestSeries {
+function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>, publishedTests?: Map<number, number>): PublicTestSeries {
   const sections = Array.isArray(t.sections)
     ? t.sections
         .map((s: any) => ({
@@ -446,7 +462,19 @@ function toPublicTestSeries(t: TestSeriesRecord & Record<string, any>): PublicTe
     includedInCourse,
     purchasable: isStandalonePurchasable(t),
     thumbnailUrl: servableImage(t.thumbnailUrl),
+    testCount: publishedTests?.get(Number(t.id)) || null,
+    featured: t.featured === true || t.isFeatured === true,
+    createdAt: nonEmpty(t.createdAt),
   };
+}
+
+/** Published tests per series id (one read of the papers store). */
+function publishedTestCounts(): Map<number, number> {
+  const m = new Map<number, number>();
+  try {
+    for (const p of readPapersStore()) if (p && p.status === 'Published') m.set(Number(p.seriesId), (m.get(Number(p.seriesId)) || 0) + 1);
+  } catch { /* papers store optional */ }
+  return m;
 }
 
 export function listPublicTestSeries(options?: { exam?: string }): PublicTestSeries[] {
@@ -454,7 +482,8 @@ export function listPublicTestSeries(options?: { exam?: string }): PublicTestSer
     // Published AND "Show on Public Website" AND not in a Hidden exam category (hidden series never
     // appear publicly, even by direct URL).
     const cats = listCategories();
-    let list = sortTestSeries(readTestSeriesFromDb().filter((t) => isPubliclyListed(t) && !isInHiddenCategory(t, cats))).map((t) => toPublicTestSeries(t as any));
+    const counts = publishedTestCounts();
+    let list = sortTestSeries(readTestSeriesFromDb().filter((t) => isPubliclyListed(t) && !isInHiddenCategory(t, cats))).map((t) => toPublicTestSeries(t as any, counts));
     if (options?.exam) {
       const want = options.exam.toLowerCase();
       list = list.filter((t) => {
@@ -509,13 +538,15 @@ function stripTags(html: string): string {
 function withHeadingIds(html: string): { html: string; toc: PublicBlog['toc'] } {
   const toc: PublicBlog['toc'] = [];
   const used = new Set<string>();
-  const out = html.replace(/<h([23])>([\s\S]*?)<\/h\1>/g, (_m, level, inner) => {
+  // Headings may carry editor attributes (e.g. style="text-align: center"); any existing id is replaced.
+  const out = html.replace(/<h([23])((?:\s[^>]*)?)>([\s\S]*?)<\/h\1>/g, (_m, level, attrs, inner) => {
     const text = stripTags(inner);
     let id = slugify(text) || `section-${toc.length + 1}`;
     while (used.has(id)) id = `${id}-${toc.length + 1}`;
     used.add(id);
     toc.push({ id, text, level: Number(level) as 2 | 3 });
-    return `<h${level} id="${id}">${inner}</h${level}>`;
+    const kept = String(attrs || "").replace(/\sid="[^"]*"/g, "");
+    return `<h${level} id="${id}"${kept}>${inner}</h${level}>`;
   });
   return { html: out, toc };
 }
@@ -568,6 +599,32 @@ export function blogSummary(b: PublicBlog): PublicBlogSummary {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { contentHtml, toc, editorial, ...rest } = b;
   return rest;
+}
+
+/**
+ * Published blogs related to an exam, from real relationships only: an explicit admin selection
+ * (in that order) first, then articles whose tags, category or title name the exam. Never pads the
+ * list with unrelated articles.
+ */
+export function relatedBlogsForExam(exam: { name: string; slug: string; aliases?: string[] }, explicitIds: number[] = [], limit = 6): PublicBlogSummary[] {
+  const all = listPublishedBlogs();
+  const picked: PublicBlog[] = [];
+  for (const id of explicitIds) {
+    const b = all.find((x) => x.id === Number(id));
+    if (b && !picked.includes(b)) picked.push(b);
+  }
+  const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const terms = Array.from(new Set([exam.name, exam.slug.replace(/-/g, ' '), ...(exam.aliases || [])].map(norm).filter((t) => t.length >= 3)));
+  const has = (text: string | null | undefined) => {
+    const t = ` ${norm(text || '')} `;
+    return terms.some((term) => t.includes(` ${term} `));
+  };
+  for (const b of all) {
+    if (picked.length >= limit) break;
+    if (picked.includes(b)) continue;
+    if (b.tags.some((tag) => has(tag)) || has(b.category) || has(b.title)) picked.push(b);
+  }
+  return picked.slice(0, limit).map(blogSummary);
 }
 
 export function getPublishedBlog(slug: string): PublicBlog | null {

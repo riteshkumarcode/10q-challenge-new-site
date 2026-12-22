@@ -3,6 +3,7 @@ import {
   listPublicCourses, listPublicExams, listPublicTestSeries, listPublishedBlogs, listBlogCategories, listBlogAuthors, absoluteUrl,
 } from '@/lib/site/public-data';
 import { listLegacyInfoPages } from '@/lib/site/legacy-pages';
+import { listPublishedPrograms } from '@/lib/mentorship/programs';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,6 +38,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
     ...listPublicCourses().map((c) => ({ url: absoluteUrl(c.path), lastModified: now, changeFrequency: 'weekly' as const, priority: 0.9 })),
     ...exams.map((e) => ({ url: absoluteUrl(`/exam/${e.slug}`), lastModified: now, changeFrequency: 'weekly' as const, priority: 0.8 })),
     ...exams.map((e) => ({ url: absoluteUrl(`/mentorship/${e.slug}`), lastModified: now, changeFrequency: 'monthly' as const, priority: 0.5 })),
+    // Published mentorship programs (Draft / Hidden never listed).
+    ...listPublishedPrograms().map((p) => ({ url: absoluteUrl(`/mentorship/${p.slug}`), lastModified: toDate(p.updatedAt), changeFrequency: 'weekly' as const, priority: 0.7 })),
     ...exams.map((e) => ({ url: absoluteUrl(`/testseries/${e.slug}`), lastModified: now, changeFrequency: 'weekly' as const, priority: 0.6 })),
     // Preserved legacy course pages (information pages; mapped ones are listed above via course.path).
     ...listLegacyInfoPages().map((p) => ({ url: absoluteUrl(`/course-detail/${p.slug}`), lastModified: now, changeFrequency: 'monthly' as const, priority: p.closed ? 0.3 : 0.7 })),

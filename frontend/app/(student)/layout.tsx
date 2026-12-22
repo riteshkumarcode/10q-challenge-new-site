@@ -99,7 +99,7 @@ export default function StudentLayout({
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-[#20D66B] animate-pulse" />
               <span className="text-xs font-bold text-[#17152A] hidden sm:inline">
-                BITSAT 2025 Target Batch • Active Session
+                Student learning portal
               </span>
             </div>
           </div>

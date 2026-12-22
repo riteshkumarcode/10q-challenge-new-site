@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { canReadAdminPath } from '@/lib/auth/adminAccess';
 import {
+  Handshake,
   LayoutDashboard,
   GraduationCap,
   BookOpen,
@@ -105,6 +106,12 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
         name: 'Course Master',
         href: '/admin/courses',
         icon: BookOpen
+      },
+      {
+        id: 'Mentorship Programs',
+        name: 'Mentorship Programs',
+        href: '/admin/mentorship',
+        icon: Handshake
       },
       {
         id: 'Course Structure',

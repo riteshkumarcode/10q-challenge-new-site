@@ -34,6 +34,7 @@ import {
   Layers,
   Check,
 } from 'lucide-react';
+import { TestSeriesSections, MentorshipSection, AchievementsSection } from '@/components/student/dashboard/DashboardExtras';
 import { LoadingSpinner } from '@/components/admin/ui/LoadingSpinner';
 import type { StudentDashboardDTO } from '@/lib/db/student-dashboard';
 
@@ -142,19 +143,16 @@ export default function StudentDashboardPage() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-amber-300 text-xs font-bold backdrop-blur-xs">
                 <Sparkles size={13} />
-                <span>{student.targetExam || 'Target: BITSAT & JEE 2026'}</span>
+                <span>{student.targetExam ? `Target: ${student.targetExam}` : 'Your learning dashboard'}</span>
               </span>
               <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/10 text-rose-300 text-xs font-bold backdrop-blur-xs">
                 <Flame size={13} className="text-rose-400" />
-                <span>{streak.currentStreakDays} Day Streak</span>
-              </span>
-              <span className="px-2.5 py-1 rounded-full bg-white/10 text-slate-200 text-xs font-mono">
-                Academic Session 2025–2026
+                <span>{streak.currentStreakDays} day{streak.currentStreakDays === 1 ? '' : 's'} streak</span>
               </span>
             </div>
 
             <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
-              Welcome to your Learning Command Center, {firstName}! 🚀
+              Welcome back, {firstName}
             </h1>
 
             <p className="text-xs sm:text-sm text-slate-200 max-w-2xl leading-relaxed">
@@ -187,90 +185,6 @@ export default function StudentDashboardPage() {
       </div>
 
       {/* =========================================================================
-          SECTION 2: SIX OVERVIEW STATISTICS CARDS (How much have I completed?)
-         ========================================================================= */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
-        {/* Card 1: Enrolled Courses */}
-        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-[#6E6990]">
-            <span className="text-[11px] font-semibold">Enrolled Courses</span>
-            <GraduationCap size={16} className="text-[#5034EB]" />
-          </div>
-          <div className="text-2xl font-black text-[#17152A]">{overview.enrolledCoursesCount}</div>
-          <span className="text-[10px] text-[#5034EB] font-bold block">
-            {overview.completedCoursesCount} Completed
-          </span>
-        </div>
-
-        {/* Card 2: Overall Progress */}
-        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-[#6E6990]">
-            <span className="text-[11px] font-semibold">Course Progress</span>
-            <TrendingUp size={16} className="text-emerald-600" />
-          </div>
-          <div className="text-2xl font-black text-[#17152A]">{overview.overallProgressPercentage}%</div>
-          <div className="w-full bg-[#E7E3F5] h-1.5 rounded-full overflow-hidden mt-1">
-            <div
-              className="bg-emerald-500 h-full rounded-full transition-all duration-500"
-              style={{ width: `${Math.min(100, overview.overallProgressPercentage)}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Card 3: Lessons Completed */}
-        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-[#6E6990]">
-            <span className="text-[11px] font-semibold">Lessons Finished</span>
-            <BookOpen size={16} className="text-[#5034EB]" />
-          </div>
-          <div className="text-2xl font-black text-[#17152A]">{overview.lessonsCompletedCount}</div>
-          <span className="text-[10px] text-[#6E6990] font-bold block">
-            Topics, Videos &amp; Notes
-          </span>
-        </div>
-
-        {/* Card 4: CBT Tests Completed */}
-        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-[#6E6990]">
-            <span className="text-[11px] font-semibold">Completed Tests</span>
-            <FileQuestion size={16} className="text-[#FF3F68]" />
-          </div>
-          <div className="text-2xl font-black text-[#17152A]">{overview.completedTestsCount}</div>
-          <span className="text-[10px] text-[#6E6990] font-bold block">
-            {overview.attemptedTestsCount} Total Attempts
-          </span>
-        </div>
-
-        {/* Card 5: Average Accuracy */}
-        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-[#6E6990]">
-            <span className="text-[11px] font-semibold">Test Accuracy</span>
-            <Trophy size={16} className="text-amber-500" />
-          </div>
-          <div className="text-2xl font-black text-[#17152A]">
-            {overview.averageAccuracy !== null ? `${overview.averageAccuracy}%` : 'N/A'}
-          </div>
-          <span className="text-[10px] text-emerald-600 font-bold block">
-            {overview.averageScorePercentage !== null ? `${overview.averageScorePercentage}% Avg Score` : 'No Tests Yet'}
-          </span>
-        </div>
-
-        {/* Card 6: Study Time & Streak */}
-        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
-          <div className="flex items-center justify-between text-[#6E6990]">
-            <span className="text-[11px] font-semibold">Learning Streak</span>
-            <Flame size={16} className="text-rose-500" />
-          </div>
-          <div className="text-2xl font-black text-[#17152A]">
-            {overview.currentStreakDays} <span className="text-xs font-bold text-[#6E6990]">Days</span>
-          </div>
-          <span className="text-[10px] text-[#6E6990] font-bold block">
-            {Math.floor(overview.studyTimeMinutes / 60)}h {overview.studyTimeMinutes % 60}m Studied
-          </span>
-        </div>
-      </div>
-
-      {/* =========================================================================
           SECTION 3: CONTINUE LEARNING SPOTLIGHT
          ========================================================================= */}
       {continueLearning && (
@@ -281,8 +195,8 @@ export default function StudentDashboardPage() {
                 <Play size={16} className="fill-[#5034EB]" />
               </div>
               <div>
-                <h3 className="font-extrabold text-base text-[#17152A]">Continue Your Learning</h3>
-                <p className="text-xs text-[#6E6990]">Resume where you left off in your active course curriculum.</p>
+                <h3 className="font-extrabold text-base text-[#17152A]">Continue learning</h3>
+                <p className="text-xs text-[#6E6990]">Pick up exactly where you left off.</p>
               </div>
             </div>
             <span className="text-xs text-[#6E6990] font-mono">
@@ -331,74 +245,12 @@ export default function StudentDashboardPage() {
               href={continueLearning.resumeUrl}
               className="w-full md:w-auto px-7 py-3.5 rounded-2xl bg-[#5034EB] hover:bg-[#432bc4] text-white font-bold text-xs transition-all flex items-center justify-center gap-2 shadow-md shrink-0"
             >
-              <span>Resume Classroom</span>
+              <span>Continue Learning</span>
               <ArrowRight size={15} />
             </Link>
           </div>
         </div>
       )}
-
-      {/* =========================================================================
-          SECTION 4: PERSONALIZED LEARNING RECOMMENDATIONS (What should I study next?)
-         ========================================================================= */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
-              <Compass size={16} />
-            </div>
-            <h3 className="font-extrabold text-lg text-[#17152A]">Personalized Study Recommendations</h3>
-          </div>
-          <span className="text-xs font-bold text-[#6E6990]">Data-Driven Guidance</span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {recommendations.map((rec) => {
-            const isHigh = rec.priority === 'HIGH';
-            const isRevision = rec.category === 'REVISION';
-
-            return (
-              <div
-                key={rec.id}
-                className="bg-white p-5 rounded-2xl border border-[#E7E3F5] shadow-xs flex flex-col justify-between space-y-4 hover:border-[#5034EB]/40 transition-all"
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                        isRevision
-                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                          : isHigh
-                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                          : 'bg-[#F0EDFD] text-[#5034EB]'
-                      }`}
-                    >
-                      {rec.category}
-                    </span>
-                    {isHigh && (
-                      <span className="text-[10px] font-bold text-amber-600 flex items-center gap-1">
-                        <Zap size={11} /> Priority
-                      </span>
-                    )}
-                  </div>
-                  <h4 className="font-extrabold text-sm text-[#17152A]">{rec.title}</h4>
-                  <p className="text-xs text-[#6E6990] leading-relaxed">{rec.reason}</p>
-                </div>
-
-                <div className="pt-2 border-t border-[#F1EFFB]">
-                  <Link
-                    href={rec.actionUrl}
-                    className="inline-flex items-center justify-between w-full text-xs font-bold text-[#5034EB] hover:text-[#432bc4] transition-colors"
-                  >
-                    <span>{rec.actionLabel}</span>
-                    <ChevronRight size={14} />
-                  </Link>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
 
       {/* =========================================================================
           SECTION 5: MY COURSES & SYLLABUS COMPLETION
@@ -514,6 +366,90 @@ export default function StudentDashboardPage() {
       </div>
 
       {/* =========================================================================
+          SECTION 2: SIX OVERVIEW STATISTICS CARDS (How much have I completed?)
+         ========================================================================= */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
+        {/* Card 1: Enrolled Courses */}
+        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
+          <div className="flex items-center justify-between text-[#6E6990]">
+            <span className="text-[11px] font-semibold">Enrolled Courses</span>
+            <GraduationCap size={16} className="text-[#5034EB]" />
+          </div>
+          <div className="text-2xl font-black text-[#17152A]">{overview.enrolledCoursesCount}</div>
+          <span className="text-[10px] text-[#5034EB] font-bold block">
+            {overview.completedCoursesCount} Completed
+          </span>
+        </div>
+
+        {/* Card 2: Overall Progress */}
+        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
+          <div className="flex items-center justify-between text-[#6E6990]">
+            <span className="text-[11px] font-semibold">Course Progress</span>
+            <TrendingUp size={16} className="text-emerald-600" />
+          </div>
+          <div className="text-2xl font-black text-[#17152A]">{overview.overallProgressPercentage}%</div>
+          <div className="w-full bg-[#E7E3F5] h-1.5 rounded-full overflow-hidden mt-1">
+            <div
+              className="bg-emerald-500 h-full rounded-full transition-all duration-500"
+              style={{ width: `${Math.min(100, overview.overallProgressPercentage)}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Card 3: Lessons Completed */}
+        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
+          <div className="flex items-center justify-between text-[#6E6990]">
+            <span className="text-[11px] font-semibold">Lessons Finished</span>
+            <BookOpen size={16} className="text-[#5034EB]" />
+          </div>
+          <div className="text-2xl font-black text-[#17152A]">{overview.lessonsCompletedCount}</div>
+          <span className="text-[10px] text-[#6E6990] font-bold block">
+            Topics, Videos &amp; Notes
+          </span>
+        </div>
+
+        {/* Card 4: CBT Tests Completed */}
+        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
+          <div className="flex items-center justify-between text-[#6E6990]">
+            <span className="text-[11px] font-semibold">Completed Tests</span>
+            <FileQuestion size={16} className="text-[#FF3F68]" />
+          </div>
+          <div className="text-2xl font-black text-[#17152A]">{overview.completedTestsCount}</div>
+          <span className="text-[10px] text-[#6E6990] font-bold block">
+            {overview.attemptedTestsCount} Total Attempts
+          </span>
+        </div>
+
+        {/* Card 5: Average Accuracy */}
+        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
+          <div className="flex items-center justify-between text-[#6E6990]">
+            <span className="text-[11px] font-semibold">Test Accuracy</span>
+            <Trophy size={16} className="text-amber-500" />
+          </div>
+          <div className="text-2xl font-black text-[#17152A]">
+            {overview.averageAccuracy !== null ? `${overview.averageAccuracy}%` : 'N/A'}
+          </div>
+          <span className="text-[10px] text-emerald-600 font-bold block">
+            {overview.averageScorePercentage !== null ? `${overview.averageScorePercentage}% Avg Score` : 'No Tests Yet'}
+          </span>
+        </div>
+
+        {/* Card 6: Study Time & Streak */}
+        <div className="p-4 rounded-2xl bg-white border border-[#E7E3F5] shadow-xs space-y-1">
+          <div className="flex items-center justify-between text-[#6E6990]">
+            <span className="text-[11px] font-semibold">Learning Streak</span>
+            <Flame size={16} className="text-rose-500" />
+          </div>
+          <div className="text-2xl font-black text-[#17152A]">
+            {overview.currentStreakDays} <span className="text-xs font-bold text-[#6E6990]">Days</span>
+          </div>
+          <span className="text-[10px] text-[#6E6990] font-bold block">
+            {Math.floor(overview.studyTimeMinutes / 60)}h {overview.studyTimeMinutes % 60}m Studied
+          </span>
+        </div>
+      </div>
+
+      {/* =========================================================================
           SECTION 6: CBT TEST PERFORMANCE & SCORECARD ANALYTICS (How am I performing?)
          ========================================================================= */}
       <div className="space-y-4">
@@ -581,7 +517,7 @@ export default function StudentDashboardPage() {
         {/* Two-Column Grid: Subject-Wise Performance & Upcoming Tests */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Column: Subject-Wise Performance (7 Cols) */}
-          <div className="lg:col-span-7 bg-white p-6 rounded-3xl border border-[#E7E3F5] shadow-xs space-y-4">
+          <div className="lg:col-span-12 bg-white p-6 rounded-3xl border border-[#E7E3F5] shadow-xs space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[#F1EFFB]">
               <div>
                 <h4 className="font-extrabold text-base text-[#17152A]">Subject-Wise Test Accuracy</h4>
@@ -650,81 +586,11 @@ export default function StudentDashboardPage() {
               </div>
             )}
           </div>
-
-          {/* Right Column: Upcoming & Published Mock Tests (5 Cols) */}
-          <div className="lg:col-span-5 bg-white p-6 rounded-3xl border border-[#E7E3F5] shadow-xs space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[#F1EFFB]">
-              <div>
-                <h4 className="font-extrabold text-base text-[#17152A]">Your Test Series</h4>
-                <p className="text-xs text-[#6E6990]">Included with your courses, purchased, or free.</p>
-              </div>
-              <FileQuestion size={18} className="text-[#FF3F68]" />
-            </div>
-
-            <div className="space-y-3">
-              {upcomingTests.length === 0 && (
-                <div className="p-4 rounded-2xl bg-[#F6F4FD] text-xs text-[#6E6990] space-y-2">
-                  <p>No test series are open for your account yet. Test series included with a course appear here once you are enrolled.</p>
-                  <Link href="/student/tests" className="inline-flex items-center gap-1.5 font-bold text-[#5034EB] hover:underline">
-                    <span>Browse test series</span>
-                    <ArrowRight size={13} />
-                  </Link>
-                </div>
-              )}
-              {upcomingTests.slice(0, 6).map((t) => {
-                const isComp = t.studentStatus === 'COMPLETED';
-                const isInProg = t.studentStatus === 'IN_PROGRESS';
-
-                return (
-                  <div
-                    key={t.paperId}
-                    className="p-3.5 rounded-2xl border border-[#E7E3F5] hover:border-[#5034EB]/30 transition-all flex items-center justify-between gap-3"
-                  >
-                    <div className="space-y-1 overflow-hidden">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-[#F0EDFD] text-[#5034EB]">
-                          {t.examTag}
-                        </span>
-                        <span className="text-[10px] text-[#6E6990]">{t.durationMinutes}m • {t.totalQuestions} Qs</span>
-                      </div>
-                      <h5 className="font-bold text-xs text-[#17152A] truncate">{t.paperTitle}</h5>
-                      {(t as any).courseTitle ? (
-                        <span className="text-[10px] font-semibold text-[#3F328A] block truncate">Course: {(t as any).courseTitle}</span>
-                      ) : (t as any).accessBasis === 'PURCHASE' ? (
-                        <span className="text-[10px] font-semibold text-[#3F328A] block">Purchased test series</span>
-                      ) : null}
-                      {isComp && t.score !== null && (
-                        <span className="text-[10px] font-bold text-emerald-700 block">
-                          Score: {t.score} / {t.totalMarks}
-                        </span>
-                      )}
-                    </div>
-
-                    <Link
-                      href={t.actionUrl}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors shrink-0 ${
-                        isComp
-                          ? 'bg-[#F6F4FD] hover:bg-[#5034EB] text-[#5034EB] hover:text-white'
-                          : isInProg
-                          ? 'bg-[#FF3F68] hover:bg-[#E02E53] text-white'
-                          : 'bg-[#5034EB] hover:bg-[#432bc4] text-white'
-                      }`}
-                    >
-                      {t.actionLabel}
-                    </Link>
-                  </div>
-                );
-              })}
-              {upcomingTests.length > 6 && (
-                <Link href="/student/tests" className="inline-flex items-center gap-1.5 text-xs font-bold text-[#5034EB] hover:underline">
-                  <span>View all {upcomingTests.length} test series</span>
-                  <ArrowRight size={13} />
-                </Link>
-              )}
-            </div>
-          </div>
         </div>
       </div>
+
+      <TestSeriesSections />
+      <MentorshipSection />
 
       {/* =========================================================================
           SECTION 7: RECENT ACTIVITY FEED & LEARNING STREAK
@@ -822,9 +688,13 @@ export default function StudentDashboardPage() {
               <span className="text-xs font-bold text-slate-300">Consecutive Days Streak</span>
             </div>
 
-            <p className="text-xs text-slate-200 leading-relaxed">
-              Consistency is the key to cracking BITSAT &amp; JEE. Study every day to maintain your streak and maximize retention.
-            </p>
+            <div className="space-y-1.5">
+
+              <div className="flex justify-between text-[11px] font-bold text-slate-200"><span>Weekly goal: study 5 days</span><span>{Math.min(streak.activeDaysThisWeek ?? 0, 5)}/5</span></div>
+
+              <div className="w-full h-2 rounded-full bg-white/15 overflow-hidden" role="progressbar" aria-label="Weekly study goal" aria-valuemin={0} aria-valuemax={5} aria-valuenow={Math.min(streak.activeDaysThisWeek ?? 0, 5)}><div className="h-full bg-[#FFD21F] rounded-full" style={{ width: `${Math.min(100, ((streak.activeDaysThisWeek ?? 0) / 5) * 100)}%` }} /></div>
+
+            </div>
 
             <div className="pt-2 border-t border-white/10 flex justify-between text-xs text-slate-300 font-medium">
               <span>Longest Streak: {streak.longestStreakDays} days</span>
@@ -879,6 +749,79 @@ export default function StudentDashboardPage() {
           </div>
         </div>
       </div>
+      <AchievementsSection
+        input={{
+          lessonsCompleted: overview.lessonsCompletedCount,
+          completedTests: overview.completedTestsCount,
+          longestStreakDays: streak.longestStreakDays,
+          bestTestPercentage: testAnalytics.bestScore?.percentageScore ?? null,
+          resolvedDoubts: doubts.resolvedCount,
+          completedCourses: overview.completedCoursesCount,
+        }}
+      />
+
+      {/* =========================================================================
+          SECTION 4: PERSONALIZED LEARNING RECOMMENDATIONS (What should I study next?)
+         ========================================================================= */}
+      <div className="space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
+              <Compass size={16} />
+            </div>
+            <h3 className="font-extrabold text-lg text-[#17152A]">Personalized Study Recommendations</h3>
+          </div>
+          <span className="text-xs font-bold text-[#6E6990]">Data-Driven Guidance</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {recommendations.map((rec) => {
+            const isHigh = rec.priority === 'HIGH';
+            const isRevision = rec.category === 'REVISION';
+
+            return (
+              <div
+                key={rec.id}
+                className="bg-white p-5 rounded-2xl border border-[#E7E3F5] shadow-xs flex flex-col justify-between space-y-4 hover:border-[#5034EB]/40 transition-all"
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span
+                      className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
+                        isRevision
+                          ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                          : isHigh
+                          ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                          : 'bg-[#F0EDFD] text-[#5034EB]'
+                      }`}
+                    >
+                      {rec.category}
+                    </span>
+                    {isHigh && (
+                      <span className="text-[10px] font-bold text-amber-600 flex items-center gap-1">
+                        <Zap size={11} /> Priority
+                      </span>
+                    )}
+                  </div>
+                  <h4 className="font-extrabold text-sm text-[#17152A]">{rec.title}</h4>
+                  <p className="text-xs text-[#6E6990] leading-relaxed">{rec.reason}</p>
+                </div>
+
+                <div className="pt-2 border-t border-[#F1EFFB]">
+                  <Link
+                    href={rec.actionUrl}
+                    className="inline-flex items-center justify-between w-full text-xs font-bold text-[#5034EB] hover:text-[#432bc4] transition-colors"
+                  >
+                    <span>{rec.actionLabel}</span>
+                    <ChevronRight size={14} />
+                  </Link>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
     </div>
   );
 }

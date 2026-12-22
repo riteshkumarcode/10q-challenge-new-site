@@ -176,11 +176,12 @@ export const DoubtModal: React.FC<DoubtModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fadeIn">
-      <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-[#E7E3F5] relative overflow-hidden max-h-[90vh] overflow-y-auto">
+    <div className="fixed z-50 inset-x-0 bottom-0 sm:inset-x-auto sm:top-0 sm:right-0 sm:bottom-0 flex pointer-events-none">
+      <div role="dialog" aria-modal="false" aria-label="Ask a doubt" onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }} className="pointer-events-auto bg-white w-full sm:w-[440px] p-6 sm:p-7 shadow-2xl border border-[#E7E3F5] relative max-h-[85vh] sm:max-h-none sm:h-full rounded-t-3xl sm:rounded-none sm:rounded-l-3xl overflow-y-auto">
         {/* Close Button */}
         <button
           onClick={onClose}
+          aria-label="Close"
           className="absolute top-5 right-5 w-9 h-9 rounded-full bg-[#F6F4FF] hover:bg-[#E7E3F5] text-[#6E6990] hover:text-[#17152A] flex items-center justify-center transition-colors"
         >
           <X size={18} />

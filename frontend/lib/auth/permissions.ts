@@ -46,13 +46,13 @@ const CRUD: PermissionAction[] = ['read', 'create', 'update', 'delete'];
 const MATRIX: Record<Exclude<AdminRole, 'SUPER_ADMIN'>, Partial<Record<AdminModule, PermissionAction[]>>> = {
   ACADEMIC_MANAGER: {
     OVERVIEW: R, REPORTS: R, EXAMS: CRUD, COURSES: CRUD, SUBJECTS: CRUD, CHAPTERS: CRUD, TOPICS: CRUD,
-    QUESTIONS: CRUD, TEST_SERIES: CRUD, TEST_ATTEMPTS: R, VIDEOS: CRUD, DOCUMENTS: CRUD, UPLOADS: ['create'],
+    QUESTIONS: CRUD, TEST_SERIES: CRUD, TEST_ATTEMPTS: R, VIDEOS: CRUD, DOCUMENTS: CRUD, UPLOADS: RCU,
     STUDENTS: R, ENROLLMENTS: R, DOUBTS: RCU, NOTIFICATIONS: RCU,
     // Recycle bin holds academic records only; restore (create) is re-checked against each record's own module.
     RECYCLE_BIN: ['read', 'create'],
   },
   CONTENT_MANAGER: {
-    OVERVIEW: R, REPORTS: R, BLOGS: CRUD, SEO: RCU, NOTIFICATIONS: CRUD, UPLOADS: ['create'], ENQUIRIES: R,
+    OVERVIEW: R, REPORTS: R, BLOGS: CRUD, SEO: RCU, NOTIFICATIONS: CRUD, UPLOADS: RCU, ENQUIRIES: R,
     COURSES: R, EXAMS: R,
   },
   STUDENT_SUPPORT: {
@@ -113,6 +113,8 @@ export const ADMIN_PAGE_MODULES: Record<string, AdminModule> = {
   blogs: 'BLOGS', seo: 'SEO', coupons: 'COUPONS', orders: 'ORDERS', payments: 'ORDERS', refunds: 'ORDERS',
   settlements: 'ORDERS', invoices: 'INVOICES', settings: 'SETTINGS', roles: 'ROLES', 'audit-logs': 'AUDIT_LOGS',
   assignments: 'COURSES',
+  // Mentorship programs are academic products (Academic Manager).
+  mentorship: 'COURSES',
   'pdf-library': 'DOCUMENTS',
   // Homepage ticker + video testimonials are website content (Content Manager via the SEO module).
   homepage: 'SEO',

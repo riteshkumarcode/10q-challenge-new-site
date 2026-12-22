@@ -204,6 +204,9 @@ export const ALL_JSON_STORES = [
   // Homepage announcement ticker + student video testimonials (optional: missing means the built-in
   // ticker list and no testimonials).
   'homepage-content.json',
+  // Exam landing-page content (Exam Master > Website Content), media library metadata and
+  // mentorship programmes (optional: missing means defaults / empty).
+  'exam-pages.json', 'media-library.json', 'mentorship-programs.json', 'mentorship-page.json', 'mentorship-enrollments.json',
   ...MUTABLE_STUDENT_JSON_STORES,
 ] as const;
 
