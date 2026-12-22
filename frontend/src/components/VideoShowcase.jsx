@@ -34,7 +34,7 @@ export default function VideoShowcase() {
 
         {/* What is 10Q Challenge Block — Official Dark Navy Trust Card */}
         <div className="relative rounded-3xl overflow-hidden bg-slate-900 text-white p-8 md:p-14 shadow-2xl max-w-4xl mx-auto border border-slate-800">
-          <img src="/site/assets/img/bg/bg-19.png" alt="" className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none" />
+          <img loading="lazy" decoding="async" src="/site/assets/img/bg/bg-19.png" alt="" className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none" />
           
           <div className="relative z-10 text-center space-y-4">
             <h2 className="text-3xl sm:text-4xl font-extrabold text-white">

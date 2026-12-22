@@ -20,7 +20,7 @@ export default function Footer({ exams = [] }) {
             </h2>
             <div className="pt-1">
               <Link to="/">
-                <img
+                <img loading="lazy" decoding="async"
                   src="/site/assets/logo_yellow.png"
                   alt="10qchallenge"
                   className="w-[200px] h-auto object-contain hover:scale-105 transition-transform"

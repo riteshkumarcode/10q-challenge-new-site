@@ -49,7 +49,7 @@ export default function CategorySection({ exams = [], showHeader = true, heading
                 className="group bg-white hover:bg-amber-50/40 border border-slate-200 hover:border-amber-400 p-6 rounded-2xl text-center transition-all transform hover:-translate-y-1 shadow-sm hover:shadow-md flex flex-col items-center justify-between"
               >
                 <div className="w-20 h-20 rounded-full bg-slate-100 group-hover:bg-amber-100/60 border border-slate-200 group-hover:border-amber-300 flex items-center justify-center mb-4 transition-all p-3 overflow-hidden">
-                  <img src={art.image} alt="" className="w-full h-full object-contain group-hover:scale-110 transition-transform" />
+                  <img loading="lazy" decoding="async" src={art.image} alt="" className="w-full h-full object-contain group-hover:scale-110 transition-transform" />
                 </div>
                 <div>
                   <h3 className="font-bold text-lg text-slate-900 group-hover:text-amber-600 transition-colors">

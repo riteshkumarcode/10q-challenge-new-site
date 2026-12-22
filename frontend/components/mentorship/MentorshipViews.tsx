@@ -182,7 +182,7 @@ export function MentorshipListing({ page, programs, all, exams, filters, testimo
                 <li key={m.name} className="flex gap-4 rounded-2xl bg-white p-5 shadow-sm">
                   {m.photo ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={m.photo} alt={m.name} className="h-16 w-16 shrink-0 rounded-full object-cover" />
+                    <img loading="lazy" decoding="async" src={m.photo} alt={m.name} className="h-16 w-16 shrink-0 rounded-full object-cover" />
                   ) : <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#21164d] text-xl font-black text-amber-400" aria-hidden>{m.name.slice(0, 1)}</span>}
                   <div>
                     <p className="font-extrabold">{m.name}</p>
@@ -233,7 +233,7 @@ export function ProgramDetail({ p, exams, testimonials }: { p: PublicProgram; ex
       <section className="relative overflow-hidden bg-gradient-to-br from-[#2a1d63] via-[#21164d] to-[#150e30] text-white on-dark">
         {p.banner && (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={p.banner} alt="" className="absolute inset-0 h-full w-full object-cover opacity-20" />
+          <img loading="lazy" decoding="async" src={p.banner} alt="" className="absolute inset-0 h-full w-full object-cover opacity-20" />
         )}
         <div className="relative mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
           <Breadcrumb items={[{ name: 'Home', href: '/' }, { name: 'Mentorship', href: '/mentorship' }, { name: p.name }]} />
@@ -271,7 +271,7 @@ export function ProgramDetail({ p, exams, testimonials }: { p: PublicProgram; ex
               <div className="flex flex-col gap-5 sm:flex-row">
                 {p.mentor.photo ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={p.mentor.photo} alt={p.mentor.name} className="h-24 w-24 shrink-0 rounded-2xl object-cover" />
+                  <img loading="lazy" decoding="async" src={p.mentor.photo} alt={p.mentor.name} className="h-24 w-24 shrink-0 rounded-2xl object-cover" />
                 ) : null}
                 <div className="min-w-0">
                   {p.mentor.name && <p className="text-lg font-extrabold">{p.mentor.name}</p>}

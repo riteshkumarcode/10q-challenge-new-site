@@ -49,7 +49,7 @@ export default function CounterStats() {
               className={`bg-white p-8 rounded-3xl border border-slate-200 ${stat.borderColor} shadow-md hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1 flex flex-col justify-between`}
             >
               <div className="p-3.5 bg-slate-50 rounded-2xl w-fit border border-slate-200 mb-6 flex items-center justify-center">
-                <img src={stat.iconSrc} alt="" className="w-8 h-8" />
+                <img loading="lazy" decoding="async" src={stat.iconSrc} alt="" className="w-8 h-8" />
               </div>
               <div>
                 <h3 className={`text-xl sm:text-2xl font-extrabold ${stat.textColor} mb-2 tracking-tight`}>

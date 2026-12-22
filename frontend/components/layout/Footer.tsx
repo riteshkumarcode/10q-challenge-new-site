@@ -57,7 +57,7 @@ export function Footer() {
           {/* Brand Info */}
           <div className="lg:col-span-4 space-y-4">
             <Link href="/" className="inline-block">
-              <img
+              <img loading="lazy" decoding="async"
                 src="/site/assets/logo_yellow.png"
                 alt="10Q Challenge Logo"
                 className="w-[180px] h-auto object-contain hover:scale-105 transition-transform"

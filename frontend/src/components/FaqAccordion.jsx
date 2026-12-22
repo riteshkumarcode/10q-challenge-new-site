@@ -14,8 +14,8 @@ export default function FaqAccordion() {
     <section id="faq" className="py-20 bg-white text-slate-900 relative border-b border-slate-200 overflow-hidden">
       
       {/* Background shape overlays */}
-      <img src="/site/assets/img/bg/bg-21.svg" alt="" className="hidden lg:block absolute top-10 left-5 w-72 opacity-30 pointer-events-none" />
-      <img src="/site/assets/img/bg/bg-22.svg" alt="" className="hidden lg:block absolute bottom-10 right-5 w-72 opacity-30 pointer-events-none" />
+      <img loading="lazy" decoding="async" src="/site/assets/img/bg/bg-21.svg" alt="" className="hidden lg:block absolute top-10 left-5 w-72 opacity-30 pointer-events-none" />
+      <img loading="lazy" decoding="async" src="/site/assets/img/bg/bg-22.svg" alt="" className="hidden lg:block absolute bottom-10 right-5 w-72 opacity-30 pointer-events-none" />
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
         
@@ -24,7 +24,7 @@ export default function FaqAccordion() {
           {/* Left Column: Feature-4 Image with floating Badge */}
           <div className="lg:col-span-5 relative">
             <div className="relative rounded-3xl overflow-hidden shadow-xl border-4 border-white bg-slate-100">
-              <img
+              <img loading="lazy" decoding="async"
                 src="/site/assets/img/feature/feature-4.jpg"
                 alt="10Q FAQs"
                 className="w-full h-80 sm:h-[450px] object-cover"

@@ -69,7 +69,7 @@ export function CourseImage({ course, className = '' }) {
   }
   return (
     <div className={`${className} flex items-center justify-center bg-gradient-to-br from-[#2b1f63] via-[#241952] to-[#1c1340]`} role="img" aria-label={course.imageAlt || course.title}>
-      <img src="/site/assets/logo_yellow.png" alt="" className="h-14 w-auto opacity-90" />
+      <img loading="lazy" decoding="async" src="/site/assets/logo_yellow.png" alt="" className="h-14 w-auto opacity-90" />
     </div>
   );
 }

@@ -108,7 +108,7 @@ export function SideCart() {
                     className="flex gap-3 p-3.5 rounded-2xl border border-[#E7E3F5] bg-[#FAFAFD] hover:border-[#3F328A]/30 transition-all"
                   >
                     <div className="w-20 h-20 rounded-xl overflow-hidden relative shrink-0 bg-[#E7E3F5]">
-                      <img src={thumb} alt={title} className="w-full h-full object-cover" />
+                      <img loading="lazy" decoding="async" src={thumb} alt={title} className="w-full h-full object-cover" />
                     </div>
 
                     <div className="flex-1 min-w-0 flex flex-col justify-between">

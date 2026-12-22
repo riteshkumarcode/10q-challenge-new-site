@@ -50,7 +50,7 @@ export default function TestimonialSlider() {
 
               {/* Student info */}
               <div className="flex items-center space-x-4 pt-6 border-t border-slate-200 mt-6">
-                <img
+                <img loading="lazy" decoding="async"
                   src={item.image}
                   alt={item.name}
                   className="w-12 h-12 rounded-full object-cover ring-2 ring-amber-400"
