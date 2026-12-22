@@ -16,6 +16,7 @@
 // The repository's data folders are hashed before and after and must be byte-identical.
 // ==============================================================================
 const path = require('path');
+const { markVerified } = require('./lib/verified-test-students');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
@@ -118,7 +119,8 @@ const key = () => crypto.randomUUID();
   const pw = await hashPassword('Entitle-Test-2026x');
   const stamp = Date.now().toString(36);
   const mkAdmin = (n, adminRole) => AuthDb.createUser({ fullName: n, email: `${n}-${stamp}@test.invalid`, passwordHash: pw, role: 'ADMIN', adminRole, isActive: true });
-  const mkStudent = (n) => AuthDb.createUser({ fullName: `Student ${n}`, email: `${n}-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true });
+  // Checkout needs a verified e-mail: this suite's synthetic students are verified (test-only helper).
+  const mkStudent = (n) => { const u = AuthDb.createUser({ fullName: `Student ${n}`, email: `${n}-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true }); markVerified(AuthDb, u); return u; };
   const admins = { super: mkAdmin('super', 'SUPER_ADMIN'), finance: mkAdmin('finance', 'FINANCE_MANAGER'), academic: mkAdmin('academic', 'ACADEMIC_MANAGER') };
   const tok = {};
   for (const [k, u] of Object.entries(admins)) tok[k] = (await session.createAuthSession(u, '127.0.0.1', 't')).token;

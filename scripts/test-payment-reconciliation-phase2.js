@@ -17,6 +17,7 @@
 // repository data folders and the development commerce database are hashed before and after.
 // ==============================================================================
 const path = require('path');
+const { markVerified } = require('./lib/verified-test-students');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
@@ -118,7 +119,8 @@ const SECRET_RE = /recon_test_salt|"hash"|"salt"|merchant_?key|raw_?payload|card
   const pw = await hashPassword('Recon-Test-2026x');
   const stamp = Date.now().toString(36);
   const mkAdmin = (n, adminRole) => AuthDb.createUser({ fullName: `Admin ${n}`, email: `${n}-${stamp}@test.invalid`, passwordHash: pw, role: 'ADMIN', adminRole, isActive: true });
-  const mkStudent = (n) => AuthDb.createUser({ fullName: `Student ${n}`, email: `${n}-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true });
+  // Checkout needs a verified e-mail: this suite's synthetic students are verified (test-only helper).
+  const mkStudent = (n) => { const u = AuthDb.createUser({ fullName: `Student ${n}`, email: `${n}-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true }); markVerified(AuthDb, u); return u; };
   const admins = {
     super: mkAdmin('super', 'SUPER_ADMIN'), finance: mkAdmin('finance', 'FINANCE_MANAGER'), academic: mkAdmin('academic', 'ACADEMIC_MANAGER'),
     content: mkAdmin('content', 'CONTENT_MANAGER'), support: mkAdmin('support', 'STUDENT_SUPPORT'),

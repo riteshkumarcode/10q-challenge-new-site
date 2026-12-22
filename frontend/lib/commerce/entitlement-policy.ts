@@ -16,7 +16,7 @@ import { getCommerceDb } from '@/lib/commerce/db';
 export type CheckoutRefusalCode = 'ALREADY_ENROLLED' | 'ACCESS_SUSPENDED' | 'PENDING_ORDER_EXISTS';
 
 export class CheckoutRefusedError extends Error {
-  constructor(public code: CheckoutRefusalCode | 'COURSE_NOT_PURCHASABLE', message: string, public details?: Record<string, unknown>) {
+  constructor(public code: CheckoutRefusalCode | 'COURSE_NOT_PURCHASABLE' | 'EMAIL_NOT_VERIFIED', message: string, public details?: Record<string, unknown>) {
     super(`${code}: ${message}`);
     this.name = 'CheckoutRefusedError';
   }

@@ -48,9 +48,14 @@ export interface CoursePageProps {
 }
 
 const orNull = (s: string | undefined | null) => (s && s.trim() ? s : null);
+// Admin rich text sits under the page title: its headings start at h2 (one h1 per page), and an
+// image saved without alt text is marked decorative instead of being announced by its file name.
+const pageSafe = (h: string) => h
+  .replace(/<(\/?)h1(\s|>)/gi, '<$1h2$2')
+  .replace(/<img\b(?![^>]*\balt=)([^>]*)>/gi, '<img alt=""$1>');
 const html = (s: string) => {
   if (!s) return null;
-  const clean = sanitizeHtml(s);
+  const clean = pageSafe(sanitizeHtml(s));
   return clean.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim() ? clean : null;
 };
 

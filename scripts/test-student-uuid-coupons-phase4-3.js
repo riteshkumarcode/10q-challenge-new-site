@@ -12,6 +12,7 @@
 //   UUID_PG_URL=postgresql://<user>:<pw>@127.0.0.1:<port>/uuid_<name> node scripts/test-student-uuid-coupons-phase4-3.js
 // ==============================================================================
 const path = require('path');
+const { markVerified } = require('./lib/verified-test-students');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
@@ -129,8 +130,8 @@ const UUID_TABLES = ['commerce.orders', 'commerce.enrollments', 'commerce.invoic
   const stamp = Date.now().toString(36);
   const finance = AuthDb.createUser({ fullName: 'Finance', email: `finance-${stamp}@test.invalid`, passwordHash: pw, role: 'ADMIN', adminRole: 'FINANCE_MANAGER', isActive: true });
   const academic = AuthDb.createUser({ fullName: 'Academic', email: `academic-${stamp}@test.invalid`, passwordHash: pw, role: 'ADMIN', adminRole: 'ACADEMIC_MANAGER', isActive: true });
-  const student = AuthDb.createUser({ fullName: 'Student UUID', email: `uuid-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true });
-  const legacy = AuthDb.createUser({ fullName: 'Student Legacy', email: `legacy-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true });
+  const student = AuthDb.createUser({ fullName: 'Student UUID', email: `uuid-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true }); markVerified(AuthDb, student); // checkout needs a verified e-mail (test-only)
+  const legacy = AuthDb.createUser({ fullName: 'Student Legacy', email: `legacy-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true }); markVerified(AuthDb, legacy); // checkout needs a verified e-mail (test-only)
   AuthDb.getDb().prepare('UPDATE users SET publicId = NULL WHERE id = ?').run(legacy.id); // a historical account without a UUID
   const tok = {
     finance: (await session.createAuthSession(finance, '127.0.0.1', 't')).token,
@@ -331,7 +332,7 @@ const UUID_TABLES = ['commerce.orders', 'commerce.enrollments', 'commerce.invoic
     assert(w.ok, JSON.stringify(w));
     assert((await one('SELECT student_uuid FROM learning.student_learning_events WHERE idempotency_key = $1', [ledgerKey(student.id, video.id)])).student_uuid === studentUuid, 'watch ledger');
   });
-  const comp = AuthDb.createUser({ fullName: 'Student Comp', email: `comp-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true });
+  const comp = AuthDb.createUser({ fullName: 'Student Comp', email: `comp-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true }); markVerified(AuthDb, comp); // checkout needs a verified e-mail (test-only)
   const compUuid = AuthDb.findUserById(comp.id).publicId;
   await test('complimentary grant (no order) writes the enrolment with the account publicId', async () => {
     const r = await corrections.grantComplimentary(actor, { userId: comp.id, courseId: COURSE, reason: 'Synthetic complimentary access for UUID test', idempotencyKey: `p43comp${stamp}xxxxxxxx` });

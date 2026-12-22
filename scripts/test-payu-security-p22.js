@@ -133,9 +133,14 @@ async function setup() {
   const { getCommerceDb, closeCommerceDb } = await load('lib/commerce/db.ts');
   const db = await getCommerceDb();
 
+  // Checkout needs a verified e-mail: each order gets a synthetic, verified student in the suite's
+  // throw-away auth database (test-only helper; the application rule is unchanged).
+  const { AuthDb } = await load('lib/auth/database.ts');
+  const { createVerifiedStudent } = require('./lib/verified-test-students');
   let userSeq = 70000 + Math.floor(Math.random() * 1000);
+  const verifiedUid = () => createVerifiedStudent(AuthDb, { fullName: `P22 Student ${++userSeq}`, email: `p22-${userSeq}-${Date.now()}@test.invalid`, passwordHash: 'x' }).id;
   async function newOrder({ courseId = '9001', userId } = {}) {
-    const uid = userId || ++userSeq;
+    const uid = userId || verifiedUid();
     const out = await OrderService.createOrder({
       userId: uid, courseId, billingFullName: 'P22 Student', billingEmail: `p22-${uid}@test.invalid`, billingStateCode: 'DL',
     });
@@ -560,7 +565,7 @@ function runRunner() {
     for (const k of Object.keys(env)) if (/^(PAYU_|DATABASE_URL|DATA_STORE_DIR|CONTENT_DATA_STORE_DIR|TEST_|ALLOW_PGLITE|NEXT_PUBLIC_)/.test(k)) delete env[k];
     Object.assign(env, { NODE_ENV: sc.env.NODE_ENV, P22_CASE: sc.name, P22_ROOT: root, DATA_STORE_DIR: dataStore, NEXT_PUBLIC_APP_URL: 'http://localhost:3000' });
     if (sc.env.PAYU_ENV) env.PAYU_ENV = sc.env.PAYU_ENV;
-    if (sc.env.ISO) Object.assign(env, { TEST_DATABASE_MODE: 'isolated', TEST_ENV_ROOT: caseDir, TEST_PGLITE_DIR: path.join(caseDir, 'pg_commerce_isolated') });
+    if (sc.env.ISO) Object.assign(env, { TEST_DATABASE_MODE: 'isolated', TEST_ENV_ROOT: caseDir, TEST_PGLITE_DIR: path.join(caseDir, 'pg_commerce_isolated'), TEST_SQLITE_PATH: path.join(caseDir, 'auth_suite.db') });
     if (sc.env.PUBLIC_SANDBOX) Object.assign(env, { PAYU_MERCHANT_KEY: 'gtKFFx', PAYU_MERCHANT_SALT: '4R38IvwiV57FwVpsgOvTXBdLE4tHUXFW', PAYU_SANDBOX_MOCK: 'true', PAYU_BYPASS_VERIFY_POSTSERVICE: 'true' });
     else Object.assign(env, { PAYU_MERCHANT_KEY: key, PAYU_MERCHANT_SALT: salt });
     console.log(`[${sc.name}] NODE_ENV=${env.NODE_ENV} PAYU_ENV=${env.PAYU_ENV || '(unset)'}${sc.env.PUBLIC_SANDBOX ? ' (public sandbox credentials + legacy bypass flags)' : ''}`);

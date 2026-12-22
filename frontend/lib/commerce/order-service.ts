@@ -75,11 +75,12 @@ export class OrderService {
     const purchasability = PricingEngine.isPurchasable(course);
     if (!purchasability.purchasable) throw new CheckoutRefusedError('COURSE_NOT_PURCHASABLE', String(purchasability.reason));
     await assertCheckoutAllowed(input.userId, String(course.id));
-    // Mentorship programs: a verified e-mail address is required before checkout.
-    if (course.productType === 'MENTORSHIP') {
+    // Every paid product (course, Test Series, mentorship): a verified e-mail address is required before
+    // checkout, so receipts and access notices reach the student. Checked on the server; never bypassed.
+    {
       const { emailVerificationStatus } = await import('../auth/account');
       const ev = emailVerificationStatus(Number(input.userId));
-      if (!ev.schemaReady || !ev.verified) throw new CheckoutRefusedError('COURSE_NOT_PURCHASABLE', 'Verify your e-mail address before enrolling. Request a verification link from your profile.');
+      if (!ev.schemaReady || !ev.verified) throw new CheckoutRefusedError('EMAIL_NOT_VERIFIED', 'Verify your e-mail address before checkout. Request a verification link from your profile.');
     }
     // Mentorship seat limit (free enrolments + current paid entitlements).
     if (course.productType === 'MENTORSHIP' && course.seats) {

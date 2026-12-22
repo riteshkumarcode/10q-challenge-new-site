@@ -15,6 +15,11 @@ type State = { phase: 'checking' } | { phase: 'verified' } | { phase: 'failed'; 
 export default function VerifyMailPage({ params }: VerifyMailProps) {
   const { code } = use(params);
   const [state, setState] = useState<State>({ phase: 'checking' });
+  // A product chosen before sign-up stays in the saved cart: offer to continue to checkout.
+  const [hasCart, setHasCart] = useState(false);
+  useEffect(() => {
+    try { const v = JSON.parse(localStorage.getItem('10q_cart_items_fresh_v1') || '[]'); setHasCart(Array.isArray(v) && v.length > 0); } catch { setHasCart(false); }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,10 +78,10 @@ export default function VerifyMailPage({ params }: VerifyMailProps) {
 
       {state.phase !== 'checking' && (
         <Link
-          href={state.phase === 'verified' ? '/student/dashboard' : '/login'}
+          href={state.phase === 'verified' ? (hasCart ? '/checkout' : '/student/dashboard') : '/login'}
           className="w-full py-3.5 rounded-xl bg-[#3F328A] hover:bg-[#2D246B] text-white font-bold text-sm transition-all flex items-center justify-center gap-2 shadow-md"
         >
-          <span>{state.phase === 'verified' ? 'Go to Dashboard' : 'Go to Login'}</span>
+          <span>{state.phase === 'verified' ? (hasCart ? 'Continue to checkout' : 'Go to Dashboard') : 'Go to Login'}</span>
           <ArrowRight size={16} />
         </Link>
       )}

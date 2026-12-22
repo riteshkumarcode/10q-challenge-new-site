@@ -226,6 +226,9 @@ async function runInvoiceTests() {
       targetExam: 'BITSAT',
     });
     assert([200, 201].includes(sReg.status), `Fresh test student registration must succeed (got ${sReg.status})`);
+    // No e-mail leaves the isolated server: mark the synthetic student verified in its own auth DB,
+    // as the e-mailed link would (checkout requires a verified address).
+    require('./lib/verified-test-students').verifyIsolatedHttpStudent(freshStudentEmail);
     STUDENT_EMAIL = freshStudentEmail;
     // 1. Student Login
     const sLogin = await request('POST', '/api/auth/login', {

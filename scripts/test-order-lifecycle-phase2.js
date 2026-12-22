@@ -13,6 +13,7 @@
 //   ORDER_PG_URL=postgresql://<user>:<pw>@127.0.0.1:<port>/order_<name> node scripts/test-order-lifecycle-phase2.js
 // ==============================================================================
 const path = require('path');
+const { markVerified } = require('./lib/verified-test-students');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
@@ -124,7 +125,8 @@ const sha512 = (s) => crypto.createHash('sha512').update(s).digest('hex');
   const pw = await hashPassword('OrderLc-Test-2026x');
   const stamp = Date.now().toString(36);
   const mkAdmin = (n, adminRole) => AuthDb.createUser({ fullName: n, email: `${n}-${stamp}@test.invalid`, passwordHash: pw, role: 'ADMIN', adminRole, isActive: true });
-  const mkStudent = (n) => AuthDb.createUser({ fullName: `Student ${n}`, email: `${n}-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true });
+  // Checkout needs a verified e-mail: this suite's synthetic students are verified (test-only helper).
+  const mkStudent = (n) => { const u = AuthDb.createUser({ fullName: `Student ${n}`, email: `${n}-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true }); markVerified(AuthDb, u); return u; };
   const admins = { super: mkAdmin('super', 'SUPER_ADMIN'), finance: mkAdmin('finance', 'FINANCE_MANAGER') };
   const tok = {};
   for (const [k, u] of Object.entries(admins)) tok[k] = (await session.createAuthSession(u, '127.0.0.1', 't')).token;
@@ -181,6 +183,18 @@ const sha512 = (s) => crypto.createHash('sha512').update(s).digest('hex');
     assert((await one(`SELECT EXTRACT(EPOCH FROM commerce.pending_order_ttl())::int AS s`)).s === 1800, 'ttl');
   });
 
+  console.log('\n0. A verified e-mail address is required before checkout');
+  await test('unverified student: checkout refused (409 EMAIL_NOT_VERIFIED) and no order is written', async () => {
+    const u = AuthDb.createUser({ fullName: 'Student unverified', email: `unverified-${stamp}@test.invalid`, passwordHash: pw, role: 'STUDENT', isActive: true });
+    tok.s_unverified = (await session.createAuthSession(u, '127.0.0.1', 't')).token;
+    const r = await checkout('unverified', CA);
+    assert(r.status === 409 && r.body.error === 'EMAIL_NOT_VERIFIED', `${r.status} ${r.text.slice(0, 200)}`);
+    const n = await one(`SELECT COUNT(*)::int AS n FROM commerce.orders WHERE user_id = $1`, [u.id]);
+    assert(n.n === 0, `orders written: ${n.n}`);
+    markVerified(AuthDb, u);
+    const ok = await checkout('unverified', CA);
+    assert(ok.status === 201, `after verification: ${ok.status} ${ok.text.slice(0, 200)}`);
+  });
   console.log('\n1. R4: one active pending order per student + course');
   await test('first checkout succeeds; expiry = creation + 30 minutes (database clock); course context stored', async () => {
     P.first = await checkout('first', CA);
