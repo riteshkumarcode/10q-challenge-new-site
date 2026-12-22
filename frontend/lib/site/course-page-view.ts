@@ -7,7 +7,7 @@
 // publicly available courses (enrolment open), exams, listed Test Series and Published blogs.
 // ==============================================================================
 import type { Metadata } from 'next';
-import { sanitizeHtml } from '@/lib/content/security';
+import { sanitizeHtml, subordinateRichText } from '@/lib/content/security';
 import { getPublishedCoursePage, type CoursePageSections } from '@/lib/db/course-pages';
 import {
   servableImage, getPublicCurriculum, getCourseRelatedBlogs, relatedCoursesFor, listPublicCourses, listPublicExams,
@@ -48,14 +48,9 @@ export interface CoursePageProps {
 }
 
 const orNull = (s: string | undefined | null) => (s && s.trim() ? s : null);
-// Admin rich text sits under the page title: its headings start at h2 (one h1 per page), and an
-// image saved without alt text is marked decorative instead of being announced by its file name.
-const pageSafe = (h: string) => h
-  .replace(/<(\/?)h1(\s|>)/gi, '<$1h2$2')
-  .replace(/<img\b(?![^>]*\balt=)([^>]*)>/gi, '<img alt=""$1>');
 const html = (s: string) => {
   if (!s) return null;
-  const clean = pageSafe(sanitizeHtml(s));
+  const clean = subordinateRichText(sanitizeHtml(s));
   return clean.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim() ? clean : null;
 };
 

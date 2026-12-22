@@ -29,7 +29,7 @@ import { bundledCourseIds, independentSaleEnabled, isPubliclyListed, isStandalon
 import { attachSelling } from '@/lib/testseries/selling';
 import { readPapersStore } from '@/lib/testseries/papers';
 import { isInHiddenCategory, listCategories } from '@/lib/testseries/categories';
-import { sanitizeHtml } from '@/lib/content/security';
+import { sanitizeHtml, subordinateRichText } from '@/lib/content/security';
 import { publicCoursePath } from './legacy-pages';
 import { slugify } from './format';
 
@@ -202,7 +202,7 @@ function richTextHtml(v: unknown): string | null {
   const raw = nonEmpty(v);
   if (!raw) return null;
   const html = /<[a-z][^>]*>/i.test(raw)
-    ? sanitizeHtml(raw)
+    ? subordinateRichText(sanitizeHtml(raw))
     : raw
         .split(/\r?\n\s*\r?\n/)
         .map((para) => `<p>${para.replace(/[&<>"']/g, (ch) => HTML_ENTITIES[ch]).replace(/\r?\n/g, '<br>')}</p>`)
@@ -213,7 +213,7 @@ function richTextHtml(v: unknown): string | null {
 function toPublicCourse(c: CourseRecord & Record<string, any>): PublicCourse {
   const image = servableImage(c.thumbnailUrl) || servableImage(c.image);
   const shortDescription = nonEmpty(c.shortDescription);
-  let descriptionHtml = nonEmpty(c.description) ? sanitizeHtml(String(c.description)) : null;
+  let descriptionHtml = nonEmpty(c.description) ? subordinateRichText(sanitizeHtml(String(c.description))) : null;
   // Hide an empty long description, and one that only repeats the short description
   // (course creation copies the short description when no long one is given).
   if (descriptionHtml) {

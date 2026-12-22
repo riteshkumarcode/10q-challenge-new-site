@@ -241,3 +241,13 @@ export function generateSecurePreviewToken(bytes = 32): string {
   return crypto.randomBytes(bytes).toString('hex');
 }
 
+/**
+ * Admin rich text shown under a page title: its headings start at h2 (one h1 per page), and an image
+ * saved without alt text is marked decorative instead of being announced by its file name.
+ * Apply to HTML that sanitizeHtml has already cleaned.
+ */
+export function subordinateRichText(cleanHtml: string): string {
+  return cleanHtml
+    .replace(/<(\/?)h1(\s|>)/gi, '<$1h2$2')
+    .replace(/<img\b(?![^>]*\balt=)([^>]*)>/gi, '<img alt=""$1>');
+}
