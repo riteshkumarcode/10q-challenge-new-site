@@ -52,6 +52,11 @@ RUN cd frontend && npm run build \
  && test ! -e /src/standalone/migrations/drafts \
  && node -e "require('/src/standalone/node_modules/pg')" \
  && echo "${NEXT_PUBLIC_APP_URL}" > /src/standalone/BUILD_APP_URL
+# Modes and ownership are prepared HERE, not in the runtime stage: a `chmod -R` / `chown -R` after COPY
+# rewrites every file into a second image layer (about 550 MB per image). Application code: not group/other
+# writable. The Next.js incremental cache (.next) is copied on its own so it can be owned by the runtime user.
+RUN chmod -R go-w /src/standalone \
+ && mv /src/standalone/.next /src/standalone-next
 
 # ---------- 3. runtime --------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS runner
@@ -64,12 +69,11 @@ WORKDIR /app
 RUN groupadd --system --gid 1001 app \
  && useradd --system --uid 1001 --gid app --home-dir /app --shell /usr/sbin/nologin app \
  && mkdir -p /data && chown app:app /data && chmod 0750 /data
-COPY --from=builder --chown=root:root /src/standalone /app
 # Application code is owned by root and not writable by the runtime user. Writable: /data (volume) and
-# the Next.js incremental cache (.next: ISR / revalidatePath output) only.
-RUN chmod -R go-w /app \
- && chown -R app:app /app/.next \
- && node -e "require('node:sqlite'); console.log('node', process.version, 'node:sqlite OK')"
+# the Next.js incremental cache (.next: ISR / revalidatePath output) only. Modes were set in the builder.
+COPY --from=builder --chown=root:root /src/standalone /app
+COPY --from=builder --chown=app:app /src/standalone-next /app/.next
+RUN node -e "require('node:sqlite'); console.log('node', process.version, 'node:sqlite OK')"
 USER app
 EXPOSE 3000
 VOLUME ["/data"]

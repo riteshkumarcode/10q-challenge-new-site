@@ -41,6 +41,10 @@ const nextConfig: NextConfig = {
       // data/ folder traced into standalone/ is therefore removed by sync-build.js (which also
       // fails the build if any remains); only the unambiguous private-upload folder is listed here.
       "storage/documents/**/*",
+      // images.unoptimized is true, so the Next.js image optimizer (the only user of sharp) never runs and
+      // the application itself does not import sharp: its native libvips binaries (~19 MB) are not shipped.
+      "node_modules/sharp/**/*",
+      "node_modules/@img/**/*",
     ],
   },
   webpack: (config) => {

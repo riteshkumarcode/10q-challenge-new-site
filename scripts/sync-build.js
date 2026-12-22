@@ -188,7 +188,9 @@ const staticSrc = fs.existsSync(path.join(rootNext, 'static'))
   ? path.join(rootNext, 'static') 
   : path.join(frontendNext, 'static');
 
-const publicSrc = fs.existsSync(rootPublic) ? rootPublic : frontendPublic;
+// frontend/public is the source of truth. The repository-root public/ is only a derived mirror and may hold
+// stale files (cpSync never deletes), so it is used only when frontend/public is absent.
+const publicSrc = fs.existsSync(frontendPublic) ? frontendPublic : rootPublic;
 
 // Setup standalone targets
 const standaloneLocations = [
@@ -199,15 +201,18 @@ const standaloneLocations = [
 
 standaloneLocations.forEach((stDir) => {
   if (fs.existsSync(stDir)) {
-    // Copy static files into standalone/.next/static and standalone/frontend/.next/static
+    // The nested copies (standalone/frontend/...) are only made for a nested server layout
+    // (standalone/frontend/server.js). The standalone server at standalone/server.js serves
+    // standalone/public and standalone/.next/static; nested copies beside it were never read and
+    // doubled the image size (public/ alone is ~240 MB).
+    const nested = fs.existsSync(path.join(stDir, 'frontend', 'server.js'));
     if (fs.existsSync(staticSrc)) {
       syncDirectory(staticSrc, path.join(stDir, '.next', 'static'));
-      syncDirectory(staticSrc, path.join(stDir, 'frontend', '.next', 'static'));
+      if (nested) syncDirectory(staticSrc, path.join(stDir, 'frontend', '.next', 'static'));
     }
-    // Copy public files into standalone/public and standalone/frontend/public
     if (fs.existsSync(publicSrc)) {
       syncDirectory(publicSrc, path.join(stDir, 'public'));
-      syncDirectory(publicSrc, path.join(stDir, 'frontend', 'public'));
+      if (nested) syncDirectory(publicSrc, path.join(stDir, 'frontend', 'public'));
     }
     // Ensure a top-level server.js exists in standalone directory
     const directServer = path.join(stDir, 'server.js');
