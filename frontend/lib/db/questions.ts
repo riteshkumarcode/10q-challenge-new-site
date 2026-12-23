@@ -17,6 +17,8 @@ export type CorrectOption = 'A' | 'B' | 'C' | 'D';
 export interface QuestionRecord {
   id: number;
   questionType: QuestionType;
+  /** Excel import that created this question (crash recovery finds an unfinished import's records by it). */
+  importId?: string;
   /**
    * The ONE test series this question belongs to (Course -> Test Series -> Question). Authoritative:
    * the series' ordered questionIds list is kept in sync by lib/db/question-series.ts. The course is
@@ -491,6 +493,8 @@ export function normVideoUrl(v: unknown): string | null {
 // Create new question with full academic hierarchy validation & concurrency protection
 export interface QuestionInput {
   questionType: QuestionType;
+  /** Set only by the Excel import (see QuestionRecord.importId). */
+  importId?: string;
   /** Required for every new question. */
   testSeriesId?: number;
   /** Ignored: the course is derived from the test series. */
@@ -705,6 +709,7 @@ export function buildValidatedQuestion(
     difficulty,
     orderNumber: Number(data.orderNumber) || (all.filter((q) => q.questionType === questionType).length + 1),
     isActive: data.isActive !== undefined ? Boolean(data.isActive) : true,
+    ...(data.importId ? { importId: String(data.importId) } : {}),
     createdAt: now,
     updatedAt: now,
     createdBy: user,
@@ -713,6 +718,18 @@ export function buildValidatedQuestion(
 
   return { success: true, question: newQuestion };
 }
+
+/**
+ * The one uniqueness rule for every write path (manual create / edit, bulk import, Excel import):
+ * a question may appear only once per test series (same subject, type, normalised text, images and
+ * option set). The same question in two different series is allowed.
+ */
+export function findSeriesDuplicate(all: QuestionRecord[], q: QuestionRecord, exceptId?: number): QuestionRecord | null {
+  const key = seriesDuplicateKey(q);
+  return all.find((x) => Number(x.id) !== Number(exceptId) && seriesDuplicateKey(x) === key) || null;
+}
+const duplicateMessage = (d: QuestionRecord) =>
+  `This question already exists in this test series as question #${d.id}${d.isActive === false ? ' (inactive)' : ''} (same subject, type, text and options).`;
 
 export async function createQuestion(
   data: QuestionInput,
@@ -726,6 +743,8 @@ export async function createQuestion(
       const all = readQuestionsFromDb();
       const built = buildValidatedQuestion(data, all, user, new Date().toISOString(), { series: opts.series });
       if (!built.success) return { success: false, error: built.error };
+      const dup = findSeriesDuplicate(all, built.question);
+      if (dup) return { success: false, error: duplicateMessage(dup) };
       all.push(built.question);
       writeQuestionsToDb(all);
       return { success: true, question: built.question };
@@ -940,6 +959,12 @@ export async function updateQuestion(
         updatedBy: user,
       };
 
+      // Same uniqueness rule as creation; only checked when the identity actually changes, so records
+      // that predate the rule can still be edited in other respects.
+      if (seriesDuplicateKey(updated) !== seriesDuplicateKey(existing)) {
+        const dup = findSeriesDuplicate(all, updated, existing.id);
+        if (dup) return { success: false, error: duplicateMessage(dup) };
+      }
       all[index] = updated;
       writeQuestionsToDb(all);
 

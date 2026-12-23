@@ -1,31 +1,35 @@
 // ==============================================================================
-// 10Q CHALLENGE — Excel import commit: everything or nothing.
+// 10Q CHALLENGE — Excel import commit: everything or nothing, also across crashes and restarts.
 //
-// One confirmed import writes, in this order, each step through its owning module (and its locks):
-//   1. new Chapter Library chapters / topics          (chapter-library.createImportEntries)
-//   2. the questions + the series' question list      (question-series.bulkCreateQuestionsInSeries)
-//   3. placement in a draft test (new or existing)    (papers.createPaper / setSectionQuestions)
-//   4. the import batch record                        (question-import.recordBatch)
-// Every row is validated again (import analysis, then the question-bank dry run) before step 1 writes.
-// If any step fails, the steps already done are undone in reverse order (the test is deleted or put
-// back exactly as it was, the questions are unlinked and deleted, the new chapters / topics removed),
-// so a failed import leaves no partial data. The response says if an undo step itself failed.
-// Limitation: an application crash between two steps is not undone automatically (the import history
-// and the audit log show what was written).
+// Every row is validated again (import analysis, then the question-bank dry run) before anything is
+// written. Then, in this order, each step through its owning module (and its locks):
+//   0. journal: a PENDING record with a new import id   (ts-question-imports.json)
+//   1. new Chapter Library chapters / topics, tagged with the import id
+//   2. the questions (tagged) + the series' question list
+//   3. placement in a draft test (a new draft test is tagged)
+//   4. COMMIT POINT: the journal record becomes COMMITTED in one atomic store write
+// Each store write is atomic (temp file + fsync + rename). If a step fails, rollbackImport() removes
+// what the import wrote, found by its import id — the same routine recovery runs for a PENDING record
+// left by a crash, a killed process or a restart (at server start, before every commit and when the
+// import history is read). Rollback is idempotent: it works from the current state, so it can be
+// interrupted and run again. The journal record is kept (ROLLED_BACK) as the audit trail.
+// Single application instance: imports are serialised by withImportLock in this process.
 // ==============================================================================
 import { getTestSeriesById } from '@/lib/db/test-series';
 import { bulkCreateQuestionsInSeries, removeCreatedQuestions } from '@/lib/db/question-series';
-import { createPaper, deletePaper, getPaper, papersForSeries, restorePaperRecord, setSectionQuestions } from './papers';
+import { createPaper, deletePaper, getPaper, papersForSeries, readPapersStore as readPapers, setSectionQuestions, stripQuestionsFromDraftPapers } from './papers';
+import { readQuestionsFromDb } from '@/lib/db/questions';
+import crypto from 'node:crypto';
 import { getPattern } from './library';
 import { bundlesForSeries } from './selling';
-import { createImportEntries, removeImportEntries, type CreatedEntries } from './chapter-library';
+import { createImportEntries, removeTaggedEntries, type CreatedEntries } from './chapter-library';
 import {
-  analyse, buildContext, categoryOfSeries, categoryPatternIds, findBatch, readUploadSheets, recordBatch, removeBatch, toQuestionInput,
+  analyse, beginImport, buildContext, importsInFlight, categoryOfSeries, categoryPatternIds, findBatch, listBatches, pendingImports, readUploadSheets, toQuestionInput, updateImport,
   type ImportAnalysis, type ImportRow, type RowIssue,
 } from './question-import';
 
 export const IMPORT_TEST_TYPES = ['FULL_MOCK', 'SUBJECT', 'CHAPTER', 'CUSTOM'] as const;
-export type FaultPoint = 'after-library' | 'after-questions' | 'after-paper' | 'after-batch';
+export type FaultPoint = 'after-journal' | 'after-library' | 'after-questions' | 'after-paper';
 
 /** The series an import belongs to, with its category, configuration (stream) and course links. */
 export function seriesContext(seriesId: number) {
@@ -87,7 +91,13 @@ export type CommitResult =
 const fail = (status: number, error: string, extra: Record<string, unknown> = {}): CommitResult => ({ ok: false, status, error, extra });
 class StepError extends Error { constructor(message: string, public status = 400, public errors: RowIssue[] = []) { super(message); } }
 
-export async function commitImport(input: CommitInput, actor: string, opts: { failAt?: FaultPoint } = {}): Promise<CommitResult> {
+/**
+ * Test hooks (module API only, never reachable over HTTP): failAt throws at a step (application
+ * exception); crashAt ends the process abruptly at a step, as a power cut or kill would.
+ */
+export async function commitImport(input: CommitInput, actor: string, opts: { failAt?: FaultPoint; crashAt?: FaultPoint } = {}): Promise<CommitResult> {
+  // An unfinished import from a crashed / restarted process is rolled back before a new one starts.
+  await recoverInterruptedImports('recovery before import');
   const seriesId = Number(input.seriesId) || 0;
   const target = String(input.target || 'new-test');
   if (!['new-test', 'existing-test', 'bank'].includes(target)) return fail(400, 'Choose where the questions go.');
@@ -104,7 +114,10 @@ export async function commitImport(input: CommitInput, actor: string, opts: { fa
   if (prior) return fail(409, `This file was already imported into this series on ${prior.createdAt.slice(0, 10)} (${prior.questionIds.length} questions). Nothing was imported again.`);
   if (an.errors.length) return fail(400, `The file has ${an.errors.length} error(s); nothing was imported.`, { errors: an.errors.slice(0, 200) });
   if (!an.rows.length) return fail(400, 'The file has no valid question rows.');
-  if ((an.newChapters.length || an.newTopics.length) && !input.canCreateLibrary) return fail(403, `The file adds ${an.newChapters.length} chapter(s) and ${an.newTopics.length} topic(s) to the Chapter Library, which your role cannot create. Ask an academic manager, or use existing chapters.`);
+  if ((an.newChapters.length || an.newTopics.length) && !input.canCreateLibrary) {
+    const names = [...an.newChapters.map((c) => `chapter "${c.subjectName} › ${c.name}"`), ...an.newTopics.map((t) => `topic "${t.chapterName} › ${t.name}"`)];
+    return fail(403, `This file needs ${names.length} new Chapter Library entr${names.length === 1 ? 'y' : 'ies'} (${names.slice(0, 5).join(', ')}${names.length > 5 ? ', …' : ''}). Creating them requires the Chapters and Topics "create" permission, which your admin role does not have. Nothing was imported. Ask a Super Admin or Academic Manager to add them in the Chapter Library first, or change those rows to existing chapters / topics (or leave the chapter empty for a subject-level question).`, { code: 'LIBRARY_PERMISSION_REQUIRED', requiredPermissions: ['CHAPTERS:create', 'TOPICS:create'], newChapters: an.newChapters.map((c) => c.name), newTopics: an.newTopics.map((t) => t.name) });
+  }
   const patternId = an.configuration.patternId;
   const pat = patternId ? getPattern(patternId) : null;
   if (patternId && !categoryPatternIds(cat).includes(patternId)) return fail(400, 'The series uses an exam configuration of another exam.');
@@ -137,19 +150,37 @@ export async function commitImport(input: CommitInput, actor: string, opts: { fa
     } else if (bonusRows.length) return fail(400, 'Bonus questions can only be imported into a full mock.');
   }
 
-  // ---- write, undoing every completed step if a later one fails
-  const undo: Array<{ what: string; run: () => Promise<void> }> = [];
-  const fault = (p: FaultPoint) => { if (opts.failAt === p) throw new StepError(`Injected failure (${p}).`, 500); };
+  // ---- write (journal first), rolled back by import id if anything fails before the commit point
+  const importId = crypto.randomUUID();
+  const fault = (p: FaultPoint) => {
+    if (opts.crashAt === p) { console.error(`[commitImport] simulated crash (${p})`); process.exit(137); }
+    if (opts.failAt === p) throw new StepError(`Injected failure (${p}).`, 500);
+  };
   const where = (i: number) => { const r = an.rows[i - 1]; return r ? { sheet: r.sheet, row: r.row } : { row: 0 }; };
+  const startedAt = new Date().toISOString();
+  importsInFlight().add(importId);
   try {
+    return await writeImport();
+  } finally {
+    importsInFlight().delete(importId);
+  }
+  async function writeImport(): Promise<CommitResult> {
+  try {
+    await beginImport({
+      importId, batchId: an.batchId, categoryKey: cat.key, patternId: patternId ?? null, seriesId, testId: target === 'existing-test' ? Number(existing.id) : null,
+      target, fileName: input.fileName, questionIds: [], createdChapterIds: [], createdTopicIds: [], rows: an.rows.length,
+      status: 'PENDING', note: null, createdAt: startedAt, createdBy: actor,
+    });
+  } catch (e: any) { return fail(409, e?.message || 'The import could not be started.'); }
+  try {
+    fault('after-journal');
     // 1. Chapter Library entries
     let created: CreatedEntries = { chapterIds: {}, topicIds: {}, createdChapterIds: [], createdTopicIds: [] };
     if (an.newChapters.length || an.newTopics.length) {
       created = await createImportEntries({
         chapters: an.newChapters.map((c) => ({ ref: c.ref, examKey: cat.key, subjectId: c.subjectId, name: c.name })),
         topics: an.newTopics.map((t) => ({ ref: t.ref, chapterId: t.chapterId, chapterRef: t.chapterRef, name: t.name })),
-      }, actor);
-      undo.push({ what: 'Chapter Library entries', run: () => removeImportEntries(created) });
+      }, actor, importId);
     }
     fault('after-library');
 
@@ -157,14 +188,13 @@ export async function commitImport(input: CommitInput, actor: string, opts: { fa
     const inputs = an.rows.map((r) => toQuestionInput(r, seriesId, series.examId ? Number(series.examId) : null, {
       chapterId: r.chapterId ?? (r.chapterRef ? created.chapterIds[r.chapterRef] ?? null : null),
       topicId: r.topicId ?? (r.topicRef ? created.topicIds[r.topicRef] ?? null : null),
-    }));
+    }, importId));
     if (inputs.some((x, i) => (an.rows[i].chapterRef && !x.chapterId) || (an.rows[i].topicRef && !x.topicId))) throw new StepError('A new chapter or topic could not be created.', 500);
     const dry = await bulkCreateQuestionsInSeries(inputs, actor, { dryRun: true });
     if (!dry.success) throw new StepError('The questions did not pass the question bank checks; nothing was imported.', 400, dry.errors.slice(0, 200).map((x) => ({ ...where(x.row), message: x.error })));
     const res = await bulkCreateQuestionsInSeries(inputs, actor);
     if (!res.success || !res.written) throw new StepError('The questions could not be written; nothing was imported.', 400, res.errors.slice(0, 200).map((x) => ({ ...where(x.row), message: x.error })));
     const ids = res.created.map((q) => Number(q.id));
-    undo.push({ what: 'questions', run: async () => { const r = await removeCreatedQuestions(ids, actor); if (!r.success) throw new Error(r.error); } });
     fault('after-questions');
     const idsBy = new Map<string, number[]>();
     an.rows.forEach((r, i) => idsBy.set(keyOf(r), [...(idsBy.get(keyOf(r)) || []), ids[i]]));
@@ -184,16 +214,12 @@ export async function commitImport(input: CommitInput, actor: string, opts: { fa
           p.bonus = { enabled: false };
           if (pat) { p.defaultMarkingSchemeId = pat.defaultMarkingSchemeId; p.sections = used.map((s) => ({ key: s.key, name: s.name, subjectId: s.subjectId, durationMinutes: null, markingSchemeId: s.markingSchemeId })); }
         }
-        const cr = await createPaper(p, actor);
+        const cr = await createPaper(p, actor, { importId });
         if (!cr.ok) throw new StepError(`The draft test could not be created: ${cr.error}`, cr.status);
         paper = cr.value;
-        const newId = Number(paper.id);
-        undo.push({ what: 'draft test', run: async () => { const r = await deletePaper(newId, 0); if (!r.ok) throw new Error(r.error); } });
       }
       testId = Number(paper.id);
-      const before = getPaper(testId)!;
-      let version = Number(before.version);
-      if (target === 'existing-test') undo.push({ what: 'existing test', run: async () => { const r = await restorePaperRecord(before, version); if (!r.ok) throw new Error(r.error); } });
+      let version = Number(getPaper(testId)!.version);
       for (const [k, qids] of idsBy) {
         const sec = placeFor(paper.sections, k, grouped.get(k)?.[0]?.subjectId ?? null);
         if (!sec) throw new StepError(`The test has no place for "${k}" questions.`, 400);
@@ -205,20 +231,75 @@ export async function commitImport(input: CommitInput, actor: string, opts: { fa
     }
     fault('after-paper');
 
-    // 4. batch record (also refuses a concurrent second import of the same file)
-    await recordBatch({
-      batchId: an.batchId, categoryKey: cat.key, patternId: patternId ?? null, seriesId, testId, fileName: input.fileName, questionIds: ids,
-      createdChapterIds: created.createdChapterIds, createdTopicIds: created.createdTopicIds, rows: an.rows.length,
-      status: 'COMMITTED', note: null, createdAt: new Date().toISOString(), createdBy: actor,
-    });
-    undo.push({ what: 'import record', run: () => removeBatch(an.batchId, seriesId) });
-    fault('after-batch');
+    // 4. commit point
+    await updateImport(importId, { status: 'COMMITTED', testId, questionIds: ids, createdChapterIds: created.createdChapterIds, createdTopicIds: created.createdTopicIds, committedAt: new Date().toISOString() }, 'PENDING');
     return { ok: true, data: { batchId: an.batchId, created: ids.length, testId, createdChapters: created.createdChapterIds.length, createdTopics: created.createdTopicIds.length, fullMockReady: an.fullMockReady, bySection: an.bySection, liveTests: live.map((t) => ({ id: t.id, title: t.title })) } };
   } catch (err: any) {
-    const undoErrors: string[] = [];
-    for (const u of undo.reverse()) { try { await u.run(); } catch (e: any) { undoErrors.push(`${u.what}: ${e?.message || 'failed'}`); } }
     const se = err instanceof StepError ? err : new StepError(err?.message || 'The import failed.', 500);
-    if (undoErrors.length) console.error('[commitImport] rollback incomplete', undoErrors);
-    return fail(se.status, undoErrors.length ? `${se.message} The undo was incomplete (${undoErrors.join('; ')}); check the import history.` : `${se.message}${/nothing was imported/i.test(se.message) ? '' : ' Nothing was imported.'}`, { errors: se.errors, rolledBack: true, undoErrors });
+    const rb = await rollbackImport(importId, actor, se.message);
+    if (!rb.ok) console.error('[commitImport] rollback incomplete', importId, rb.errors);
+    return fail(se.status, !rb.ok ? `${se.message} The undo was incomplete (${rb.errors.join('; ')}); the import is marked ROLLBACK_FAILED in the import history.` : `${se.message}${/nothing was imported/i.test(se.message) ? '' : ' Nothing was imported.'}`, { errors: se.errors, rolledBack: rb.ok, undoErrors: rb.errors, importId });
   }
+  }
+}
+
+/**
+ * Remove everything an unfinished import wrote, found by its import id (and the journal), then mark
+ * its journal record ROLLED_BACK. Idempotent and safe to repeat after an interruption. Never touches a
+ * COMMITTED import, and never removes a question that a published / non-draft test holds (that is
+ * reported as ROLLBACK_FAILED for an administrator instead).
+ */
+export async function rollbackImport(importId: string, actor: string, reason: string): Promise<{ ok: boolean; errors: string[]; removedQuestions: number; removedChapters: number; removedTopics: number; removedTests: number[] }> {
+  const errors: string[] = [];
+  const rec = listBatches().find((b) => b.importId === importId) || null;
+  if (rec && rec.status !== 'PENDING' && rec.status !== 'ROLLBACK_FAILED') return { ok: rec.status === 'ROLLED_BACK', errors: rec.status === 'ROLLED_BACK' ? [] : [`Import ${importId} is ${rec.status}; it is never rolled back.`], removedQuestions: 0, removedChapters: 0, removedTopics: 0, removedTests: [] };
+  const qIds = new Set<number>([...readQuestionsFromDb().filter((q) => q.importId === importId).map((q) => Number(q.id)), ...((rec?.questionIds || []).map(Number))]);
+  const removedTests: number[] = [];
+  // 1. tests: the draft test this import created is deleted; its questions leave every other draft test
+  for (const p of readPapers().filter((x) => x.importId === importId)) {
+    if (p.status !== 'Draft' || p.published) { errors.push(`test #${p.id} is ${p.status}; it was not deleted`); continue; }
+    const r = await deletePaper(Number(p.id), 0);
+    if (r.ok) removedTests.push(Number(p.id)); else errors.push(`test #${p.id}: ${r.error}`);
+  }
+  let blocked: Array<{ id: number; status: string }> = [];
+  if (qIds.size) {
+    const s = await stripQuestionsFromDraftPapers(qIds, actor);
+    blocked = s.blocked;
+    for (const b of blocked) errors.push(`test #${b.id} (${b.status}) holds questions of this import; they were kept`);
+  }
+  // 2. questions (also unlinked from every series list; migrated tests follow the series list)
+  let removedQuestions = 0;
+  if (qIds.size && !blocked.length) {
+    const present = new Set(readQuestionsFromDb().map((q) => Number(q.id)));
+    const ids = [...qIds].filter((id) => present.has(id));
+    const r = await removeCreatedQuestions(ids, actor);
+    if (r.success) removedQuestions = ids.length; else errors.push(`questions: ${r.error}`);
+  }
+  // 3. Chapter Library entries the import created and nothing uses
+  let removedChapters = 0, removedTopics = 0;
+  if (!errors.length) {
+    const r = await removeTaggedEntries(importId);
+    removedChapters = r.removedChapters.length; removedTopics = r.removedTopics.length;
+    for (const k of r.kept) errors.push(`${k} kept`);
+  }
+  // 4. journal: the record stays as the audit trail
+  const ok = errors.length === 0;
+  if (rec) await updateImport(importId, { status: ok ? 'ROLLED_BACK' : 'ROLLBACK_FAILED', rolledBackAt: new Date().toISOString(), rollbackReason: reason.slice(0, 500), rollbackErrors: errors, questionIds: [], testId: rec.target === 'existing-test' ? rec.testId : null });
+  return { ok, errors, removedQuestions, removedChapters, removedTopics, removedTests };
+}
+
+/**
+ * Roll back every PENDING import. Called inside the import lock (before each commit, when the
+ * history is read) and once at server start, so no PENDING record found here can still be running in
+ * this instance. Returns what was recovered.
+ */
+export async function recoverInterruptedImports(reason = 'recovery'): Promise<Array<{ importId: string; ok: boolean; errors: string[] }>> {
+  const out: Array<{ importId: string; ok: boolean; errors: string[] }> = [];
+  for (const b of pendingImports()) {
+    if (!b.importId || importsInFlight().has(b.importId)) continue;
+    const r = await rollbackImport(b.importId, 'import-recovery', `${reason}: the import (started ${b.createdAt}) did not reach its commit point`);
+    out.push({ importId: b.importId, ok: r.ok, errors: r.errors });
+    console.warn(`[import-recovery] ${b.importId} (series ${b.seriesId}, ${b.fileName}): ${r.ok ? `rolled back (${r.removedQuestions} questions, ${r.removedChapters} chapters, ${r.removedTopics} topics, tests ${r.removedTests.join(',') || '-'})` : `INCOMPLETE: ${r.errors.join('; ')}`}`);
+  }
+  return out;
 }

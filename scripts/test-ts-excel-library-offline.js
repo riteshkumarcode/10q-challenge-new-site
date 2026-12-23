@@ -77,8 +77,41 @@ async function commit(sid, rows, o = {}, opts = {}) {
   const res = await COM.commitImport({ seriesId: sid, batchId: an.batchId, fileName: `f${++fileNo}.csv`, buf, target: 'bank', canCreateLibrary: true, ...o }, 'tester', opts);
   return { an, res };
 }
-const STORES = ['questions.json', 'chapters.json', 'topics.json', 'test-papers.json', 'ts-question-imports.json'];
+// Data stores an import writes. The import journal (ts-question-imports.json) is checked separately: a
+// failed import leaves exactly one ROLLED_BACK record as its audit trail.
+const STORES = ['questions.json', 'chapters.json', 'topics.json', 'test-papers.json'];
+const journal = () => r('ts-question-imports.json');
+const sameData = (before, after, label) => {
+  for (const k of Object.keys(before)) {
+    if (k === 'test-papers.json') {
+      // Content must be identical; version counters / timestamps of a test whose list was changed and
+      // put back (mirrored migrated test, existing draft) may advance, which is harmless.
+      const strip = (x) => JSON.parse(x).map(({ updatedAt, updatedBy, version, ...p }) => p);
+      assert.deepStrictEqual(strip(after[k]), strip(before[k]), `${label}: ${k}`);
+    } else assert.strictEqual(after[k], before[k], `${label}: ${k} changed`);
+  }
+};
+const { spawnSync } = require('child_process');
+// Runs one import in a SEPARATE node process that is killed abruptly (process.exit, no cleanup) at the
+// given step — a real process termination, as a crash, kill or power cut would be.
+function crashedImport(sid, rows, o, crashAt) {
+  const child = path.join(ROOT, 'crash-child.js');
+  fs.writeFileSync(child, `
+    process.env.DATA_STORE_DIR = ${JSON.stringify(ROOT)}; process.env.NODE_ENV = 'test';
+    require(${JSON.stringify(path.join(__dirname, 'lib', 'ts-require'))});
+    const COM = require(${JSON.stringify(path.join(__dirname, '..', 'frontend', 'lib', 'testseries', 'import-commit.ts'))});
+    const IMP = require(${JSON.stringify(path.join(__dirname, '..', 'frontend', 'lib', 'testseries', 'question-import.ts'))});
+    const a = JSON.parse(process.env.XLIB_ARGS); const buf = Buffer.from(a.csv, 'base64');
+    const an = IMP.analyse(IMP.readUploadSheets('f.csv', buf), COM.seriesContext(a.sid).ctx);
+    COM.commitImport({ seriesId: a.sid, batchId: an.batchId, fileName: 'crash.csv', buf, target: 'bank', canCreateLibrary: true, ...a.o }, 'crash-tester', { crashAt: a.crashAt })
+      .then((res) => { console.log('NO-CRASH ' + JSON.stringify(res).slice(0, 300)); process.exit(0); });
+  `);
+  const out = spawnSync(process.execPath, [child], { env: { ...process.env, XLIB_ARGS: JSON.stringify({ sid, csv: csv(rows).toString('base64'), o, crashAt }) }, encoding: 'utf8', timeout: 120000 });
+  return out;
+}
 const snap = () => Object.fromEntries([...STORES.map((f) => [f, JSON.stringify(r(f))]), ['series', JSON.stringify(r('test-series.json').map((s) => [s.id, s.questionIds]))]]);
+const TSDB = () => require('../frontend/lib/db/test-series.ts');
+const QS = () => require('../frontend/lib/db/question-series.ts');
 
 (async () => {
   // ================================================================== L. Chapter Library
@@ -237,51 +270,153 @@ const snap = () => Object.fromEntries([...STORES.map((f) => [f, JSON.stringify(r
     assert.strictEqual(lib.seriesCount, 2); assert.strictEqual(lib.questionCount, 3);
     assert.strictEqual((await LIB.deleteLibraryChapter(lib.id)).ok, false, 'a chapter used by questions cannot be deleted');
   });
-  await t('C4 all or nothing: an injected failure after each step leaves every store exactly as before (new test, existing test and bank targets)', async () => {
+  await t('C4 all or nothing on an application exception: a failure after each step (journal, library, questions, test) leaves every data store as before and one ROLLED_BACK journal record; bank, new-test and existing-test targets', async () => {
     const draft = ok(await P.createPaper({ seriesId: 1, title: 'Draft practice', testType: 'CUSTOM', durationMinutes: 30, patternId: null, sections: [{ key: 'S1', name: 'Physics practice', subjectId: 1, questionCount: 10, questionTypes: ['objective'] }] }, 'tester'));
     const rows = [mcq('BITSAT', 'Physics', 'Electrostatics', 'c4 a', { topic: 'Charges' }), mcq('BITSAT', 'Physics', '', 'c4 b')];
     for (const [target, extra] of [['bank', {}], ['new-test', { testType: 'SUBJECT', testTitle: 'Atomic test', durationMinutes: 30 }], ['existing-test', { testId: draft.id }]]) {
-      for (const failAt of ['after-library', 'after-questions', 'after-paper', 'after-batch']) {
-        const before = snap();
+      for (const failAt of ['after-journal', 'after-library', 'after-questions', 'after-paper']) {
+        const before = snap(), j0 = journal().length;
         const { res } = await commit(1, rows, { target, ...extra }, { failAt });
-        assert.strictEqual(res.ok, false, `${target}/${failAt} must fail`);
-        assert.ok(res.extra && res.extra.rolledBack, `${target}/${failAt}: rolledBack flag ${JSON.stringify(res)}`);
-        assert.ok(!(res.extra.undoErrors || []).length, `${target}/${failAt}: undo errors ${JSON.stringify(res.extra.undoErrors)}`);
-        const after = snap();
-        for (const k of Object.keys(before)) {
-          if (k === 'test-papers.json') {
-            // Content must be identical; the version counter / timestamp of a mirrored migrated test may
-            // advance (its series list was changed and then put back), which is harmless.
-            const strip = (s) => JSON.parse(s).map(({ updatedAt, updatedBy, version, ...p }) => p);
-            assert.deepStrictEqual(strip(after[k]), strip(before[k]), `${target}/${failAt}: ${k}`);
-          } else assert.strictEqual(after[k], before[k], `${target}/${failAt}: ${k} changed`);
-        }
+        const label = `${target}/${failAt}`;
+        assert.strictEqual(res.ok, false, `${label} must fail`);
+        assert.ok(res.extra && res.extra.rolledBack, `${label}: rolledBack flag ${JSON.stringify(res)}`);
+        assert.ok(!(res.extra.undoErrors || []).length, `${label}: undo errors ${JSON.stringify(res.extra.undoErrors)}`);
+        sameData(before, snap(), label);
+        const j = journal(); assert.strictEqual(j.length, j0 + 1); assert.strictEqual(j[j.length - 1].status, 'ROLLED_BACK'); assert.match(j[j.length - 1].rollbackReason, /Injected failure/);
+        assert.ok(!r('questions.json').some((q) => q.importId === res.extra.importId), `${label}: no tagged question left`);
       }
     }
     const { res } = await commit(1, rows, { target: 'existing-test', testId: draft.id });
     assert.ok(res.ok, JSON.stringify(res));
     assert.strictEqual(P.getPaper(draft.id).sections[0].questionIds.length, 2);
+    assert.strictEqual(journal().filter((b) => b.batchId === res.data.batchId && b.status === 'COMMITTED').length, 1, 'retry after rollbacks commits once');
   });
-  await t('C5 permission: an administrator who may not create chapters/topics cannot import a file that needs new ones (403, nothing written)', async () => {
+  await t('C4b process termination: an import killed abruptly at each step leaves a PENDING journal + partial data; recovery restores every store, marks ROLLED_BACK, and is idempotent; the next import recovers automatically', async () => {
+    const rows = [mcq('BITSAT', 'Physics', 'Crash Chapter', 'c4b a', { topic: 'Crash topic' }), mcq('BITSAT', 'Physics', '', 'c4b b')];
+    for (const [crashAt, o] of [['after-journal', {}], ['after-library', {}], ['after-questions', {}], ['after-paper', { target: 'new-test', testType: 'SUBJECT', testTitle: 'Crash test', durationMinutes: 30 }]]) {
+      const before = snap(), j0 = journal().length;
+      const out = crashedImport(1, rows, o, crashAt);
+      assert.strictEqual(out.status, 137, `${crashAt}: child must be killed (status ${out.status}) ${out.stdout} ${out.stderr}`);
+      const pending = journal().filter((b) => b.status === 'PENDING');
+      assert.strictEqual(pending.length, 1, `${crashAt}: one PENDING record`);
+      const id = pending[0].importId;
+      if (crashAt === 'after-library') assert.ok(r('chapters.json').some((c) => c.importId === id), 'partial: tagged chapter exists');
+      if (crashAt === 'after-questions') { const q = r('questions.json').filter((x) => x.importId === id); assert.strictEqual(q.length, 2, 'partial: questions exist'); assert.ok(r('test-series.json').find((x) => x.id === 1).questionIds.includes(q[0].id), 'partial: linked to the series'); }
+      if (crashAt === 'after-paper') assert.ok(r('test-papers.json').some((p) => p.importId === id), 'partial: draft test exists');
+      const rec = await COM.recoverInterruptedImports('test');
+      assert.deepStrictEqual(rec.map((x) => [x.importId, x.ok]), [[id, true]], JSON.stringify(rec));
+      sameData(before, snap(), `crash ${crashAt}`);
+      const j = journal(); assert.strictEqual(j.length, j0 + 1); assert.strictEqual(j.find((b) => b.importId === id).status, 'ROLLED_BACK');
+      assert.deepStrictEqual(await COM.recoverInterruptedImports('again'), [], 'second recovery: nothing to do');
+      assert.ok((await COM.rollbackImport(id, 't', 'again')).ok, 'rollback of a rolled-back import is a no-op');
+    }
+    // crash, then simply import again: the new import recovers the old one first and then commits
     const before = snap();
-    const { res } = await commit(1, [mcq('BITSAT', 'Physics', 'Brand New Chapter', 'c5')], { canCreateLibrary: false });
-    assert.strictEqual(res.ok, false); assert.strictEqual(res.status, 403);
-    assert.deepStrictEqual(snap(), before);
-    const { res: ok2 } = await commit(1, [mcq('BITSAT', 'Physics', 'Physics Basics', 'c5 existing only')], { canCreateLibrary: false });
-    assert.ok(ok2.ok, 'existing chapters need no create permission');
+    const out = crashedImport(1, rows, {}, 'after-questions'); assert.strictEqual(out.status, 137);
+    const { res } = await commit(1, rows);
+    assert.ok(res.ok, JSON.stringify(res));
+    assert.strictEqual(journal().filter((b) => b.status === 'PENDING').length, 0);
+    assert.strictEqual(r('questions.json').length, JSON.parse(before['questions.json']).length + 2, 'exactly one copy of the questions');
   });
-  await t('C6 published migrated test: import needs explicit confirmation; then the questions appear in it for new attempts', async () => {
+  await t('C4c interrupted rollback: recovery that was itself cut off half-way completes on the next run; a committed import is never rolled back', async () => {
+    const rows = [mcq('BITSAT', 'Physics', 'Half Chapter', 'c4c a'), mcq('BITSAT', 'Physics', '', 'c4c b')];
+    const before = snap();
+    assert.strictEqual(crashedImport(1, rows, { target: 'new-test', testType: 'SUBJECT', testTitle: 'Half test', durationMinutes: 30 }, 'after-paper').status, 137);
+    const id = journal().find((b) => b.status === 'PENDING').importId;
+    // first half of a rollback only: the draft test is gone, questions and chapter still there
+    const pid = r('test-papers.json').find((p) => p.importId === id).id;
+    ok(await P.deletePaper(pid, 0));
+    assert.ok(r('questions.json').some((q) => q.importId === id));
+    const rec = await COM.recoverInterruptedImports('test');
+    assert.ok(rec.length === 1 && rec[0].ok, JSON.stringify(rec));
+    sameData(before, snap(), 'interrupted rollback');
+    const committed = journal().find((b) => b.status === 'COMMITTED' && b.importId);
+    const rb = await COM.rollbackImport(committed.importId, 't', 'must not');
+    assert.strictEqual(rb.ok, false); assert.strictEqual(journal().find((b) => b.importId === committed.importId).status, 'COMMITTED');
+    assert.ok(committed.questionIds.every((qid) => r('questions.json').some((q) => q.id === qid)), 'committed questions untouched');
+  });
+  await t('C5 restricted role: Chapter/Topic create permission missing → 403 LIBRARY_PERMISSION_REQUIRED naming the permission and the entries; nothing written; existing chapters still import', async () => {
+    const before = snap(), j0 = journal().length;
+    const { res } = await commit(1, [mcq('BITSAT', 'Physics', 'Brand New Chapter', 'c5'), mcq('BITSAT', 'Physics', 'Physics Basics', 'c5 b', { topic: 'Brand new topic' })], { canCreateLibrary: false });
+    assert.strictEqual(res.ok, false); assert.strictEqual(res.status, 403);
+    assert.strictEqual(res.extra.code, 'LIBRARY_PERMISSION_REQUIRED');
+    assert.deepStrictEqual(res.extra.requiredPermissions, ['CHAPTERS:create', 'TOPICS:create']);
+    assert.match(res.error, /Brand New Chapter/); assert.match(res.error, /Brand new topic/); assert.match(res.error, /"create" permission/); assert.match(res.error, /Nothing was imported/);
+    assert.deepStrictEqual(snap(), before); assert.strictEqual(journal().length, j0, 'refused before the journal: no record');
+    const { res: ok2 } = await commit(1, [mcq('BITSAT', 'Physics', 'physics basics', 'c5 existing only', { topic: 'units' })], { canCreateLibrary: false });
+    assert.ok(ok2.ok, 'existing chapters / topics need no create permission');
+  });
+  await t('C6 published migrated test: confirmation required; questions reach the live test for NEW attempts only; in-progress and completed attempts (with or without their own snapshot) and the question records they use are unchanged', async () => {
     const live = COM.mirroringTests(5).filter((x) => x.status === 'Published');
     assert.strictEqual(live.length, 1);
+    const snapQ = { id: 1, questionType: 'objective', subjectId: 1, chapterId: 10, questionContent: '<p>Legacy question</p>', optionA: 'a', optionB: 'b', optionC: 'c', optionD: 'd', correctOption: 'A' };
+    w('test-attempts.json', [
+      { id: 'legacy-no-snapshot', paperId: 5, seriesId: 5, studentId: 901, status: 'IN_PROGRESS', paperVersion: 1, responses: { 1: { selectedOption: 'A' } }, startedAt: T, createdAt: T, updatedAt: T },
+      { id: 'legacy-snapshot', paperId: 5, seriesId: 5, studentId: 902, status: 'IN_PROGRESS', paperVersion: 1, questionSnapshots: { 1: snapQ }, responses: {}, startedAt: T, createdAt: T, updatedAt: T },
+      { id: 'legacy-done', paperId: 5, seriesId: 5, studentId: 903, status: 'COMPLETED', paperVersion: 1, questionSnapshots: { 1: snapQ }, responses: { 1: { selectedOption: 'A' } }, score: 3, result: { finalScore: 3, maximumMarks: 3 }, startedAt: T, createdAt: T, updatedAt: T },
+    ]);
+    const attempts0 = fs.readFileSync(path.join(DATA, 'test-attempts.json'), 'utf8');
+    const q1 = JSON.stringify(r('questions.json').find((q) => q.id === 1));
     const before = snap();
     const { res } = await commit(5, [mcq('BITSAT', 'Physics', 'Physics Basics', 'c6 live')]);
     assert.strictEqual(res.status, 409); assert.strictEqual(res.extra.code, 'CONFIRM_LIVE_TEST');
     assert.deepStrictEqual(snap(), before);
+    // failure / crash after the questions reached the mirrored live test: rolled back completely, live test as before
+    const beforeLive = snap(), liveQ0 = JSON.stringify(P.getPaper(live[0].id).sections.map((x) => x.questionIds));
+    const { res: f1 } = await commit(5, [mcq('BITSAT', 'Physics', 'Physics Basics', 'c6 fail')], { confirmLiveTest: true }, { failAt: 'after-questions' });
+    assert.strictEqual(f1.ok, false); assert.ok(f1.extra.rolledBack, JSON.stringify(f1.extra));
+    // The mirrored live test is re-synced from the restored series list: same question lists; its published
+    // snapshot (what new attempts start from) is regenerated with exactly the original questions.
+    const liveSame = (label) => {
+      const strip = (x) => JSON.parse(x).map(({ updatedAt, updatedBy, version, published, ...p }) => p);
+      const now = snap();
+      const { ['test-papers.json']: _b, ...restBefore } = beforeLive; sameData(restBefore, now, label);
+      assert.deepStrictEqual(strip(now['test-papers.json']), strip(beforeLive['test-papers.json']), `${label}: papers`);
+      const pub = P.getPaper(live[0].id).published;
+      if (pub) assert.deepStrictEqual(pub.sections.flatMap((x) => x.questionIds), JSON.parse(liveQ0).flat(), `${label}: published snapshot = original questions`);
+    };
+    liveSame('live failAt'); assert.strictEqual(JSON.stringify(P.getPaper(live[0].id).sections.map((x) => x.questionIds)), liveQ0);
+    assert.strictEqual(crashedImport(5, [mcq('BITSAT', 'Physics', 'Physics Basics', 'c6 crash')], { confirmLiveTest: true }, 'after-questions').status, 137);
+    const pend = journal().find((x) => x.status === 'PENDING');
+    assert.ok(r('questions.json').some((q) => q.importId === pend.importId && P.getPaper(live[0].id).sections[0].questionIds.includes(q.id)), 'crash left the question in the live test');
+    const rc = await COM.recoverInterruptedImports('test');
+    assert.ok(rc.length === 1 && rc[0].ok, JSON.stringify(rc));
+    liveSame('live crash'); assert.strictEqual(JSON.stringify(P.getPaper(live[0].id).sections.map((x) => x.questionIds)), liveQ0, 'live test list restored');
+    assert.strictEqual(fs.readFileSync(path.join(DATA, 'test-attempts.json'), 'utf8'), attempts0, 'attempts untouched by the failed imports');
     const { res: yes } = await commit(5, [mcq('BITSAT', 'Physics', 'Physics Basics', 'c6 live')], { confirmLiveTest: true });
     assert.ok(yes.ok, JSON.stringify(yes));
     const paper = P.getPaper(live[0].id);
-    assert.strictEqual(paper.sections[0].questionIds.length, 2);
-    assert.strictEqual(paper.published.questions ? paper.published.questions.length : paper.published.sections[0].questionIds.length, 2);
+    assert.strictEqual(paper.sections[0].questionIds.length, 2, 'live test lists the new question');
+    assert.strictEqual(paper.published.questions ? paper.published.questions.length : paper.published.sections[0].questionIds.length, 2, 'new published snapshot (new attempts)');
+    assert.strictEqual(fs.readFileSync(path.join(DATA, 'test-attempts.json'), 'utf8'), attempts0, 'attempt records byte-identical');
+    assert.strictEqual(JSON.stringify(r('questions.json').find((q) => q.id === 1)), q1, 'existing question record unchanged');
+    const s5 = r('test-series.json').find((x) => x.id === 5);
+    assert.ok(s5.version >= 2, 'series version advanced');
+    const v1 = TSDB().getTestPaperVersion(5, 1);
+    assert.deepStrictEqual(v1.questionIds, [1], 'an attempt without its own snapshot still resolves to the original question list');
+    assert.ok(v1.questionSnapshots && v1.questionSnapshots['1'], 'the original version keeps frozen question snapshots');
+  });
+  await t('C6b duplicate rule is the same everywhere (once per test series): manual create, manual edit, bulk import and Excel import; the same question in another series is allowed', async () => {
+    const base = { questionType: 'objective', subjectId: 2, chapterId: null, questionContent: '<p>Dup rule question</p>', optionA: 'w', optionB: 'x', optionC: 'y', optionD: 'z', correctOption: 'A', difficulty: 'Medium', isActive: true };
+    const m1 = await QS().createQuestionInSeries({ ...base, testSeriesId: 1 }, 'tester');
+    assert.ok(m1.success, JSON.stringify(m1));
+    const m2 = await QS().createQuestionInSeries({ ...base, testSeriesId: 1, questionContent: '<p>  DUP rule   question </p>', difficulty: 'High' }, 'tester');
+    assert.strictEqual(m2.success, false); assert.match(m2.error, new RegExp(`already exists in this test series as question #${m1.question.id}`));
+    const m3 = await QS().createQuestionInSeries({ ...base, testSeriesId: 2 }, 'tester');
+    assert.ok(m3.success, 'same question in another series is allowed');
+    const other = await QS().createQuestionInSeries({ ...base, testSeriesId: 1, questionContent: '<p>Another one</p>' }, 'tester');
+    assert.ok(other.success);
+    const e1 = await QS().updateQuestionWithSeries(other.question.id, { questionContent: '<p>dup rule question</p>' }, 'tester');
+    assert.strictEqual(e1.success, false, 'edit into a duplicate refused'); assert.match(e1.error, /already exists in this test series/);
+    const e2 = await QS().updateQuestionWithSeries(m1.question.id, { difficulty: 'High' }, 'tester');
+    assert.ok(e2.success, 'editing other fields of a question is fine');
+    const b1 = await QS().bulkCreateQuestionsInSeries([{ ...base, testSeriesId: 1 }], 'tester', { dryRun: true });
+    assert.strictEqual(b1.success, false); assert.match(b1.errors[0].error, /same test series/);
+    const b2 = await QS().bulkCreateQuestionsInSeries([{ ...base, testSeriesId: 4 }], 'tester', { dryRun: true });
+    assert.ok(b2.success, `bulk into another series allowed ${JSON.stringify(b2.errors)}`);
+    const a = analyse(1, csv([{ exam: 'BITSAT', subject: 'Chemistry', question: 'Dup rule question', question_type: 'MCQ', option_a: 'w', option_b: 'x', option_c: 'y', option_d: 'z', correct_answer: 'A' }]));
+    assert.ok(a.duplicates.some((d) => d.kind === 'IN_SERIES' && d.existingQuestionId === m1.question.id), JSON.stringify(a.duplicates));
+    assert.deepStrictEqual(analyse(2, csv([{ exam: 'BITSAT', subject: 'Chemistry', question: 'Dup rule question 2', question_type: 'MCQ', option_a: 'w', option_b: 'x', option_c: 'y', option_d: 'z', correct_answer: 'A' }])).duplicates, []);
   });
   await t('C7 archived series refuses imports', async () => {
     const all = r('test-series.json'); all.push(series(9, 'Archived', 'BITSAT', 9101, { status: 'Archived' })); w('test-series.json', all);

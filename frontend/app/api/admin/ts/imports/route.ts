@@ -3,7 +3,7 @@ import { MODULE, adminFor, audit, bad, readJson, serverError } from '@/lib/tests
 import { listCategories } from '@/lib/testseries/categories';
 import { getTestSeriesById } from '@/lib/db/test-series';
 import { hasPermission } from '@/lib/auth/permissions';
-import { commitImport, mirroringTests, seriesContext } from '@/lib/testseries/import-commit';
+import { commitImport, mirroringTests, recoverInterruptedImports, seriesContext } from '@/lib/testseries/import-commit';
 import {
   analyse, buildContext, buildTemplateCsv, buildTemplateXlsx, errorReportCsv, listBatches, MAX_FILE_BYTES, readUploadSheets,
   templateColumns, templateExamples, templateHelp, withImportLock, type ImportAnalysis,
@@ -56,6 +56,8 @@ export async function GET(req: NextRequest) {
       return new NextResponse(new Uint8Array(buf), { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="${base}.xlsx"`, 'Cache-Control': 'no-store' } });
     }
     const sid = Number(sp.get('seriesId')) || null;
+    // An import left unfinished by a crash / restart is rolled back before the history is shown.
+    await withImportLock(() => recoverInterruptedImports('recovery on import history'));
     const data = listBatches().filter((b) => !sid || Number(b.seriesId) === sid).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt))).slice(0, 200)
       .map((b) => ({ ...b, questionIds: undefined, questionCount: b.questionIds.length, createdChapters: (b.createdChapterIds || []).length, createdTopics: (b.createdTopicIds || []).length, createdChapterIds: undefined, createdTopicIds: undefined, seriesTitle: (getTestSeriesById(b.seriesId) as any)?.title || null }));
     return NextResponse.json({ success: true, data });
@@ -91,7 +93,9 @@ export async function POST(req: NextRequest) {
       if (!ctx) return bad('Exam not found.');
       let sheets;
       try { sheets = readUploadSheets(file.fileName, file.buf); } catch (e: any) { return bad(e?.message || 'The file could not be read.'); }
-      return NextResponse.json({ success: true, data: view(analyse(sheets, ctx), { liveTests: live }) });
+      const role = (a.user as any).adminRole ?? null;
+      const canCreateLibrary = hasPermission(role, 'CHAPTERS', 'create') && hasPermission(role, 'TOPICS', 'create');
+      return NextResponse.json({ success: true, data: view(analyse(sheets, ctx), { liveTests: live, canCreateLibrary }) });
     } catch (err) { return serverError('POST /api/admin/ts/imports (preview)', err); }
   }
 

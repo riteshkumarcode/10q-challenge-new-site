@@ -46,7 +46,8 @@ function ImportsInner() {
 
   const a = picked.analysis;
   const live = a?.liveTests || [];
-  const ready = !!a && !!picked.file && a.errors.length === 0 && a.validRows > 0 && !a.alreadyImported;
+  const ready = !!a && !!picked.file && a.errors.length === 0 && a.validRows > 0 && !a.alreadyImported
+    && !(a.canCreateLibrary === false && (a.newChapters.length > 0 || a.newTopics.length > 0));
   const canCommit = ready && !busy && (opt.target !== 'existing-test' || !!opt.testId) && (live.length === 0 || confirmLive);
   const commit = async () => {
     if (!a || !picked.file) return;
@@ -176,8 +177,8 @@ function ImportsInner() {
             <h2 className="px-4 pt-4 text-sm font-black text-[#172B4D]">Import history{series ? ` · ${series.title}` : ''}</h2>
             {history.loading && !history.data ? <Loading /> : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[760px] text-sm">
-                  <thead className="border-b border-slate-200 text-[11px] font-black uppercase tracking-wider text-slate-500"><tr><th className="px-3 py-2 text-left">When</th><th className="px-3 py-2 text-left">File</th><th className="px-3 py-2 text-left">Series</th><th className="px-3 py-2 text-right">Questions</th><th className="px-3 py-2 text-right">New chapters / topics</th><th className="px-3 py-2 text-left">Test</th><th className="px-3 py-2 text-left">By</th></tr></thead>
+                <table className="w-full min-w-[860px] text-sm">
+                  <thead className="border-b border-slate-200 text-[11px] font-black uppercase tracking-wider text-slate-500"><tr><th className="px-3 py-2 text-left">When</th><th className="px-3 py-2 text-left">File</th><th className="px-3 py-2 text-left">Series</th><th className="px-3 py-2 text-right">Questions</th><th className="px-3 py-2 text-right">New chapters / topics</th><th className="px-3 py-2 text-left">Test</th><th className="px-3 py-2 text-left">Status</th><th className="px-3 py-2 text-left">By</th></tr></thead>
                   <tbody className="divide-y divide-slate-100">
                     {(history.data || []).map((b: any) => (
                       <tr key={`${b.seriesId}-${b.batchId}`}>
@@ -187,10 +188,11 @@ function ImportsInner() {
                         <td className="px-3 py-2 text-right">{b.questionCount}</td>
                         <td className="px-3 py-2 text-right text-xs">{b.createdChapters || 0} / {b.createdTopics || 0}</td>
                         <td className="px-3 py-2 text-xs">{b.testId ? <Link className="font-bold text-[#1455C0] underline" href={`/admin/test-series/tests/${b.testId}`}>Test #{b.testId}</Link> : b.status === 'COMMITTED_TEST_NOT_UPDATED' ? <span className="text-amber-700">Bank only (test not updated)</span> : 'Bank only'}</td>
+                        <td className="px-3 py-2 text-xs">{b.status === 'ROLLED_BACK' ? <span className="text-slate-600" title={b.rollbackReason || ''}>Not imported (rolled back)</span> : b.status === 'ROLLBACK_FAILED' ? <span className="font-bold text-red-700" title={(b.rollbackErrors || []).join('; ')}>Rollback incomplete — check</span> : b.status === 'PENDING' ? <span className="text-amber-700">In progress</span> : 'Imported'}</td>
                         <td className="px-3 py-2 text-xs">{String(b.createdBy || '').replace(/\s*\(.*\)$/, '')}</td>
                       </tr>
                     ))}
-                    {(history.data || []).length === 0 && <tr><td colSpan={7} className="px-3 py-8 text-center text-slate-500">No imports yet.</td></tr>}
+                    {(history.data || []).length === 0 && <tr><td colSpan={8} className="px-3 py-8 text-center text-slate-500">No imports yet.</td></tr>}
                   </tbody>
                 </table>
               </div>

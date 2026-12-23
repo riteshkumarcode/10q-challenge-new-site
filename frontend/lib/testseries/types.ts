@@ -166,6 +166,8 @@ export interface PaperSnapshot {
 export interface TestPaper {
   id: number;
   seriesId: number;
+  /** Excel import that created this draft test (crash recovery). */
+  importId?: string;
   title: string;
   testType: TestType;
   patternId: number | null;

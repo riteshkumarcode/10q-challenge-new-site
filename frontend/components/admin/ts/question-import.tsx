@@ -32,6 +32,8 @@ export interface Analysis {
   fullMockReady: boolean;
   alreadyImported: { createdAt: string; questionIds?: number[]; questionCount?: number } | null;
   liveTests?: Array<{ id: number; title: string; status: string }>;
+  /** False when the administrator's role cannot create Chapter Library entries. */
+  canCreateLibrary?: boolean;
   errorReport: string | null;
 }
 
@@ -232,6 +234,9 @@ export function QuestionImportPanel({ target, onChange }: {
               {a.newTopics.length > 0 && <p className="mt-1">Topics: {a.newTopics.map((t) => `${t.chapterName} › ${t.name}`).join('; ')}</p>}
               <p className="mt-1">Existing chapters and topics are reused, never copied.</p>
             </Notice>
+          )}
+          {(a.newChapters.length > 0 || a.newTopics.length > 0) && a.canCreateLibrary === false && (
+            <Notice kind="error">Your admin role cannot create Chapter Library entries (Chapters and Topics &quot;create&quot; permission), so this file cannot be imported as it is. Ask a Super Admin or Academic Manager to add the new chapters / topics first, or use existing ones.</Notice>
           )}
 
           {a.configuration.patternId && a.bySection.length > 0 && (

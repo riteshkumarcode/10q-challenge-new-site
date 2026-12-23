@@ -234,7 +234,7 @@ function sectionsFromPattern(patternId: number | null) {
 }
 
 // ------------------------------------------------------------------ mutations
-export async function createPaper(input: any, user: string): Promise<R<TestPaper>> {
+export async function createPaper(input: any, user: string, opts: { importId?: string } = {}): Promise<R<TestPaper>> {
   const seriesId = num(input?.seriesId);
   const series = readTestSeriesFromDb();
   if (!seriesId || !series.some((s) => Number(s.id) === seriesId)) return fail(400, 'Choose an existing test series.');
@@ -270,7 +270,7 @@ export async function createPaper(input: any, user: string): Promise<R<TestPaper
   if (errs.length) return fail(400, errs[0], errs);
   return mutateJsonStores<any>([PAPERS], (rows) => {
     const list = rows[PAPERS] as TestPaper[];
-    const paper: TestPaper = { id: nextPaperId(list, series), ...rec };
+    const paper: TestPaper = { id: nextPaperId(list, series), ...rec, ...(opts.importId ? { importId: opts.importId } : {}) };
     return { rows: { [PAPERS]: [...list, paper] }, result: { ok: true as const, value: paper } };
   });
 }
@@ -374,6 +374,27 @@ export async function duplicatePaper(id: number, user: string, targetSeriesId?: 
       const out = [...list]; out[i] = next;
       return { rows: { [PAPERS]: out }, result: { ok: true as const, value: next } };
     });
+  });
+}
+
+/**
+ * Rollback of an unfinished import: take the given questions out of every DRAFT test (migrated tests
+ * follow the series list by themselves). A published / archived test that holds one of them is never
+ * changed; it is reported, and the caller then keeps the questions.
+ */
+export async function stripQuestionsFromDraftPapers(ids: Set<number>, user: string): Promise<{ changed: number[]; blocked: Array<{ id: number; status: string }> }> {
+  return mutateJsonStores<any>([PAPERS], (rows) => {
+    const list = rows[PAPERS] as TestPaper[];
+    const changed: number[] = [], blocked: Array<{ id: number; status: string }> = [];
+    const next = list.map((p) => {
+      if (p.legacy && !p.detached) return p;
+      const hit = p.sections.some((s) => s.questionIds.some((q) => ids.has(Number(q))));
+      if (!hit) return p;
+      if (p.status !== 'Draft' || p.published) { blocked.push({ id: Number(p.id), status: p.status }); return p; }
+      changed.push(Number(p.id));
+      return { ...p, sections: p.sections.map((s) => ({ ...s, questionIds: s.questionIds.filter((q) => !ids.has(Number(q))) })), version: Number(p.version) + 1, updatedAt: now(), updatedBy: user };
+    });
+    return { rows: changed.length ? { [PAPERS]: next } : null, result: { changed, blocked } };
   });
 }
 

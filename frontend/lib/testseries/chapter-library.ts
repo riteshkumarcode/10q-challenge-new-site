@@ -307,7 +307,8 @@ export interface CreatedEntries { chapterIds: Record<string, number>; topicIds: 
  * the meantime (same exam, subject and normalised name) is reused, never duplicated. If writing the
  * topics fails, the chapter store is put back as it was.
  */
-export async function createImportEntries(plan: { chapters: PlannedChapter[]; topics: PlannedTopic[] }, actor: string): Promise<CreatedEntries> {
+export async function createImportEntries(plan: { chapters: PlannedChapter[]; topics: PlannedTopic[] }, actor: string, importId?: string): Promise<CreatedEntries> {
+  const tag = importId ? { importId } : {};
   return underLibraryLocks(() => {
     const chapters = readJsonArray<any>(CHAPTERS_STORE), topics = readJsonArray<any>(TOPICS_STORE);
     const beforeChapters = chapters.slice();
@@ -319,7 +320,7 @@ export async function createImportEntries(plan: { chapters: PlannedChapter[]; to
       if (m.kind === 'existing') { out.chapterIds[p.ref] = m.chapter.id; continue; }
       if (m.kind === 'archived') throw new Error(`Chapter "${m.chapter.name}" was archived after the file was checked. Validate the file again.`);
       const id = nextId(chapters);
-      chapters.push({ id, subjectId: p.subjectId, chapterName: p.name, slug: slugOf(p.examKey, String(p.subjectId), p.name) || `chapter-${id}`, description: '', displayOrder: lib.filter((c) => c.examKey === p.examKey && c.subjectId === p.subjectId).length + out.createdChapterIds.length + 1, isActive: true, examKey: p.examKey, createdAt: at, updatedAt: at, createdBy: actor, updatedBy: actor });
+      chapters.push({ id, subjectId: p.subjectId, chapterName: p.name, slug: slugOf(p.examKey, String(p.subjectId), p.name) || `chapter-${id}`, description: '', displayOrder: lib.filter((c) => c.examKey === p.examKey && c.subjectId === p.subjectId).length + out.createdChapterIds.length + 1, isActive: true, examKey: p.examKey, ...tag, createdAt: at, updatedAt: at, createdBy: actor, updatedBy: actor });
       out.chapterIds[p.ref] = id; out.createdChapterIds.push(id);
     }
     const libAfter = readLibrary({ chapters, topics }).chapters;
@@ -331,7 +332,7 @@ export async function createImportEntries(plan: { chapters: PlannedChapter[]; to
       if (m.kind === 'existing') { out.topicIds[p.ref] = m.topic.id; continue; }
       if (m.kind === 'archived') throw new Error(`Topic "${m.topic.name}" was archived after the file was checked. Validate the file again.`);
       const id = nextId(topics);
-      topics.push({ id, subjectId: ch.subjectId, chapterId: ch.id, topicName: p.name, slug: slugOf(ch.name, p.name) || `topic-${id}`, description: '', displayOrder: ch.topics.length + 1, isActive: true, createdAt: at, updatedAt: at, createdBy: actor, updatedBy: actor });
+      topics.push({ id, subjectId: ch.subjectId, chapterId: ch.id, topicName: p.name, slug: slugOf(ch.name, p.name) || `topic-${id}`, description: '', displayOrder: ch.topics.length + 1, isActive: true, ...tag, createdAt: at, updatedAt: at, createdBy: actor, updatedBy: actor });
       ch.topics.push({ id, chapterId: ch.id, name: p.name, key: libKey(p.name), archived: false, isActive: true, courseId: null, questionCount: 0, seriesCount: 0 });
       out.topicIds[p.ref] = id; out.createdTopicIds.push(id);
     }
@@ -345,6 +346,30 @@ export async function createImportEntries(plan: { chapters: PlannedChapter[]; to
 }
 
 /** Rollback of createImportEntries: removes exactly the entries it created (nothing else). */
+/**
+ * Rollback of an unfinished import: remove the chapters / topics it created (tagged with its import
+ * id) that nothing references. An entry already used by a question (or a topic of another import /
+ * admin under a tagged chapter) is kept and reported. Idempotent.
+ */
+export async function removeTaggedEntries(importId: string): Promise<{ removedChapters: number[]; removedTopics: number[]; kept: string[] }> {
+  return underLibraryLocks(() => {
+    const questions = readJsonArraySafe<any>('questions.json');
+    const usedCh = new Set(questions.map((q) => n(q?.chapterId)).filter((x) => x > 0));
+    const usedTp = new Set(questions.map((q) => n(q?.topicId)).filter((x) => x > 0));
+    const topics = readJsonArray<any>(TOPICS_STORE), chapters = readJsonArray<any>(CHAPTERS_STORE);
+    const kept: string[] = [];
+    const dropT = new Set(topics.filter((t) => t?.importId === importId).filter((t) => { if (usedTp.has(n(t.id))) { kept.push(`topic #${t.id} (in use)`); return false; } return true; }).map((t) => n(t.id)));
+    const left = topics.filter((t) => !dropT.has(n(t?.id)));
+    const dropC = new Set(chapters.filter((c) => c?.importId === importId).filter((c) => {
+      if (usedCh.has(n(c.id)) || left.some((t) => n(t?.chapterId) === n(c.id))) { kept.push(`chapter #${c.id} (in use)`); return false; }
+      return true;
+    }).map((c) => n(c.id)));
+    if (dropT.size) writeJsonArray(TOPICS_STORE, left);
+    if (dropC.size) writeJsonArray(CHAPTERS_STORE, chapters.filter((c) => !dropC.has(n(c?.id))));
+    return { removedChapters: [...dropC], removedTopics: [...dropT], kept };
+  });
+}
+
 export async function removeImportEntries(created: Pick<CreatedEntries, 'createdChapterIds' | 'createdTopicIds'>): Promise<void> {
   if (!created.createdChapterIds.length && !created.createdTopicIds.length) return;
   await underLibraryLocks(() => {

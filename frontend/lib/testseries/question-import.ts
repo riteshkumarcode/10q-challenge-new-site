@@ -137,10 +137,23 @@ export interface ImportBatch {
   createdChapterIds?: number[];
   createdTopicIds?: number[];
   rows: number;
-  status: 'COMMITTED' | 'COMMITTED_TEST_NOT_UPDATED';
+  /**
+   * Import journal state. PENDING is written before any data and becomes COMMITTED in one atomic
+   * write after the last step (the commit point). A PENDING record that is not this import's own
+   * (crash, killed process, restart) is rolled back by recovery and becomes ROLLED_BACK; the record
+   * is kept as the audit trail. COMMITTED_TEST_NOT_UPDATED is a historical value.
+   */
+  status: 'PENDING' | 'COMMITTED' | 'COMMITTED_TEST_NOT_UPDATED' | 'ROLLED_BACK' | 'ROLLBACK_FAILED';
+  /** Unique id of this import attempt; every record it creates carries it. Absent on older batches. */
+  importId?: string;
+  target?: string;
   note: string | null;
   createdAt: string;
   createdBy: string;
+  committedAt?: string;
+  rolledBackAt?: string;
+  rollbackReason?: string;
+  rollbackErrors?: string[];
 }
 
 // ---------------------------------------------------------------------------------------------- zip
@@ -740,8 +753,9 @@ export function errorReportCsv(a: Pick<ImportAnalysis, 'errors' | 'warnings'>): 
 }
 
 /** QuestionInput for the existing bank validator / writer. Marks are never set here. */
-export function toQuestionInput(r: ImportRow, seriesId: number, examId: number | null, ids: { chapterId: number | null; topicId: number | null }): QuestionInput {
+export function toQuestionInput(r: ImportRow, seriesId: number, examId: number | null, ids: { chapterId: number | null; topicId: number | null }, importId?: string): QuestionInput {
   const base: QuestionInput = {
+    ...(importId ? { importId } : {}),
     questionType: r.type, testSeriesId: seriesId, subjectId: r.subjectId, chapterId: ids.chapterId,
     ...(ids.topicId ? { topicId: ids.topicId } : {}), ...(examId ? { examId } : {}),
     questionContent: r.question, explanation: r.explanation || undefined, difficulty: r.difficulty, isActive: true,
@@ -753,30 +767,42 @@ export function toQuestionInput(r: ImportRow, seriesId: number, examId: number |
 }
 
 // ---------------------------------------------------------------------------------------------- batches
-let chain: Promise<unknown> = Promise.resolve();
-/** Serialises commits in this (single) application instance. */
+// Process-wide (globalThis is shared by every Next.js bundle of this process, incl. instrumentation).
+const G = globalThis as unknown as { __tenqImportChain?: Promise<unknown>; __tenqImportsInFlight?: Set<string> };
+/** Serialises commits and recovery in this (single) application instance. */
 export function withImportLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = chain.then(fn, fn);
-  chain = run.catch(() => undefined);
+  const run = (G.__tenqImportChain || Promise.resolve()).then(fn, fn);
+  G.__tenqImportChain = run.catch(() => undefined);
   return run;
 }
-/** The batch of this file in this series (the same file may go into other, independent series). */
-export const findBatch = (batchId: string, seriesId: number) => readJsonArraySafe<ImportBatch>(IMPORTS).find((b) => b.batchId === batchId && Number(b.seriesId) === Number(seriesId)) || null;
+/** Imports running right now in this process: recovery never touches them. */
+export const importsInFlight = (): Set<string> => (G.__tenqImportsInFlight ||= new Set<string>());
+const isCommitted = (b: ImportBatch) => b.status === 'COMMITTED' || b.status === 'COMMITTED_TEST_NOT_UPDATED' || !b.status;
+/** The COMMITTED batch of this file in this series (the same file may go into other, independent series). */
+export const findBatch = (batchId: string, seriesId: number) => readJsonArraySafe<ImportBatch>(IMPORTS).find((b) => b.batchId === batchId && Number(b.seriesId) === Number(seriesId) && isCommitted(b)) || null;
+/** Every journal record (committed, rolled back, pending) — the import history / audit trail. */
 export const listBatches = () => readJsonArraySafe<ImportBatch>(IMPORTS);
-export function recordBatch(b: ImportBatch): Promise<ImportBatch> {
+export const pendingImports = () => readJsonArraySafe<ImportBatch>(IMPORTS).filter((b) => b.status === 'PENDING');
+
+/** Journal step 0: record the import as PENDING before anything is written. */
+export function beginImport(b: ImportBatch): Promise<ImportBatch> {
   return mutateJsonStores<ImportBatch>([IMPORTS], (rows) => {
     const list = rows[IMPORTS] as ImportBatch[];
-    const existing = list.find((x) => x.batchId === b.batchId && Number(x.seriesId) === Number(b.seriesId));
-    if (existing) throw new Error(`This file was already imported into this series on ${existing.createdAt.slice(0, 10)}.`);
-    return { rows: { [IMPORTS]: [...list, b] }, result: b };
+    const done = list.find((x) => x.batchId === b.batchId && Number(x.seriesId) === Number(b.seriesId) && isCommitted(x));
+    if (done) throw new Error(`This file was already imported into this series on ${done.createdAt.slice(0, 10)}.`);
+    if (list.some((x) => x.status === 'PENDING' && x.batchId === b.batchId && Number(x.seriesId) === Number(b.seriesId))) throw new Error('An earlier import of this file is still being finished or recovered. Try again in a moment.');
+    return { rows: { [IMPORTS]: [...list, { ...b, status: 'PENDING' }] }, result: b };
+  });
+}
+/** Update one journal record (commit point, rollback outcome). Returns null when it does not exist. */
+export function updateImport(importId: string, patch: Partial<ImportBatch>, expect?: ImportBatch['status']): Promise<ImportBatch | null> {
+  return mutateJsonStores<ImportBatch | null>([IMPORTS], (rows) => {
+    const list = rows[IMPORTS] as ImportBatch[];
+    const i = list.findIndex((x) => x.importId === importId);
+    if (i < 0) return { rows: null, result: null };
+    if (expect && list[i].status !== expect) throw new Error(`Import ${importId} is ${list[i].status}, not ${expect}.`);
+    const next = list.slice(); next[i] = { ...list[i], ...patch };
+    return { rows: { [IMPORTS]: next }, result: next[i] };
   });
 }
 export function categoryOfSeries(series: { examTag?: unknown }) { return categoryForTag(series?.examTag); }
-/** Rollback of recordBatch (the last step of a commit). */
-export function removeBatch(batchId: string, seriesId: number): Promise<void> {
-  return mutateJsonStores<void>([IMPORTS], (rows) => {
-    const list = rows[IMPORTS] as ImportBatch[];
-    const next = list.filter((x) => !(x.batchId === batchId && Number(x.seriesId) === Number(seriesId)));
-    return { rows: next.length === list.length ? null : { [IMPORTS]: next }, result: undefined };
-  });
-}

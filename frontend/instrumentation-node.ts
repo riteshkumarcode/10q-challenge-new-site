@@ -29,3 +29,18 @@ if (process.env.NODE_ENV === 'production' && process.env.NEXT_PHASE !== 'phase-p
     process.exit(78);
   }
 }
+
+// Excel question imports: roll back any import a crash or restart left before its commit point
+// (journal status PENDING), before this instance accepts a new import. Never blocks startup.
+if (process.env.NEXT_PHASE !== 'phase-production-build') {
+  void (async () => {
+    try {
+      const { recoverInterruptedImports } = await import('./lib/testseries/import-commit');
+      const { withImportLock } = await import('./lib/testseries/question-import');
+      const r = await withImportLock(() => recoverInterruptedImports('recovery at server start'));
+      if (r.length) console.warn(`[import-recovery] ${r.length} unfinished import(s) handled at start: ${r.map((x) => `${x.importId} ${x.ok ? 'rolled back' : 'INCOMPLETE'}`).join(', ')}`);
+    } catch (e: any) {
+      console.error('[import-recovery] could not run at start:', e?.message || e);
+    }
+  })();
+}
