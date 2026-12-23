@@ -21,6 +21,7 @@
 // order chapters.json → topics.json, like lib/academic/ordering.ts), so they never interleave with a
 // form save in Academic → Chapters / Topics.
 // ==============================================================================
+import { visibleRecords } from './import-visibility';
 import { readJsonArray, readJsonArraySafe, writeJsonArray, withNamedLock, nextId } from '../academic/json-store';
 import { chapterMutex, getChapterDependencies } from '../db/chapters';
 import { topicMutex, getTopicDependencies } from '../db/topics';
@@ -71,8 +72,10 @@ export interface LibrarySnapshot {
 /** Every chapter and topic master with its exam scope and usage. Pure read (unreadable stores read as empty). */
 export function readLibrary(src: { chapters?: any[]; topics?: any[]; courses?: any[]; subjects?: any[]; questions?: any[]; categories?: ExamCategory[] } = {}): LibrarySnapshot {
   const categories = src.categories || listCategories();
-  const chapters = src.chapters || readJsonArraySafe<any>(CHAPTERS_STORE);
-  const topics = src.topics || readJsonArraySafe<any>(TOPICS_STORE);
+  // Read from the stores (listing, import matching): entries of an unfinished import are not shown. Write
+  // paths pass the raw rows explicitly, so their checks still see every stored entry.
+  const chapters = src.chapters || visibleRecords(readJsonArraySafe<any>(CHAPTERS_STORE));
+  const topics = src.topics || visibleRecords(readJsonArraySafe<any>(TOPICS_STORE));
   const courses = src.courses || readJsonArraySafe<any>('courses.json');
   const subjects = src.subjects || readJsonArraySafe<any>('subjects.json');
   const questions = src.questions || readJsonArraySafe<any>('questions.json');

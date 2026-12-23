@@ -8,6 +8,7 @@
 // Question content is snapshotted per attempt at start (unchanged behaviour of the existing engine).
 // Questions are referenced by id; reuse never copies a question.
 // ==============================================================================
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import { mutateJsonStores, readJsonArraySafe } from '../academic/json-store';
 import { readQuestionsFromDb, type QuestionRecord } from '../db/questions';
 import { readTestSeriesFromDb, type TestSeriesRecord } from '../db/test-series';
@@ -120,10 +121,13 @@ export function validatePaper(p: Pick<TestPaper, 'title' | 'durationMinutes' | '
   }
   for (const d of [p.availability.startsAt, p.availability.endsAt]) if (d && !Number.isFinite(new Date(d).getTime())) errs.push(`"${d}" is not a valid date.`);
   if (forPublish) {
-    const qs = new Map((ctx?.questions || readQuestionsFromDb()).map((q) => [Number(q.id), q]));
+    const qs = new Map(visibleRecords(ctx?.questions || readQuestionsFromDb()).map((q) => [Number(q.id), q]));
     const schemes = new Map((ctx?.schemes || readSchemes()).map((s) => [Number(s.id), s]));
     const main = p.sections.filter((s) => !s.isBonus);
     if (!main.length || main.every((s) => s.questionIds.length === 0)) errs.push('Assign at least one question.');
+    // A question of an unfinished import (or a deleted question) can never be published.
+    const unavailable = p.sections.flatMap((s) => s.questionIds).filter((qid) => !qs.has(Number(qid)));
+    if (unavailable.length) errs.push(`Question(s) ${unavailable.slice(0, 10).map((x) => `#${x}`).join(', ')} are not available (deleted, or part of an import that has not finished). Remove them or wait for the import to finish.`);
     if (p.bonus.enabled && bonusSections[0] && p.bonus.questionCount && bonusSections[0].questionIds.length !== p.bonus.questionCount) errs.push(`The bonus section needs exactly ${p.bonus.questionCount} questions (it has ${bonusSections[0].questionIds.length}).`);
     if (p.bonus.enabled && !bonusSections.length) errs.push('Bonus questions are switched on: add the bonus section and its questions.');
     if (p.patternId && p.testType === 'FULL_MOCK') {
@@ -296,11 +300,14 @@ export async function updatePaper(id: number, input: any, expectedVersion: numbe
 }
 
 /** Replace the question ids of one section (ordered). Questions are referenced, never copied. */
-export async function setSectionQuestions(id: number, sectionKey: string, questionIds: unknown, expectedVersion: number | null, user: string): Promise<R<TestPaper>> {
+export async function setSectionQuestions(id: number, sectionKey: string, questionIds: unknown, expectedVersion: number | null, user: string, opts: { importId?: string } = {}): Promise<R<TestPaper>> {
   const ids = Array.isArray(questionIds) ? questionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0) : null;
   if (!ids) return fail(400, 'questionIds must be a list of question ids.');
   if (new Set(ids).size !== ids.length) return fail(400, 'A question can appear only once in a section.');
-  const qs = new Map(readQuestionsFromDb().map((q) => [Number(q.id), q]));
+  // Questions of an unfinished import cannot be placed in a test, except by that import itself.
+  const all = readQuestionsFromDb();
+  const visible = new Set(visibleRecords(all).map((q) => Number(q.id)));
+  const qs = new Map(all.filter((q) => visible.has(Number(q.id)) || (opts.importId && q.importId === opts.importId)).map((q) => [Number(q.id), q]));
   const missing = ids.filter((q) => !qs.has(q));
   if (missing.length) return fail(400, `Question(s) not found: ${missing.slice(0, 10).join(', ')}.`);
   const inactive = ids.filter((q) => qs.get(q)!.isActive === false);
@@ -507,7 +514,9 @@ export function planLegacyPapers(series: TestSeriesRecord[], questions: Question
 export async function syncLegacyTestFromSeries(series: TestSeriesRecord): Promise<void> {
   const cur = getPaper(series.id);
   if (!cur || !cur.legacy || cur.detached || Number(cur.seriesId) !== Number(series.id)) return;
-  const plan = planLegacyPapers([series], readQuestionsFromDb(), []);
+  // Questions of an unfinished import are not visible: while one is in the series list the plan reports
+  // a missing question and the live test keeps its last good state; the import re-syncs after its commit.
+  const plan = planLegacyPapers([series], visibleRecords(readQuestionsFromDb()), []);
   const fresh = plan.create[0];
   if (!fresh) return; // problem (e.g. missing question): keep the last good state, never guess
   const pick = (p: TestPaper) => JSON.stringify([p.title, p.durationMinutes, p.sections[0]?.questionIds, p.legacyMarking?.positiveMarks, p.legacyMarking?.negativeMarks, p.availability, p.attemptLimit, p.status, p.instructions]);

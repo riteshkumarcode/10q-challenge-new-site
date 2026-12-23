@@ -104,9 +104,9 @@ export default function ChapterLibraryPage() {
             <span>{d.chapters.length} chapter(s) shown · library total {d.totals.chapters} chapters, {d.totals.topics} topics</span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-sm">
+            <table className="w-full min-w-[520px] text-sm md:min-w-[760px]">
               <thead className="border-b border-slate-200 text-[11px] font-black uppercase tracking-wider text-slate-500">
-                <tr><th className="px-3 py-2 text-left">Chapter</th><th className="px-3 py-2 text-left">Source</th><th className="px-3 py-2 text-right">Topics</th><th className="px-3 py-2 text-right">Questions</th><th className="px-3 py-2 text-right">Test series</th><th className="px-3 py-2 text-right">Actions</th></tr>
+                <tr><th className="px-3 py-2 text-left">Chapter</th><th className="hidden px-3 py-2 text-left md:table-cell">Source</th><th className="px-3 py-2 text-right">Topics</th><th className="px-3 py-2 text-right">Questions</th><th className="px-3 py-2 text-right">Test series</th><th className="px-3 py-2 text-right">Actions</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {groups.map(([k, list]) => (
@@ -123,8 +123,9 @@ export default function ChapterLibraryPage() {
                               </button>
                               {c.archived && <span className="ml-2"><Pill v="Archived" /></span>}
                               <div className="pl-5 text-[10px] text-slate-400">#{c.id}</div>
+                              <div className="mt-0.5 pl-5 text-[10px] text-slate-500 md:hidden">{c.origin === 'LIBRARY' ? 'Chapter Library' : <>Course: {c.courseTitle}</>}</div>
                             </td>
-                            <td className="px-3 py-2 text-xs">{c.origin === 'LIBRARY' ? 'Chapter Library' : <>Course: {c.courseTitle}</>}</td>
+                            <td className="hidden px-3 py-2 text-xs md:table-cell">{c.origin === 'LIBRARY' ? 'Chapter Library' : <>Course: {c.courseTitle}</>}</td>
                             <td className="px-3 py-2 text-right">{c.topics.length}</td>
                             <td className="px-3 py-2 text-right">{c.questionCount}</td>
                             <td className="px-3 py-2 text-right">{c.seriesCount}</td>

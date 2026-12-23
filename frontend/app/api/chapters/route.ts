@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import { toPublicContent } from '@/lib/site/public-content';
 import { getChaptersByCourseAndSubject, readChaptersFromDb } from '@/lib/db/chapters';
 
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const all = readChaptersFromDb();
+    const all = visibleRecords(readChaptersFromDb());
     const active = all.filter((c) => c.isActive !== false);
 
     return NextResponse.json({

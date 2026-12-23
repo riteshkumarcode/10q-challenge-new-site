@@ -4,6 +4,7 @@
 // startable only when the series is Published, the test is Published (has a snapshot) and its
 // availability window is open.
 // ==============================================================================
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import { getTestSeriesById, readTestSeriesFromDb, type TestSeriesRecord } from '../db/test-series';
 import { getAttemptsForStudent, type TestAttemptRecord } from '../db/test-attempts';
 import { getPaper, papersForSeries, questionType, readPapersStore } from './papers';
@@ -66,7 +67,7 @@ export function studentTestsForSeries(seriesId: number, studentId: number) {
   let qtypes: Map<number, ReturnType<typeof questionType>> | null = null;
   const bonusMax = (t: TestPaper) => {
     if (!t.published!.sections.some((x) => x.isBonus && x.questionIds.length)) return 0;
-    qtypes = qtypes || new Map(readQuestionsFromDb().map((q) => [Number(q.id), questionType(q)]));
+    qtypes = qtypes || new Map(visibleRecords(readQuestionsFromDb()).map((q) => [Number(q.id), questionType(q)]));
     return snapshotMaxMarks(t.published!, (qid) => qtypes!.get(qid) ?? null).bonus;
   };
   return papersForSeries(seriesId)

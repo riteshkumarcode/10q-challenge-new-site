@@ -3,6 +3,7 @@
 // Storage: File-backed JSON store in data/test-attempts.json
 // ==============================================================================
 
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import fs from 'fs';
 import { mutableStoreRoot } from '../storage/runtime-store';
 import path from 'path';
@@ -446,7 +447,7 @@ export async function createTestAttempt(input: CreateAttemptInput): Promise<{
       // Build immutable question snapshot for this attempt
       const questionSnapshots: Record<string, QuestionSnapshot> = {};
       if (paper?.questionIds && Array.isArray(paper.questionIds) && paper.questionIds.length > 0) {
-        const allQ = readQuestionsFromDb();
+        const allQ = visibleRecords(readQuestionsFromDb()); // never a question of an unfinished import
         const allS = readSubjectsFromDb();
         const allC = readChaptersFromDb();
         const sMap = new Map(allS.map((s) => [Number(s.id), s.subjectName]));

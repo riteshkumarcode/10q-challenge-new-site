@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import { readCoursesFromDb } from '@/lib/db/courses';
 import { readExamsFromDb } from '@/lib/db/exams';
 import { readSubjectsFromDb } from '@/lib/db/subjects';
@@ -28,9 +29,9 @@ export async function GET(req: NextRequest) {
       courses: readCoursesFromDb().length,
       exams: readExamsFromDb().length,
       subjects: readSubjectsFromDb().length,
-      chapters: readChaptersFromDb().length,
-      topics: readTopicsFromDb().length,
-      questions: readQuestionsFromDb().length,
+      chapters: visibleRecords(readChaptersFromDb()).length,
+      topics: visibleRecords(readTopicsFromDb()).length,
+      questions: visibleRecords(readQuestionsFromDb()).length,
     };
 
     const [students, enrolments, commerce, doubts, tests, content, enquiries] = await Promise.all([

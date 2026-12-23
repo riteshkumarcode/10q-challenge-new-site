@@ -11,6 +11,7 @@
 //   * time per question from navigation events, clamped (never after expiry, max 30 min a segment).
 // The client clock is never trusted; it only receives remaining seconds.
 // ==============================================================================
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import crypto from 'node:crypto';
 import { readChaptersFromDb } from '../db/chapters';
 import { readQuestionsFromDb, type QuestionRecord } from '../db/questions';
@@ -156,7 +157,8 @@ function snapshotQuestion(q: QuestionRecord, n: number, sMap: Map<number, string
 export async function startAttemptV2(input: StartInput): Promise<Ok<{ attempt: TestAttemptRecord; isExisting: boolean }> | Fail> {
   const snap = input.test.published;
   if (!snap) return fail(403, 'NOT_PUBLISHED', 'This test is not published.');
-  const questions = readQuestionsFromDb();
+  // Questions of an unfinished (or rolled-back) import are never selectable for an attempt.
+  const questions = visibleRecords(readQuestionsFromDb());
   const qmap = new Map(questions.map((q) => [Number(q.id), q]));
   const subjects = new Map(readSubjectsFromDb().map((s: any) => [Number(s.id), String(s.subjectName)]));
   const chapters = new Map(readChaptersFromDb().map((c: any) => [Number(c.id), String(c.chapterName)]));

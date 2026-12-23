@@ -1,4 +1,5 @@
 import { validateSellingFields } from '../commerce/test-series-rules';
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import fs from 'fs';
 import path from 'path';
 import { readQuestionsFromDb, QuestionRecord } from './questions';
@@ -485,7 +486,7 @@ export function captureQuestionSnapshotsForPaper(
   const snapshots: Record<string, any> = {};
   if (!Array.isArray(questionIds) || questionIds.length === 0) return snapshots;
 
-  const allQ = readQuestionsFromDb();
+  const allQ = visibleRecords(readQuestionsFromDb()); // unfinished imports are not part of a paper
   const allS = readSubjectsFromDb();
   const allC = readChaptersFromDb();
   const sMap = new Map(allS.map((s) => [Number(s.id), s.subjectName]));
@@ -605,7 +606,7 @@ export function calculateTestPaperMetrics(
   subjectDistribution: Array<{ subjectId: number; subjectName: string; count: number; marks: number }>;
   chapterDistribution: Array<{ chapterId: number; chapterName: string; count: number }>;
 } {
-  const allQuestions = readQuestionsFromDb();
+  const allQuestions = visibleRecords(readQuestionsFromDb()); // unfinished imports are not part of a paper
   const allSubjects = readSubjectsFromDb();
   const allChapters = readChaptersFromDb();
 
@@ -1040,7 +1041,7 @@ export function getQuestionsForTestPaper(
   const targetQuestionIds = versionConfig?.questionIds ?? paper.questionIds ?? [];
   const effectiveVersion = versionConfig?.version ?? paper.version ?? 1;
 
-  const allQuestions = readQuestionsFromDb();
+  const allQuestions = visibleRecords(readQuestionsFromDb()); // unfinished imports are not part of a paper
   const allSubjects = readSubjectsFromDb();
   const allChapters = readChaptersFromDb();
 

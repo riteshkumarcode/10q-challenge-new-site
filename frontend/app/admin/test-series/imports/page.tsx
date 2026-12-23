@@ -176,7 +176,20 @@ function ImportsInner() {
           <div className={`${card} p-0`}>
             <h2 className="px-4 pt-4 text-sm font-black text-[#172B4D]">Import history{series ? ` · ${series.title}` : ''}</h2>
             {history.loading && !history.data ? <Loading /> : (
-              <div className="overflow-x-auto">
+              <>
+              {/* phones: one card per import, every field visible */}
+              <ul className="divide-y divide-slate-100 md:hidden">
+                {(history.data || []).map((b: any) => (
+                  <li key={`m-${b.seriesId}-${b.batchId}`} className="px-4 py-3 text-xs">
+                    <div className="flex items-start justify-between gap-2"><span className="break-all font-bold text-[#172B4D]">{b.fileName}</span><StatusLabel b={b} /></div>
+                    <div className="mt-0.5 text-slate-600">{fmtDate(b.createdAt)} · {b.seriesTitle || `#${b.seriesId}`}</div>
+                    <div className="mt-0.5 text-slate-600">{b.questionCount} question(s) · new chapters / topics {b.createdChapters || 0} / {b.createdTopics || 0} · <TestCell b={b} /> · by {String(b.createdBy || '').replace(/\s*\(.*\)$/, '')}</div>
+                    <StatusDetail b={b} />
+                  </li>
+                ))}
+                {(history.data || []).length === 0 && <li className="px-4 py-8 text-center text-slate-500">No imports yet.</li>}
+              </ul>
+              <div className="hidden overflow-x-auto md:block">
                 <table className="w-full min-w-[860px] text-sm">
                   <thead className="border-b border-slate-200 text-[11px] font-black uppercase tracking-wider text-slate-500"><tr><th className="px-3 py-2 text-left">When</th><th className="px-3 py-2 text-left">File</th><th className="px-3 py-2 text-left">Series</th><th className="px-3 py-2 text-right">Questions</th><th className="px-3 py-2 text-right">New chapters / topics</th><th className="px-3 py-2 text-left">Test</th><th className="px-3 py-2 text-left">Status</th><th className="px-3 py-2 text-left">By</th></tr></thead>
                   <tbody className="divide-y divide-slate-100">
@@ -187,8 +200,8 @@ function ImportsInner() {
                         <td className="px-3 py-2 text-xs">{b.seriesTitle || `#${b.seriesId}`}</td>
                         <td className="px-3 py-2 text-right">{b.questionCount}</td>
                         <td className="px-3 py-2 text-right text-xs">{b.createdChapters || 0} / {b.createdTopics || 0}</td>
-                        <td className="px-3 py-2 text-xs">{b.testId ? <Link className="font-bold text-[#1455C0] underline" href={`/admin/test-series/tests/${b.testId}`}>Test #{b.testId}</Link> : b.status === 'COMMITTED_TEST_NOT_UPDATED' ? <span className="text-amber-700">Bank only (test not updated)</span> : 'Bank only'}</td>
-                        <td className="px-3 py-2 text-xs">{b.status === 'ROLLED_BACK' ? <span className="text-slate-600" title={b.rollbackReason || ''}>Not imported (rolled back)</span> : b.status === 'ROLLBACK_FAILED' ? <span className="font-bold text-red-700" title={(b.rollbackErrors || []).join('; ')}>Rollback incomplete — check</span> : b.status === 'PENDING' ? <span className="text-amber-700">In progress</span> : 'Imported'}</td>
+                        <td className="px-3 py-2 text-xs"><TestCell b={b} /></td>
+                        <td className="max-w-[260px] px-3 py-2 text-xs"><StatusLabel b={b} /><StatusDetail b={b} /></td>
                         <td className="px-3 py-2 text-xs">{String(b.createdBy || '').replace(/\s*\(.*\)$/, '')}</td>
                       </tr>
                     ))}
@@ -196,6 +209,7 @@ function ImportsInner() {
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </div>
         </>
@@ -206,4 +220,24 @@ function ImportsInner() {
 
 export default function ImportsPage() {
   return <Suspense fallback={<Loading />}><ImportsInner /></Suspense>;
+}
+
+const isCommitted = (b: any) => !b.status || b.status === 'COMMITTED' || b.status === 'COMMITTED_TEST_NOT_UPDATED';
+function TestCell({ b }: { b: any }) {
+  if (!isCommitted(b)) return <span className="text-slate-400">—</span>;
+  if (b.testId) return <Link className="font-bold text-[#1455C0] underline" href={`/admin/test-series/tests/${b.testId}`}>Test #{b.testId}</Link>;
+  return b.status === 'COMMITTED_TEST_NOT_UPDATED' ? <span className="text-amber-700">Bank only (test not updated)</span> : <>Bank only</>;
+}
+function StatusLabel({ b }: { b: any }) {
+  if (b.status === 'ROLLED_BACK') return <span className="whitespace-nowrap font-bold text-slate-600">Not imported (rolled back)</span>;
+  if (b.status === 'ROLLBACK_FAILED') return <span className="whitespace-nowrap font-bold text-red-700">Rollback incomplete — check</span>;
+  if (b.status === 'PENDING') return <span className="whitespace-nowrap font-bold text-amber-700">In progress</span>;
+  return <span className="whitespace-nowrap font-bold text-emerald-700">Imported</span>;
+}
+/** The reason is shown as text (not only a tooltip), so it is readable on touch screens too. */
+function StatusDetail({ b }: { b: any }) {
+  if (b.status === 'ROLLED_BACK' && b.rollbackReason) return <div className="mt-0.5 text-[11px] text-slate-500">{String(b.rollbackReason).slice(0, 160)}</div>;
+  if (b.status === 'ROLLBACK_FAILED') return <div className="mt-0.5 text-[11px] text-red-700">{(b.rollbackErrors || []).join('; ').slice(0, 300) || b.rollbackReason}. Its questions are hidden from students and the Question Bank until this is resolved.</div>;
+  if (b.status === 'PENDING') return <div className="mt-0.5 text-[11px] text-amber-700">Being written now; nothing is visible until it finishes.</div>;
+  return null;
 }

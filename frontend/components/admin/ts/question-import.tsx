@@ -1,6 +1,8 @@
 'use client';
 // Excel / CSV question import panel (Test Series). Validation and preview only: committing is done by
 // the page that hosts the panel (series import page or the create-series wizard).
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import React, { useMemo, useRef, useState } from 'react';
 import { Download, FileSpreadsheet, RefreshCw, Upload } from 'lucide-react';
 import { apiClient } from '@/lib/apiClient';
@@ -179,7 +181,16 @@ export function QuestionImportPanel({ target, onChange }: {
                   {a.warnings.length > 0 && <button type="button" aria-pressed={problem === 'WARN'} className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${problem === 'WARN' ? 'border-amber-400 bg-amber-50 text-amber-800' : 'border-slate-200 text-slate-600'}`} onClick={() => setProblem('WARN')}>Warnings: {a.warnings.length}</button>}
                 </div>
               )}
-              <div className="max-h-80 overflow-auto">
+              {/* phones: one entry per problem, the fix fully readable */}
+              <ul className="max-h-96 divide-y divide-slate-100 overflow-auto text-xs sm:hidden">
+                {shown.slice(0, showAll ? 2000 : 60).map((x, i) => (
+                  <li key={`m${i}`} className={`py-1.5 ${x.kind === 'error' ? 'text-red-800' : 'text-amber-800'}`}>
+                    <div className="font-bold">{x.sheet ? `${x.sheet} ` : ''}row {x.row || '—'}{x.column ? ` · ${x.column}` : ''} — {x.kind === 'warn' ? 'Warning' : problemLabel(x.code)}</div>
+                    <div className="break-words">{x.message}</div>
+                  </li>
+                ))}
+              </ul>
+              <div className="hidden max-h-80 overflow-auto sm:block">
                 <table className="w-full text-xs">
                   <thead className="sticky top-0 bg-white text-[10px] font-black uppercase tracking-wider text-slate-500"><tr><th className="px-2 py-1 text-left">Sheet</th><th className="px-2 py-1 text-left">Row</th><th className="px-2 py-1 text-left">Column</th><th className="px-2 py-1 text-left">Problem</th><th className="px-2 py-1 text-left">What to fix</th></tr></thead>
                   <tbody className="divide-y divide-slate-100">
@@ -229,7 +240,7 @@ export function QuestionImportPanel({ target, onChange }: {
 
           {(a.newChapters.length > 0 || a.newTopics.length > 0) && (
             <Notice kind="info">
-              <p className="font-semibold">Added to the Chapter Library when you confirm:</p>
+              <p className="font-semibold">{a.canCreateLibrary === false ? 'Not yet in the Chapter Library (your role cannot add them):' : 'Added to the Chapter Library when you confirm:'}</p>
               {a.newChapters.length > 0 && <p className="mt-1">Chapters: {a.newChapters.map((c) => `${c.subjectName} › ${c.name}`).join('; ')}</p>}
               {a.newTopics.length > 0 && <p className="mt-1">Topics: {a.newTopics.map((t) => `${t.chapterName} › ${t.name}`).join('; ')}</p>}
               <p className="mt-1">Existing chapters and topics are reused, never copied.</p>
@@ -243,7 +254,7 @@ export function QuestionImportPanel({ target, onChange }: {
             <details className="rounded-lg border border-slate-200 p-3">
               <summary className="cursor-pointer text-sm font-black text-[#172B4D]">Full mock pattern check {a.fullMockReady ? '· complete' : '· incomplete'}</summary>
               <p className="mt-1 text-xs text-slate-600">From the {a.category.name} configuration. Subjects and question types decide where each question sits{a.configuration.bonusEnabled ? '; is_bonus YES marks bonus questions' : ''}.</p>
-              <table className="mt-2 w-full min-w-[420px] text-xs">
+              <table className="mt-2 w-full text-xs">
                 <thead className="text-[10px] font-black uppercase tracking-wider text-slate-500"><tr><th className="px-2 py-1 text-left">Part</th><th className="px-2 py-1 text-right">In file</th><th className="px-2 py-1 text-right">Full mock needs</th></tr></thead>
                 <tbody className="divide-y divide-slate-100">
                   {a.bySection.map((g) => { const ok = g.configured === null || g.imported === g.configured; return <tr key={`${g.sectionKey}-${g.name}`}><td className="px-2 py-1">{g.name}</td><td className={`px-2 py-1 text-right font-bold ${ok ? 'text-emerald-700' : g.imported > (g.configured || 0) ? 'text-red-700' : 'text-amber-700'}`}>{g.imported}</td><td className="px-2 py-1 text-right">{g.configured ?? '—'}</td></tr>; })}
@@ -264,8 +275,8 @@ export function QuestionImportPanel({ target, onChange }: {
                       {list.slice(0, 30).map((r) => (
                         <li key={`${r.sheet}-${r.row}`} className="rounded border border-slate-100 p-2 text-xs">
                           <div className="flex flex-wrap gap-x-2 text-[10px] text-slate-500"><span>{r.sheet} row {r.row}</span><span>{TYPE(r.type)}</span><span>{r.chapterName ? <>{r.chapterName}{r.chapterIsNew && <New />}{r.topicName ? <> › {r.topicName}{r.topicIsNew && <New />}</> : null}</> : 'No chapter'}</span><span>{DIFF(r.difficulty)}</span>{r.isBonus && <span className="font-bold text-violet-700">Bonus</span>}{r.imageUrl && <span>image</span>}{r.solutionImageUrl && <span>solution image</span>}</div>
-                          <div className="mt-0.5 text-slate-900">{r.question}</div>
-                          {r.options && <div className="mt-0.5 grid grid-cols-1 gap-x-3 text-slate-700 sm:grid-cols-2">{r.options.map((o, k) => <span key={k} className={r.correct.split(',').includes('ABCD'[k]) ? 'font-bold text-emerald-700' : ''}>{'ABCD'[k]}. {o}</span>)}</div>}
+                          <div className="mt-0.5 break-words text-slate-900"><PreviewMath text={r.question} /></div>
+                          {r.options && <div className="mt-0.5 grid grid-cols-1 gap-x-3 text-slate-700 sm:grid-cols-2">{r.options.map((o, k) => <span key={k} className={r.correct.split(',').includes('ABCD'[k]) ? 'font-bold text-emerald-700' : ''}>{'ABCD'[k]}. <PreviewMath text={o} /></span>)}</div>}
                           {!r.options && <div className="mt-0.5 font-bold text-emerald-700">Answer: {r.correct.replace('..', ' to ')}</div>}
                         </li>
                       ))}
@@ -280,4 +291,27 @@ export function QuestionImportPanel({ target, onChange }: {
       )}
     </div>
   );
+}
+
+/**
+ * Preview of UPLOADED (not yet validated) text: everything is rendered as plain React text — HTML in the
+ * file is shown, never executed — and only the math segments ($…$, $$…$$, \\(…\\), \\[…\\]) are
+ * typeset by KaTeX with trust disabled, so the preview looks like the Question Bank without the risk.
+ */
+const MATH_RE = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$|\\\(([\s\S]+?)\\\)|\\\[([\s\S]+?)\\\]/g;
+function PreviewMath({ text }: { text: string }) {
+  const parts: React.ReactNode[] = [];
+  const src = String(text ?? '');
+  let last = 0; let m: RegExpExecArray | null; let k = 0;
+  MATH_RE.lastIndex = 0;
+  while ((m = MATH_RE.exec(src))) {
+    if (m.index > last) parts.push(src.slice(last, m.index));
+    const math = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? '').trim();
+    let html: string | null = null;
+    try { html = katex.renderToString(math, { displayMode: !!(m[1] || m[4]), throwOnError: false, trust: false }); } catch { html = null; }
+    parts.push(html ? <span key={`m${k++}`} dangerouslySetInnerHTML={{ __html: html }} /> : m[0]);
+    last = MATH_RE.lastIndex;
+  }
+  if (last < src.length) parts.push(src.slice(last));
+  return <>{parts}</>;
 }

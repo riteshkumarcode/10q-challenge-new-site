@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import { MODULE, adminFor, posId, serverError } from '@/lib/testseries/admin-api';
 import { readQuestionsFromDb } from '@/lib/db/questions';
 import { questionType, readPapersStore } from '@/lib/testseries/papers';
@@ -27,7 +28,7 @@ export async function GET(req: NextRequest) {
       if (t.status === 'Archived') continue;
       for (const s of t.sections) for (const q of s.questionIds) { const l = usedIn.get(q) || []; l.push({ testId: t.id, sectionKey: s.key }); usedIn.set(q, l); }
     }
-    let rows = readQuestionsFromDb().filter((q) => q.isActive !== false);
+    let rows = visibleRecords(readQuestionsFromDb()).filter((q) => q.isActive !== false);
     if (type) rows = rows.filter((q) => questionType(q) === type);
     if (subjectId) rows = rows.filter((q) => Number(q.subjectId) === subjectId);
     if (chapterId) rows = rows.filter((q) => Number(q.chapterId) === chapterId);

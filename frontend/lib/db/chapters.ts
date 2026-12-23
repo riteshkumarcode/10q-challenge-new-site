@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { visibleRecords } from '../testseries/import-visibility';
 import path from 'path';
 import { readCoursesFromDb } from './courses';
 import { readSubjectsFromDb, readCourseSubjectsFromDb } from './subjects';
@@ -344,7 +345,7 @@ export function getAdminChapters(filters?: {
     subjectCode?: string;
   }
 > {
-  const all = readChaptersFromDb();
+  const all = visibleRecords(readChaptersFromDb()); // entries of an unfinished import are not listed
   const courses = readCoursesFromDb();
   const subjects = readSubjectsFromDb();
 

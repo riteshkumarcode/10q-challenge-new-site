@@ -109,6 +109,35 @@ function crashedImport(sid, rows, o, crashAt) {
   const out = spawnSync(process.execPath, [child], { env: { ...process.env, XLIB_ARGS: JSON.stringify({ sid, csv: csv(rows).toString('base64'), o, crashAt }) }, encoding: 'utf8', timeout: 120000 });
   return out;
 }
+const { spawn } = require('child_process');
+// A child process running commit / rollback / recovery against the same data (a second server process).
+function childRun(a, env = {}) {
+  const child = path.join(ROOT, 'conc-child.js');
+  fs.writeFileSync(child, `
+    process.env.DATA_STORE_DIR = ${JSON.stringify(ROOT)}; process.env.NODE_ENV = 'test';
+    require(${JSON.stringify(path.join(__dirname, 'lib', 'ts-require'))});
+    const COM = require(${JSON.stringify(path.join(__dirname, '..', 'frontend', 'lib', 'testseries', 'import-commit.ts'))});
+    const IMP = require(${JSON.stringify(path.join(__dirname, '..', 'frontend', 'lib', 'testseries', 'question-import.ts'))});
+    const a = JSON.parse(process.env.XLIB_ARGS);
+    (async () => {
+      let res;
+      if (a.mode === 'commit') {
+        const buf = Buffer.from(a.csv, 'base64');
+        const an = IMP.analyse(IMP.readUploadSheets('f.csv', buf), COM.seriesContext(a.sid).ctx);
+        res = await COM.commitImport({ seriesId: a.sid, batchId: an.batchId, fileName: 'conc.csv', buf, target: 'bank', canCreateLibrary: true }, 'child', a.opts || {});
+      } else if (a.mode === 'rollback') res = await COM.rollbackImport(a.importId, 'child', 'child rollback', a.opts || {});
+      else res = await COM.recoverInterruptedImports('child recovery');
+      console.log('RESULT ' + JSON.stringify(res)); process.exit(0);
+    })().catch((e) => { console.log('ERROR ' + e.message); process.exit(1); });
+  `);
+  const pr = spawn(process.execPath, [child], { env: { ...process.env, ...env, XLIB_ARGS: JSON.stringify(a) } });
+  let out = '';
+  pr.stdout.on('data', (d) => { out += d; }); pr.stderr.on('data', (d) => { out += d; });
+  return new Promise((res) => pr.on('exit', (code) => { const m = out.match(/RESULT (.*)/); res({ code, out, result: m ? JSON.parse(m[1]) : null }); }));
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(fn, label, ms = 60000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return; await sleep(50); } throw new Error(`timeout waiting for ${label}`); }
+const VIS = () => require('../frontend/lib/testseries/import-visibility.ts');
 const snap = () => Object.fromEntries([...STORES.map((f) => [f, JSON.stringify(r(f))]), ['series', JSON.stringify(r('test-series.json').map((s) => [s.id, s.questionIds]))]]);
 const TSDB = () => require('../frontend/lib/db/test-series.ts');
 const QS = () => require('../frontend/lib/db/question-series.ts');
@@ -335,6 +364,99 @@ const QS = () => require('../frontend/lib/db/question-series.ts');
     assert.strictEqual(rb.ok, false); assert.strictEqual(journal().find((b) => b.importId === committed.importId).status, 'COMMITTED');
     assert.ok(committed.questionIds.every((qid) => r('questions.json').some((q) => q.id === qid)), 'committed questions untouched');
   });
+  await t('C4d concurrency: one commit or rollback per import id at a time — a second recovery (another process) is refused while a rollback holds the lease; two simultaneous recoveries roll back once; a running commit in another live process is never rolled back; an expired lease is taken over and the late commit cannot commit', async () => {
+    const rows = (k) => [mcq('BITSAT', 'Physics', `Conc ${k} chapter`, `c4d ${k} a`, { topic: 'Conc topic' }), mcq('BITSAT', 'Physics', '', `c4d ${k} b`)];
+    // (a) rollback in process A holds the lease; recovery / rollback here (process B) is refused, changes nothing
+    let before = snap();
+    assert.strictEqual(crashedImport(1, rows('a'), {}, 'after-questions').status, 137);
+    let id = journal().find((b) => b.status === 'PENDING').importId;
+    const A = childRun({ mode: 'rollback', importId: id, opts: { pauseAfterClaimMs: 4000 } });
+    await waitFor(() => journal().find((b) => b.importId === id).lease?.op === 'rollback', 'rollback lease');
+    const q0 = r('questions.json').length;
+    const busy = await COM.recoverInterruptedImports('second process');
+    assert.deepStrictEqual(busy.map((x) => [x.importId, x.busy]), [[id, true]], JSON.stringify(busy));
+    const rb2 = await COM.rollbackImport(id, 't', 'second');
+    assert.ok(rb2.busy && !rb2.ok, JSON.stringify(rb2));
+    assert.strictEqual(r('questions.json').length, q0, 'the refused recovery changed nothing');
+    assert.strictEqual(journal().find((b) => b.importId === id).status, 'PENDING');
+    const ra = await A;
+    assert.ok(ra.result && ra.result.ok && ra.result.removedQuestions === 2, ra.out);
+    sameData(before, snap(), 'after A');
+    let rec = journal().find((b) => b.importId === id); assert.strictEqual(rec.status, 'ROLLED_BACK'); assert.strictEqual(rec.lease, null);
+    // (b) two recoveries started at the same moment in two processes: the work is done exactly once
+    before = snap();
+    assert.strictEqual(crashedImport(1, rows('b'), {}, 'after-questions').status, 137);
+    id = journal().find((b) => b.status === 'PENDING').importId;
+    const [r1, r2] = await Promise.all([childRun({ mode: 'recover' }), childRun({ mode: 'recover' })]);
+    const did = [r1, r2].filter((x) => /rolled back \(2 questions/.test(x.out)).length;
+    assert.strictEqual(did, 1, `exactly one process did the rollback:\n${r1.out}\n${r2.out}`);
+    assert.ok([r1, r2].every((x) => x.code === 0 && !/INCOMPLETE/.test(x.out)), `${r1.out}\n${r2.out}`);
+    sameData(before, snap(), 'parallel recoveries');
+    rec = journal().find((b) => b.importId === id); assert.strictEqual(rec.status, 'ROLLED_BACK'); assert.deepStrictEqual(rec.rollbackErrors, []);
+    // (c) a commit running in another live process is not touched by recovery here, and then commits
+    const qBefore = r('questions.json').length;
+    const C = childRun({ mode: 'commit', sid: 1, csv: csv(rows('c')).toString('base64'), opts: { pauseAt: 'after-questions', pauseMs: 4000 } });
+    await waitFor(() => { const b = journal().find((x) => x.status === 'PENDING'); return b && r('questions.json').filter((q) => q.importId === b.importId).length === 2; }, 'commit paused');
+    id = journal().find((b) => b.status === 'PENDING').importId;
+    const skip = await COM.recoverInterruptedImports('while another process commits');
+    assert.deepStrictEqual(skip.map((x) => [x.importId, x.busy]), [[id, true]]);
+    assert.strictEqual(r('questions.json').filter((q) => q.importId === id).length, 2, 'running commit untouched');
+    const rc = await C;
+    assert.ok(rc.result && rc.result.ok, rc.out);
+    rec = journal().find((b) => b.importId === id); assert.strictEqual(rec.status, 'COMMITTED'); assert.strictEqual(rec.lease, null);
+    assert.strictEqual(r('questions.json').length, qBefore + 2);
+    // (d) a commit that stalls past its lease is taken over by recovery; when it wakes it cannot commit
+    before = snap();
+    const D = childRun({ mode: 'commit', sid: 1, csv: csv(rows('d')).toString('base64'), opts: { pauseAt: 'after-questions', pauseMs: 5000 } }, { TENQ_IMPORT_LEASE_MS: '1000' });
+    await waitFor(() => { const b = journal().find((x) => x.status === 'PENDING'); return b && r('questions.json').filter((q) => q.importId === b.importId).length === 2; }, 'commit stalled');
+    id = journal().find((b) => b.status === 'PENDING').importId;
+    await waitFor(() => Date.parse(journal().find((b) => b.importId === id).lease.expiresAt) < Date.now() - 100, 'lease expiry');
+    const take = await COM.recoverInterruptedImports('lease expired');
+    assert.deepStrictEqual(take.map((x) => [x.importId, x.ok]), [[id, true]], JSON.stringify(take));
+    const rd = await D;
+    assert.ok(rd.result && rd.result.ok === false && rd.result.status === 409, rd.out);
+    sameData(before, snap(), 'take-over');
+    rec = journal().find((b) => b.importId === id); assert.strictEqual(rec.status, 'ROLLED_BACK', 'the late commit did not commit');
+  });
+  await t('C4e visibility: records of an unfinished import are not selectable — not in the Question Bank list / question view, the Chapter Library, a test placement, a publish, a paper snapshot or a student attempt; after recovery they are gone; committed imports are visible', async () => {
+    const VR = VIS().visibleRecords;
+    const QDB = require('../frontend/lib/db/questions.ts');
+    const ENG = require('../frontend/lib/testseries/engine.ts');
+    const CL = require('../frontend/lib/testseries/chapter-library.ts');
+    const before = snap();
+    assert.strictEqual(crashedImport(1, [mcq('BITSAT', 'Physics', 'Hidden Chapter', 'c4e a', { topic: 'Hidden topic' }), mcq('BITSAT', 'Physics', '', 'c4e b')], { target: 'new-test', testType: 'SUBJECT', testTitle: 'Hidden test', durationMinutes: 30 }, 'after-paper').status, 137);
+    const id = journal().find((b) => b.status === 'PENDING').importId;
+    const hidden = r('questions.json').filter((q) => q.importId === id).map((q) => q.id);
+    assert.strictEqual(hidden.length, 2);
+    const has = (list) => list.some((q) => hidden.includes(Number(q.id)));
+    assert.ok(!has(VR(QDB.readQuestionsFromDb())), 'visible reader');
+    assert.ok(!has(QDB.getAdminQuestions()), 'Question Bank list');
+    assert.ok(!CL.readLibrary().chapters.some((c) => c.name === 'Hidden Chapter'), 'Chapter Library listing');
+    assert.ok(r('chapters.json').some((c) => c.importId === id), '(the chapter is stored, only hidden)');
+    const draft = r('test-papers.json').find((p) => p.importId === id);
+    assert.ok(P.validatePaper(draft, true).some((e) => /not available/.test(e)), 'publish validation refuses it');
+    assert.strictEqual((await P.publishPaper(draft.id, 't')).ok, false, 'publish refused');
+    const other = ok(await P.createPaper({ seriesId: 1, title: 'Other draft', testType: 'CUSTOM', durationMinutes: 30, patternId: null, sections: [{ key: 'S1', name: 'Physics', subjectId: 1, questionCount: 10, questionTypes: ['objective'] }] }, 't'));
+    const place = await P.setSectionQuestions(other.id, 'S1', [hidden[0]], other.version, 't');
+    assert.strictEqual(place.ok, false, 'cannot be placed in a test by hand');
+    const caps = TSDB().captureQuestionSnapshotsForPaper([1, ...hidden]);
+    assert.deepStrictEqual(Object.keys(caps), ['1'], 'paper snapshots skip it');
+    // defence in depth: even a published snapshot that lists it never gives it to a student
+    const attempts0 = fs.existsSync(path.join(DATA, 'test-attempts.json')) ? fs.readFileSync(path.join(DATA, 'test-attempts.json'), 'utf8') : null;
+    const fake = { ...draft, status: 'Published', sections: draft.sections.map((x, i) => ({ ...x, questionIds: i ? x.questionIds : [1, ...x.questionIds] })) };
+    fake.published = P.buildSnapshot(fake, 't');
+    const st = await ENG.startAttemptV2({ studentId: 77001, studentName: 'S', studentEmail: 's@x.test', test: fake, series: { id: 1, title: 'S', examTag: 'BITSAT', targetYear: 2027 } });
+    assert.ok(st.ok, JSON.stringify(st));
+    assert.deepStrictEqual(Object.keys(st.value.attempt.questionSnapshots).map(Number), [1], 'attempt holds only the committed question');
+    if (attempts0 === null) fs.unlinkSync(path.join(DATA, 'test-attempts.json')); else fs.writeFileSync(path.join(DATA, 'test-attempts.json'), attempts0);
+    ok(await P.deletePaper(other.id, 0));
+    // after recovery: gone everywhere
+    assert.ok((await COM.recoverInterruptedImports('t'))[0].ok);
+    sameData(before, snap(), 'recovered');
+    // a committed import is visible
+    const committed = journal().filter((b) => b.status === 'COMMITTED' && b.importId).pop();
+    assert.ok(committed.questionIds.every((qid) => QDB.getAdminQuestions().some((q) => q.id === qid)), 'committed import listed');
+  });
   await t('C5 restricted role: Chapter/Topic create permission missing → 403 LIBRARY_PERMISSION_REQUIRED naming the permission and the entries; nothing written; existing chapters still import', async () => {
     const before = snap(), j0 = journal().length;
     const { res } = await commit(1, [mcq('BITSAT', 'Physics', 'Brand New Chapter', 'c5'), mcq('BITSAT', 'Physics', 'Physics Basics', 'c5 b', { topic: 'Brand new topic' })], { canCreateLibrary: false });
@@ -378,7 +500,10 @@ const QS = () => require('../frontend/lib/db/question-series.ts');
     liveSame('live failAt'); assert.strictEqual(JSON.stringify(P.getPaper(live[0].id).sections.map((x) => x.questionIds)), liveQ0);
     assert.strictEqual(crashedImport(5, [mcq('BITSAT', 'Physics', 'Physics Basics', 'c6 crash')], { confirmLiveTest: true }, 'after-questions').status, 137);
     const pend = journal().find((x) => x.status === 'PENDING');
-    assert.ok(r('questions.json').some((q) => q.importId === pend.importId && P.getPaper(live[0].id).sections[0].questionIds.includes(q.id)), 'crash left the question in the live test');
+    const pq = r('questions.json').filter((q) => q.importId === pend.importId);
+    assert.ok(pq.length === 1 && r('test-series.json').find((x) => x.id === 5).questionIds.includes(pq[0].id), 'crash left the question in the series list');
+    assert.ok(!P.getPaper(live[0].id).sections[0].questionIds.includes(pq[0].id), 'but NOT in the live test: an unfinished import is never mirrored');
+    assert.strictEqual(JSON.stringify(P.getPaper(live[0].id).sections.map((x) => x.questionIds)), liveQ0, 'live test keeps its last good state');
     const rc = await COM.recoverInterruptedImports('test');
     assert.ok(rc.length === 1 && rc[0].ok, JSON.stringify(rc));
     liveSame('live crash'); assert.strictEqual(JSON.stringify(P.getPaper(live[0].id).sections.map((x) => x.questionIds)), liveQ0, 'live test list restored');

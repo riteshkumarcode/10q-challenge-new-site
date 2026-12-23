@@ -29,6 +29,7 @@
 // ==============================================================================
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import os from 'node:os';
 import { parseCsv } from '@/lib/admin/csv';
 import { readSubjectsFromDb, isSubjectAssignedToCourse } from '@/lib/db/subjects';
 import { readQuestionsFromDb, type QuestionInput } from '@/lib/db/questions';
@@ -125,6 +126,8 @@ export interface ImportAnalysis {
   fullMockReady: boolean;     // every configured part (and the bonus) has exactly its configured count
   alreadyImported: ImportBatch | null;
 }
+export interface ImportLease { owner: string; pid: number; host: string; op: 'commit' | 'rollback'; claimedAt: string; expiresAt: string }
+
 export interface ImportBatch {
   batchId: string;
   categoryKey: string;
@@ -146,6 +149,14 @@ export interface ImportBatch {
   status: 'PENDING' | 'COMMITTED' | 'COMMITTED_TEST_NOT_UPDATED' | 'ROLLED_BACK' | 'ROLLBACK_FAILED';
   /** Unique id of this import attempt; every record it creates carries it. Absent on older batches. */
   importId?: string;
+  /**
+   * Exclusive processing lease: the one process instance allowed to commit or roll back this import.
+   * Claimed / renewed / released only inside the journal store's locked read-modify-write (cross-process
+   * lock file), so two processes can never both hold it. Cleared when the import is finished.
+   */
+  lease?: ImportLease | null;
+  /** false between the commit point and the refresh of mirrored (migrated) tests; recovery finishes it. */
+  mirrorsSynced?: boolean;
   target?: string;
   note: string | null;
   createdAt: string;
@@ -785,22 +796,82 @@ export const listBatches = () => readJsonArraySafe<ImportBatch>(IMPORTS);
 export const pendingImports = () => readJsonArraySafe<ImportBatch>(IMPORTS).filter((b) => b.status === 'PENDING');
 
 /** Journal step 0: record the import as PENDING before anything is written. */
+// ---- processing lease (one commit or recovery per import id at a time)
+const GL = globalThis as unknown as { __tenqImportInstance?: string };
+/** This process instance (a restarted process — even with the same pid — is another instance). */
+export const importInstanceId = (): string => (GL.__tenqImportInstance ||= crypto.randomUUID());
+/** Lease length; renewed before every step. TENQ_IMPORT_LEASE_MS is honoured in tests only. */
+export const leaseMs = (): number => (process.env.NODE_ENV === 'test' && Number(process.env.TENQ_IMPORT_LEASE_MS) > 0 ? Number(process.env.TENQ_IMPORT_LEASE_MS) : 120_000);
+function pidAlive(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === 'EPERM'; }
+}
+/** Can this instance take the lease? Yes if none, ours, expired, or held by a dead process on this host. */
+export function leaseAvailable(l: ImportLease | null | undefined, nowMs = Date.now()): boolean {
+  if (!l) return true;
+  if (l.owner === importInstanceId()) return true;
+  if (!(Date.parse(l.expiresAt) > nowMs)) return true;
+  if (l.host === os.hostname()) {
+    if (Number(l.pid) === process.pid) return true; // an earlier incarnation that had our pid (e.g. container restart)
+    if (!pidAlive(Number(l.pid))) return true;
+  }
+  return false;
+}
+const newLease = (op: ImportLease['op']): ImportLease => {
+  const t = Date.now();
+  return { owner: importInstanceId(), pid: process.pid, host: os.hostname(), op, claimedAt: new Date(t).toISOString(), expiresAt: new Date(t + leaseMs()).toISOString() };
+};
+
+/** Write the PENDING journal record (with this instance's commit lease) before any data is written. */
 export function beginImport(b: ImportBatch): Promise<ImportBatch> {
   return mutateJsonStores<ImportBatch>([IMPORTS], (rows) => {
     const list = rows[IMPORTS] as ImportBatch[];
     const done = list.find((x) => x.batchId === b.batchId && Number(x.seriesId) === Number(b.seriesId) && isCommitted(x));
     if (done) throw new Error(`This file was already imported into this series on ${done.createdAt.slice(0, 10)}.`);
     if (list.some((x) => x.status === 'PENDING' && x.batchId === b.batchId && Number(x.seriesId) === Number(b.seriesId))) throw new Error('An earlier import of this file is still being finished or recovered. Try again in a moment.');
-    return { rows: { [IMPORTS]: [...list, { ...b, status: 'PENDING' }] }, result: b };
+    const rec: ImportBatch = { ...b, status: 'PENDING', lease: newLease('commit') };
+    return { rows: { [IMPORTS]: [...list, rec] }, result: rec };
   });
 }
-/** Update one journal record (commit point, rollback outcome). Returns null when it does not exist. */
-export function updateImport(importId: string, patch: Partial<ImportBatch>, expect?: ImportBatch['status']): Promise<ImportBatch | null> {
+
+/**
+ * Take the lease of an import in one of `statuses` for `op`. Returns the record, or a reason: 'busy'
+ * (another live process holds it), 'state' (not in an allowed status) or 'missing'.
+ */
+export function claimImport(importId: string, op: ImportLease['op'], statuses: ImportBatch['status'][]): Promise<{ ok: true; rec: ImportBatch } | { ok: false; reason: 'busy' | 'state' | 'missing'; rec: ImportBatch | null }> {
+  return mutateJsonStores<any>([IMPORTS], (rows) => {
+    const list = rows[IMPORTS] as ImportBatch[];
+    const i = list.findIndex((x) => x.importId === importId);
+    if (i < 0) return { rows: null, result: { ok: false, reason: 'missing', rec: null } };
+    if (!statuses.includes(list[i].status)) return { rows: null, result: { ok: false, reason: 'state', rec: list[i] } };
+    if (!leaseAvailable(list[i].lease)) return { rows: null, result: { ok: false, reason: 'busy', rec: list[i] } };
+    const next = list.slice(); next[i] = { ...list[i], lease: newLease(op) };
+    return { rows: { [IMPORTS]: next }, result: { ok: true, rec: next[i] } };
+  });
+}
+
+export class LeaseLostError extends Error {}
+/** Extend this instance's lease; throws LeaseLostError if another process has taken it over. */
+export function renewLease(importId: string): Promise<void> {
+  return mutateJsonStores<void>([IMPORTS], (rows) => {
+    const list = rows[IMPORTS] as ImportBatch[];
+    const i = list.findIndex((x) => x.importId === importId);
+    if (i < 0 || list[i].lease?.owner !== importInstanceId()) throw new LeaseLostError(`Import ${importId} is being handled by another process.`);
+    const next = list.slice(); next[i] = { ...list[i], lease: { ...list[i].lease!, expiresAt: new Date(Date.now() + leaseMs()).toISOString() } };
+    return { rows: { [IMPORTS]: next }, result: undefined };
+  });
+}
+
+/**
+ * Update one journal record (commit point, rollback outcome). Returns null when it does not exist.
+ * With `expect`, the record must be in that status; with `leased`, this instance must hold its lease.
+ */
+export function updateImport(importId: string, patch: Partial<ImportBatch>, expect?: ImportBatch['status'], leased = false): Promise<ImportBatch | null> {
   return mutateJsonStores<ImportBatch | null>([IMPORTS], (rows) => {
     const list = rows[IMPORTS] as ImportBatch[];
     const i = list.findIndex((x) => x.importId === importId);
     if (i < 0) return { rows: null, result: null };
     if (expect && list[i].status !== expect) throw new Error(`Import ${importId} is ${list[i].status}, not ${expect}.`);
+    if (leased && list[i].lease?.owner !== importInstanceId()) throw new LeaseLostError(`Import ${importId} is being handled by another process.`);
     const next = list.slice(); next[i] = { ...list[i], ...patch };
     return { rows: { [IMPORTS]: next }, result: next[i] };
   });

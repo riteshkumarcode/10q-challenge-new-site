@@ -1,4 +1,5 @@
 import { seriesDuplicateKey } from './question-identity';
+import { visibleRecords } from '../testseries/import-visibility';
 import fs from 'fs';
 import path from 'path';
 import { readCoursesFromDb } from './courses';
@@ -358,7 +359,7 @@ export function getAdminQuestions(filters?: {
     topicCode?: string;
   }
 > {
-  const all = readQuestionsFromDb();
+  const all = visibleRecords(readQuestionsFromDb()); // the Question Bank lists committed questions only
   const courses = readCoursesFromDb();
   const subjects = readSubjectsFromDb();
   const chapters = readChaptersFromDb();

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import { getQuestionById, deleteQuestion, getQuestionDependencies } from '@/lib/db/questions';
 import { updateQuestionWithSeries } from '@/lib/db/question-series';
 import { requireAdmin } from '@/lib/auth/serverAuth';
@@ -26,7 +27,7 @@ export async function GET(
 
     const question = getQuestionById(questionId);
 
-    if (!question) {
+    if (!question || !visibleRecords([question]).length) { // a question of an unfinished import is not shown
       return NextResponse.json({ success: false, error: 'Question not found.' }, { status: 404 });
     }
 

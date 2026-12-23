@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import { setTestSeriesQuestionOrder } from '@/lib/db/question-series';
 import {
   getTestSeriesById,
@@ -53,11 +54,11 @@ export async function GET(
   const difficultyParam = searchParams.get('difficulty');
   const searchParam = searchParams.get('search');
 
-  const allQuestions = readQuestionsFromDb();
+  const allQuestions = visibleRecords(readQuestionsFromDb()); // committed questions only
   const allCourses = readCoursesFromDb().filter((c) => c.isActive !== false);
   const allSubjects = readSubjectsFromDb().filter((s) => s.isActive !== false);
-  const allChapters = readChaptersFromDb().filter((c) => c.isActive !== false);
-  const allTopics = readTopicsFromDb().filter((t) => t.isActive !== false);
+  const allChapters = visibleRecords(readChaptersFromDb()).filter((c) => c.isActive !== false);
+  const allTopics = visibleRecords(readTopicsFromDb()).filter((t) => t.isActive !== false);
 
   const courseMap = new Map<number, string>();
   // All courses (archived included): a paper's course must still be named in the admin screen.
@@ -250,7 +251,7 @@ async function PUT_handler(
   const cleanIds = questionIds.map((n: any) => Number(n)).filter((n) => !isNaN(n) && n > 0);
 
   // Validate that all questions exist in Question Master
-  const allQuestions = readQuestionsFromDb();
+  const allQuestions = visibleRecords(readQuestionsFromDb()); // a question of an unfinished import cannot be linked
   const validIdSet = new Set(allQuestions.map((q) => Number(q.id)));
   const invalidIds = cleanIds.filter((qid) => !validIdSet.has(qid));
 

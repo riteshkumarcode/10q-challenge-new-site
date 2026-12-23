@@ -83,7 +83,7 @@ Nothing there depends on the retired section column.
 An import never changes an existing question record, an attempt record or a result. It only adds new question records and extends question lists.
 
 - **Draft tests only for "existing test".** Importing into a chosen test is refused unless the test is a Draft.
-- **Mirrored published (migrated) test.** It needs the explicit confirmation above. The new questions reach it through the normal series update. When the series has attempts, that update first archives the previous question list as a version with frozen question snapshots and then increases the series version. It then rebuilds the test's published snapshot, which is what *new* attempts start from.
+- **Mirrored published (migrated) test.** It needs the explicit confirmation above. The new questions reach it only **after the commit point**. While the import is unfinished, the series list holds questions that are not yet visible, so the mirror refresh keeps the test at its last good state. Right after the commit, the import refreshes the mirror (the journal records `mirrorsSynced`, and recovery finishes the refresh if the process stops in between). When the series has attempts, the series update first archives the previous question list as a version with frozen question snapshots and then increases the series version. The refresh rebuilds the test's published snapshot, which is what *new* attempts start from.
 - **Attempts already started or submitted** keep their own frozen question snapshot (engine v2, and the legacy engine since snapshots were introduced). Older legacy attempts without a snapshot resolve their questions through their recorded paper version, which keeps the original list.
 
 Verified over HTTP with real student attempts on the published migrated test (suite step X10):
@@ -110,6 +110,30 @@ The import needs the Test Series permission. Creating new Chapter Library entrie
 
 Adding a role with that permission mix is a product decision and was not made here.
 
+## Visibility of unfinished imports
+
+Every record an import writes before its commit point carries its `importId`: questions, Chapter Library chapters and topics, and draft tests. Such a record is **visible only when its import's journal record is `COMMITTED`**. Records of `PENDING`, `ROLLED_BACK` and `ROLLBACK_FAILED` imports are hidden, as is an `importId` with no journal record. Records without an `importId` (everything created any other way, and all older data) are unaffected. The filter is `visibleRecords()` in `lib/testseries/import-visibility.ts`. It reads the journal only when a tagged record is met.
+
+It is applied where records are **selected or listed**:
+
+- **Student attempts:**
+  - engine v2 start (`startAttemptV2`) and the legacy start (`createTestAttempt`) never put a hidden question into an attempt, even if a snapshot lists it;
+  - legacy paper resolution, snapshot capture and distribution (`lib/db/test-series.ts`);
+  - student test listings (`studentTestsForSeries`).
+- **Published test question lists:**
+  - publishing is refused while a test holds an unavailable question;
+  - a mirrored migrated test is not refreshed with unfinished questions (see Published tests);
+  - a hidden question cannot be placed in a test by hand (`setSectionQuestions`); only the import that wrote it can place it.
+- **Question Bank and admin views:**
+  - `GET /api/admin/questions` (Question Bank list); `GET /api/admin/questions/{id}` returns 404;
+  - the Test Builder question picker, the series question view and the legacy series linker;
+  - test detail question rows and the overview counts.
+- **Chapter / topic lists:**
+  - the Chapter Library view and import matching;
+  - `/api/admin/chapters`, `/api/admin/topics`, `/api/chapters`, `/api/topics` and the linker's filter lists.
+
+Write paths, the import itself, rollback, duplicate checks, deletion protection, the audit loaders and the data export keep reading **every** record. So a hidden record is never dropped from a store, never duplicated, and never deleted by accident. Existing question records and historical attempts are unchanged. Rolled-back records are deleted; anything a failed rollback had to keep stays hidden.
+
 ## Crash safety (import journal and recovery)
 
 The stores are JSON files, each written atomically (temp file, fsync, rename). There is no transaction across files, so the import uses a durable journal with an import ID and an idempotent compensating rollback (`lib/testseries/import-commit.ts`):
@@ -126,6 +150,27 @@ The stores are JSON files, each written atomically (temp file, fsync, rename). T
 - at server start (`instrumentation-node.ts`; logged as `[import-recovery]`);
 - before every new import;
 - when the import history is opened.
+
+**One operation per import id at a time (processing lease).** Each journal record carries a lease `{owner, pid, host, op, expiresAt}`:
+
+- The owner is a random id for this process instance, so a restarted process counts as a new owner even with the same pid.
+- The lease is claimed, renewed and released only inside the journal store's locked read-modify-write. That store uses an exclusive lock file (`O_EXCL`) shared by all processes on the server, so claiming is an atomic compare-and-set across processes.
+- `beginImport` takes the commit lease.
+- The commit renews the lease before every step. The commit point (`PENDING → COMMITTED`) is written only while this instance still holds it.
+- A rollback or recovery must claim the lease first. If another *live* process holds it, nothing is changed and the import is reported as busy (skipped).
+- A lease can be taken over only when it has expired (2 minutes, renewed at every step), or when its holder is a dead process on this host.
+- A commit whose lease was taken over stops at its next step and never commits.
+
+This uses the existing store-locking mechanism rather than a database lock: the data these imports write lives in the JSON stores, so a PostgreSQL lock would not cover the files being changed.
+
+Tested with real processes (offline C4d):
+
+- A second recovery is refused while a rollback holds the lease.
+- Two recoveries started at the same moment do the work exactly once.
+- A commit running in another live process is left alone by recovery and then commits.
+- A commit stalled past its lease is rolled back, and it then fails cleanly instead of committing.
+
+Over HTTP (X17), the history's recovery leaves an import running in another process alone.
 
 **The rollback is idempotent and runs in this order:**
 
@@ -149,7 +194,11 @@ Running it again, or after it was itself interrupted, finishes the remaining wor
 
 ## Limitations
 
-- **Single application instance.** The import lock and the "running now" set are in process memory (`globalThis`). Production runs one container and one Node process. Running several instances against the same data directory would need a cross-process lease before recovery could run safely.
-- **Window after a crash.** Between a crash and the next recovery (at most until the next server start, import or history view), the partial questions are visible in the series list and the Question Bank. They are not in any published test unless the series has a mirrored live test and the confirmation was given; then they would also be visible to new attempts in that window. Recovery removes them from the series list.
+- **Production assumption: a single application instance on one host** (one container, one Node process, one data directory), which is how production runs today.
+  - Within that instance, imports and recoveries are also serialized by an in-process lock (`globalThis`).
+  - Across processes on the same host, the journal lease and the store lock file guarantee one operation per import id.
+  - Running several hosts against one shared data directory is **not supported**. A dead holder on another host is only detected when its 2-minute lease expires, and the lock file depends on the shared file system.
+- **Rare legacy count display.** Between a crash and recovery, an unfinished question still sits in its series' `questionIds`. Every reader that selects questions filters it out. The only remaining effect is the legacy student series detail page (for series without a migrated test, which production does not have), whose question count could include it.
+- **A `ROLLBACK_FAILED` import's records stay hidden until an administrator resolves the reason.** Only a manually changed test can cause this state.
 - **Version counters.** After a rollback, a mirrored migrated test and a series whose list was changed and restored have the same content but a higher version counter.
 - **Untested hardware cases.** A power cut during the write of a single store file is handled by the atomic rename and was not tested on hardware.

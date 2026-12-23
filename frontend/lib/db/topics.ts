@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { visibleRecords } from '../testseries/import-visibility';
 import path from 'path';
 import { readCoursesFromDb } from './courses';
 import { readSubjectsFromDb, readCourseSubjectsFromDb } from './subjects';
@@ -381,7 +382,7 @@ export function getAdminTopics(filters?: {
     chapterCode?: string;
   }
 > {
-  const all = readTopicsFromDb();
+  const all = visibleRecords(readTopicsFromDb()); // entries of an unfinished import are not listed
   const courses = readCoursesFromDb();
   const subjects = readSubjectsFromDb();
   const chapters = readChaptersFromDb();
@@ -465,7 +466,7 @@ export function getTopicById(id: number): TopicRecord | null {
 
 // Query: Get topics for a specific chapter (active only)
 export function getTopicsByChapter(chapterId: number): TopicRecord[] {
-  const all = readTopicsFromDb();
+  const all = visibleRecords(readTopicsFromDb()); // entries of an unfinished import are not listed
   const chId = Number(chapterId);
 
   return all

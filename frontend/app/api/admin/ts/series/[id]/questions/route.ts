@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import { MODULE, adminFor, idParam, bad, serverError } from '@/lib/testseries/admin-api';
 import { getTestSeriesById } from '@/lib/db/test-series';
 import { readQuestionsFromDb } from '@/lib/db/questions';
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest, { params }: P) {
     const topics = new Map(readJsonArraySafe<any>('topics.json').map((t) => [Number(t.id), { name: String(t.topicName), archived: !!t.archived }]));
     const inTests = new Map<number, Array<{ id: number; title: string; status: string; bonus: boolean }>>();
     for (const p of papersForSeries(id)) for (const s of p.sections) for (const q of s.questionIds) inTests.set(Number(q), [...(inTests.get(Number(q)) || []), { id: Number(p.id), title: p.title, status: p.status, bonus: !!s.isBonus }]);
-    const rows = readQuestionsFromDb().filter((q) => Number(q.testSeriesId) === id).map((q) => {
+    const rows = visibleRecords(readQuestionsFromDb()).filter((q) => Number(q.testSeriesId) === id).map((q) => {
       const ch = Number(q.chapterId) > 0 ? chapters.get(Number(q.chapterId)) : null;
       const tp = Number(q.topicId) > 0 ? topics.get(Number(q.topicId)) : null;
       return {

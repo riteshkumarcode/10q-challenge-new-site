@@ -419,6 +419,54 @@ const file = (name, buf) => ({ fileName: name, contentBase64: buf.toString('base
     assert.ok(mine.length >= 5 && mine.every((b) => b.status === 'COMMITTED' && b.importId), JSON.stringify(mine.map((b) => [b.seriesId, b.status])));
   });
 
+  await step('X17', 'unfinished import is invisible and protected: while an import runs in another process (paused after writing its questions and a new chapter into a live series), no admin list / library / series view / chapter or topic API shows it, the student test page keeps its question count, and the history (which runs recovery) shows it "In progress" without touching it; after its commit everything appears and new attempts get it', async () => {
+    const sid = ctx.liveSeries || ctx.bits;
+    const live = readStore('test-papers').find((p) => p.legacy && !p.detached && p.status === 'Published' && p.seriesId === sid);
+    const MARK = `PENDX${RUN}`;
+    const rows = [mcq('BITSAT', 'Physics', `${MARK} chapter`, { topic: `${MARK} topic`, question: `${MARK} q1`, option_a: `${MARK} a`, option_b: 'b', option_c: 'c', option_d: 'd' }), mcq('BITSAT', 'Physics', '', { question: `${MARK} q2` })];
+    const child = path.join(ROOT, 'x17-child.js');
+    fs.writeFileSync(child, `
+      process.env.DATA_STORE_DIR = ${JSON.stringify(DATA)}; process.env.NODE_ENV = 'test';
+      require(${JSON.stringify(path.join(__dirname, 'lib', 'ts-require'))});
+      const COM = require(${JSON.stringify(path.join(REPO, 'frontend', 'lib', 'testseries', 'import-commit.ts'))});
+      const IMP = require(${JSON.stringify(path.join(REPO, 'frontend', 'lib', 'testseries', 'question-import.ts'))});
+      const a = JSON.parse(process.env.X17); const buf = Buffer.from(a.csv, 'base64');
+      const an = IMP.analyse(IMP.readUploadSheets('x17.csv', buf), COM.seriesContext(a.sid).ctx);
+      if (an.errors.length) { console.log('ERRORS ' + JSON.stringify(an.errors.slice(0, 3))); process.exit(3); }
+      COM.commitImport({ seriesId: a.sid, batchId: an.batchId, fileName: 'x17.csv', buf, target: 'bank', canCreateLibrary: true, confirmLiveTest: true }, 'x17 other process', { pauseAt: 'after-questions', pauseMs: 15000 })
+        .then((r) => { console.log('RESULT ' + JSON.stringify(r)); process.exit(0); });
+    `);
+    const { spawn } = require('child_process');
+    const pr = spawn(process.execPath, [child], { env: { ...process.env, X17: JSON.stringify({ sid, csv: csv(rows).toString('base64') }) } });
+    let out = ''; pr.stdout.on('data', (d) => { out += d; }); pr.stderr.on('data', (d) => { out += d; });
+    const exited = new Promise((r) => pr.on('exit', (code) => r(code)));
+    const t0 = Date.now();
+    let rec = null;
+    while (Date.now() - t0 < 60000) { rec = readStore('ts-question-imports').find((b) => b.fileName === 'x17.csv' && b.status === 'PENDING'); if (rec && readStore('questions').filter((q) => q.importId === rec.importId).length === 2) break; rec = null; await new Promise((r) => setTimeout(r, 100)); }
+    assert.ok(rec, `child did not reach its pause: ${out}`);
+    const count = (t) => (t.match(new RegExp(MARK, 'g')) || []).length;
+    const urls = ['/api/admin/questions', '/api/admin/chapters', '/api/admin/topics', '/api/admin/ts/chapter-library', `/api/admin/ts/series/${sid}/questions`, `/api/admin/test-series/${sid}/questions`, '/api/chapters', '/api/topics'];
+    for (const u of urls) { const r = await A.req('GET', u); ok(r, 200, u); assert.strictEqual(count(r.text + JSON.stringify(r.json)), 0, `${u} shows the unfinished import`); }
+    let n0 = null;
+    if (live) { const d = await S.req('GET', `/api/student/tests/${live.id}`); if (d.status === 200 && d.json?.data?.totalQuestions !== undefined) n0 = d.json.data.totalQuestions; }
+    const h = await A.req('GET', `/api/admin/ts/imports?seriesId=${sid}`);
+    ok(h, 200, 'history');
+    assert.strictEqual(h.json.data.find((b) => b.importId === rec.importId)?.status, 'PENDING', 'history recovery left the running import alone');
+    assert.strictEqual(readStore('questions').filter((q) => q.importId === rec.importId).length, 2, 'running import untouched');
+    if (live) assert.ok(!readStore('test-papers').find((p) => p.id === live.id).sections.some((x) => x.questionIds.some((id) => readStore('questions').some((q) => q.id === id && q.importId === rec.importId))), 'live test does not list the unfinished questions');
+    assert.strictEqual(await exited, 0, out);
+    assert.match(out, /RESULT \{"ok":true/, out);
+    assert.strictEqual(readStore('ts-question-imports').find((b) => b.importId === rec.importId).status, 'COMMITTED');
+    const after = await A.req('GET', '/api/admin/questions');
+    assert.ok(count(JSON.stringify(after.json)) >= 2, 'committed questions listed');
+    assert.ok(count(JSON.stringify((await A.req('GET', '/api/admin/ts/chapter-library')).json)) >= 1, 'committed chapter listed');
+    if (live && n0 !== null) {
+      const d = await S.req('GET', `/api/student/tests/${live.id}`);
+      assert.strictEqual(d.json.data.totalQuestions, n0 + 2, 'after the commit the live test offers the questions to new attempts');
+      console.log(`     (student test page: ${n0} questions while the import was running, ${n0 + 2} after its commit)`);
+    }
+  });
+
   const pass = results.filter((r) => r[1] === 'PASS').length, skip = results.filter((r) => r[1] === 'SKIP').length, fail = results.length - pass - skip;
   console.log(`\n${pass} passed, ${fail} failed, ${skip} skipped`);
   fs.writeFileSync(path.join(__dirname, 'test-ts-excel-library-http-results.json'), JSON.stringify({ at: new Date().toISOString(), port: PORT, pass, fail, skip, results }, null, 2));

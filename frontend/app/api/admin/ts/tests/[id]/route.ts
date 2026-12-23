@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { visibleRecords } from '@/lib/testseries/import-visibility';
 import { MODULE, adminFor, readJson, respond, bad, idParam, expected, posId, serverError } from '@/lib/testseries/admin-api';
 import { deletePaper, duplicatePaper, getPaper, publishPaper, questionType, setPaperStatus, setSectionQuestions, updatePaper, validatePaper } from '@/lib/testseries/papers';
 import { readQuestionsFromDb } from '@/lib/db/questions';
@@ -21,7 +22,7 @@ export async function GET(req: NextRequest, { params }: P) {
   if (!id) return bad('Invalid id.');
   const t = getPaper(id);
   if (!t) return bad('Test not found.', 404);
-  const qs = new Map(readQuestionsFromDb().map((q) => [Number(q.id), q]));
+  const qs = new Map(visibleRecords(readQuestionsFromDb()).map((q) => [Number(q.id), q]));
   const sections = t.sections.map((s) => ({
     ...s,
     questions: s.questionIds.map((qid) => {

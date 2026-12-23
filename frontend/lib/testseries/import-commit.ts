@@ -17,14 +17,14 @@
 // ==============================================================================
 import { getTestSeriesById } from '@/lib/db/test-series';
 import { bulkCreateQuestionsInSeries, removeCreatedQuestions } from '@/lib/db/question-series';
-import { createPaper, deletePaper, getPaper, papersForSeries, readPapersStore as readPapers, setSectionQuestions, stripQuestionsFromDraftPapers } from './papers';
+import { createPaper, deletePaper, getPaper, papersForSeries, readPapersStore as readPapers, setSectionQuestions, stripQuestionsFromDraftPapers, syncLegacyTestFromSeries } from './papers';
 import { readQuestionsFromDb } from '@/lib/db/questions';
 import crypto from 'node:crypto';
 import { getPattern } from './library';
 import { bundlesForSeries } from './selling';
 import { createImportEntries, removeTaggedEntries, type CreatedEntries } from './chapter-library';
 import {
-  analyse, beginImport, buildContext, importsInFlight, categoryOfSeries, categoryPatternIds, findBatch, listBatches, pendingImports, readUploadSheets, toQuestionInput, updateImport,
+  analyse, beginImport, buildContext, claimImport, importsInFlight, categoryOfSeries, categoryPatternIds, findBatch, LeaseLostError, listBatches, pendingImports, readUploadSheets, renewLease, toQuestionInput, updateImport,
   type ImportAnalysis, type ImportRow, type RowIssue,
 } from './question-import';
 
@@ -95,7 +95,7 @@ class StepError extends Error { constructor(message: string, public status = 400
  * Test hooks (module API only, never reachable over HTTP): failAt throws at a step (application
  * exception); crashAt ends the process abruptly at a step, as a power cut or kill would.
  */
-export async function commitImport(input: CommitInput, actor: string, opts: { failAt?: FaultPoint; crashAt?: FaultPoint } = {}): Promise<CommitResult> {
+export async function commitImport(input: CommitInput, actor: string, opts: { failAt?: FaultPoint; crashAt?: FaultPoint; pauseAt?: FaultPoint; pauseMs?: number } = {}): Promise<CommitResult> {
   // An unfinished import from a crashed / restarted process is rolled back before a new one starts.
   await recoverInterruptedImports('recovery before import');
   const seriesId = Number(input.seriesId) || 0;
@@ -152,9 +152,12 @@ export async function commitImport(input: CommitInput, actor: string, opts: { fa
 
   // ---- write (journal first), rolled back by import id if anything fails before the commit point
   const importId = crypto.randomUUID();
-  const fault = (p: FaultPoint) => {
+  // Between steps: test hooks, then the lease is renewed (throws if recovery in another process took it over).
+  const fault = async (p: FaultPoint) => {
     if (opts.crashAt === p) { console.error(`[commitImport] simulated crash (${p})`); process.exit(137); }
     if (opts.failAt === p) throw new StepError(`Injected failure (${p}).`, 500);
+    if (opts.pauseAt === p && opts.pauseMs) await new Promise((r) => setTimeout(r, opts.pauseMs));
+    await renewLease(importId);
   };
   const where = (i: number) => { const r = an.rows[i - 1]; return r ? { sheet: r.sheet, row: r.row } : { row: 0 }; };
   const startedAt = new Date().toISOString();
@@ -173,7 +176,7 @@ export async function commitImport(input: CommitInput, actor: string, opts: { fa
     });
   } catch (e: any) { return fail(409, e?.message || 'The import could not be started.'); }
   try {
-    fault('after-journal');
+    await fault('after-journal');
     // 1. Chapter Library entries
     let created: CreatedEntries = { chapterIds: {}, topicIds: {}, createdChapterIds: [], createdTopicIds: [] };
     if (an.newChapters.length || an.newTopics.length) {
@@ -182,7 +185,7 @@ export async function commitImport(input: CommitInput, actor: string, opts: { fa
         topics: an.newTopics.map((t) => ({ ref: t.ref, chapterId: t.chapterId, chapterRef: t.chapterRef, name: t.name })),
       }, actor, importId);
     }
-    fault('after-library');
+    await fault('after-library');
 
     // 2. questions (validated again by the bank writer, written in one store write)
     const inputs = an.rows.map((r) => toQuestionInput(r, seriesId, series.examId ? Number(series.examId) : null, {
@@ -195,7 +198,7 @@ export async function commitImport(input: CommitInput, actor: string, opts: { fa
     const res = await bulkCreateQuestionsInSeries(inputs, actor);
     if (!res.success || !res.written) throw new StepError('The questions could not be written; nothing was imported.', 400, res.errors.slice(0, 200).map((x) => ({ ...where(x.row), message: x.error })));
     const ids = res.created.map((q) => Number(q.id));
-    fault('after-questions');
+    await fault('after-questions');
     const idsBy = new Map<string, number[]>();
     an.rows.forEach((r, i) => idsBy.set(keyOf(r), [...(idsBy.get(keyOf(r)) || []), ids[i]]));
 
@@ -224,17 +227,26 @@ export async function commitImport(input: CommitInput, actor: string, opts: { fa
         const sec = placeFor(paper.sections, k, grouped.get(k)?.[0]?.subjectId ?? null);
         if (!sec) throw new StepError(`The test has no place for "${k}" questions.`, 400);
         const current = (getPaper(testId)!.sections.find((s: any) => s.key === sec.key)?.questionIds || []) as number[];
-        const r = await setSectionQuestions(testId, sec.key, [...current, ...qids], version, actor);
+        const r = await setSectionQuestions(testId, sec.key, [...current, ...qids], version, actor, { importId });
         if (!r.ok) throw new StepError(`The questions could not be placed in the test: ${r.error}`, r.status);
         version = Number(r.value.version);
       }
     }
-    fault('after-paper');
+    await fault('after-paper');
 
-    // 4. commit point
-    await updateImport(importId, { status: 'COMMITTED', testId, questionIds: ids, createdChapterIds: created.createdChapterIds, createdTopicIds: created.createdTopicIds, committedAt: new Date().toISOString() }, 'PENDING');
+    // 4. commit point (only while this instance still holds the lease); the lease is released here
+    const mirrors = mirroringTests(seriesId).length > 0;
+    await updateImport(importId, { status: 'COMMITTED', testId, questionIds: ids, createdChapterIds: created.createdChapterIds, createdTopicIds: created.createdTopicIds, committedAt: new Date().toISOString(), lease: null, ...(mirrors ? { mirrorsSynced: false } : {}) }, 'PENDING', true);
+    // 5. now visible: refresh mirrored migrated tests (their published snapshot for NEW attempts). If this
+    //    is interrupted, recovery finishes it (mirrorsSynced stays false until then).
+    if (mirrors) await finishMirrors(importId, seriesId);
     return { ok: true, data: { batchId: an.batchId, created: ids.length, testId, createdChapters: created.createdChapterIds.length, createdTopics: created.createdTopicIds.length, fullMockReady: an.fullMockReady, bySection: an.bySection, liveTests: live.map((t) => ({ id: t.id, title: t.title })) } };
   } catch (err: any) {
+    if (err instanceof LeaseLostError) {
+      // Another process (recovery) took this import over; it rolls it back. Nothing more is done here.
+      console.error('[commitImport] lease lost', importId);
+      return fail(409, 'The import took too long and was rolled back by recovery. Nothing was imported; please try again.', { importId, rolledBack: true, undoErrors: [] });
+    }
     const se = err instanceof StepError ? err : new StepError(err?.message || 'The import failed.', 500);
     const rb = await rollbackImport(importId, actor, se.message);
     if (!rb.ok) console.error('[commitImport] rollback incomplete', importId, rb.errors);
@@ -243,63 +255,105 @@ export async function commitImport(input: CommitInput, actor: string, opts: { fa
   }
 }
 
+/** Refresh the mirrored migrated tests of a series after a commit, then mark the journal. */
+async function finishMirrors(importId: string, seriesId: number): Promise<boolean> {
+  try {
+    const series = getTestSeriesById(seriesId);
+    if (series) await syncLegacyTestFromSeries(series as any);
+    await updateImport(importId, { mirrorsSynced: true });
+    return true;
+  } catch (e: any) {
+    console.error('[import] mirrored test refresh failed; recovery will retry', importId, e?.message);
+    return false;
+  }
+}
+
+type RollbackResult = { ok: boolean; busy?: boolean; errors: string[]; removedQuestions: number; removedChapters: number; removedTopics: number; removedTests: number[] };
+
 /**
  * Remove everything an unfinished import wrote, found by its import id (and the journal), then mark
  * its journal record ROLLED_BACK. Idempotent and safe to repeat after an interruption. Never touches a
  * COMMITTED import, and never removes a question that a published / non-draft test holds (that is
  * reported as ROLLBACK_FAILED for an administrator instead).
+ *
+ * Exclusive: the import's lease is claimed first (atomically, in the journal store's cross-process
+ * lock), so only one commit or rollback can process an import id at a time. If another live process
+ * holds it, nothing is touched and `busy` is returned. `pauseAfterClaimMs` is a test hook.
  */
-export async function rollbackImport(importId: string, actor: string, reason: string): Promise<{ ok: boolean; errors: string[]; removedQuestions: number; removedChapters: number; removedTopics: number; removedTests: number[] }> {
+export async function rollbackImport(importId: string, actor: string, reason: string, opts: { pauseAfterClaimMs?: number } = {}): Promise<RollbackResult> {
+  const none = { removedQuestions: 0, removedChapters: 0, removedTopics: 0, removedTests: [] as number[] };
+  const claim = await claimImport(importId, 'rollback', ['PENDING', 'ROLLBACK_FAILED']);
+  if (!claim.ok) {
+    if (claim.reason === 'busy') return { ok: false, busy: true, errors: [`Import ${importId} is being processed by another process (${claim.rec?.lease?.op} lease until ${claim.rec?.lease?.expiresAt}); nothing was changed.`], ...none };
+    if (claim.reason === 'missing') { /* no journal record: still remove anything tagged with the id */ }
+    else return { ok: claim.rec!.status === 'ROLLED_BACK', errors: claim.rec!.status === 'ROLLED_BACK' ? [] : [`Import ${importId} is ${claim.rec!.status}; it is never rolled back.`], ...none };
+  }
+  const rec = claim.ok ? claim.rec : null;
+  if (opts.pauseAfterClaimMs) await new Promise((r) => setTimeout(r, opts.pauseAfterClaimMs));
+  const keep = async () => { if (rec) await renewLease(importId); };
   const errors: string[] = [];
-  const rec = listBatches().find((b) => b.importId === importId) || null;
-  if (rec && rec.status !== 'PENDING' && rec.status !== 'ROLLBACK_FAILED') return { ok: rec.status === 'ROLLED_BACK', errors: rec.status === 'ROLLED_BACK' ? [] : [`Import ${importId} is ${rec.status}; it is never rolled back.`], removedQuestions: 0, removedChapters: 0, removedTopics: 0, removedTests: [] };
-  const qIds = new Set<number>([...readQuestionsFromDb().filter((q) => q.importId === importId).map((q) => Number(q.id)), ...((rec?.questionIds || []).map(Number))]);
-  const removedTests: number[] = [];
-  // 1. tests: the draft test this import created is deleted; its questions leave every other draft test
-  for (const p of readPapers().filter((x) => x.importId === importId)) {
-    if (p.status !== 'Draft' || p.published) { errors.push(`test #${p.id} is ${p.status}; it was not deleted`); continue; }
-    const r = await deletePaper(Number(p.id), 0);
-    if (r.ok) removedTests.push(Number(p.id)); else errors.push(`test #${p.id}: ${r.error}`);
+  try {
+    const qIds = new Set<number>([...readQuestionsFromDb().filter((q) => q.importId === importId).map((q) => Number(q.id)), ...((rec?.questionIds || []).map(Number))]);
+    const removedTests: number[] = [];
+    // 1. tests: the draft test this import created is deleted; its questions leave every other draft test
+    for (const p of readPapers().filter((x) => x.importId === importId)) {
+      if (p.status !== 'Draft' || p.published) { errors.push(`test #${p.id} is ${p.status}; it was not deleted`); continue; }
+      const r = await deletePaper(Number(p.id), 0);
+      if (r.ok) removedTests.push(Number(p.id)); else errors.push(`test #${p.id}: ${r.error}`);
+    }
+    await keep();
+    let blocked: Array<{ id: number; status: string }> = [];
+    if (qIds.size) {
+      const s = await stripQuestionsFromDraftPapers(qIds, actor);
+      blocked = s.blocked;
+      for (const b of blocked) errors.push(`test #${b.id} (${b.status}) holds questions of this import; they were kept`);
+    }
+    await keep();
+    // 2. questions (also unlinked from every series list; migrated tests follow the series list)
+    let removedQuestions = 0;
+    if (qIds.size && !blocked.length) {
+      const present = new Set(readQuestionsFromDb().map((q) => Number(q.id)));
+      const ids = [...qIds].filter((id) => present.has(id));
+      const r = await removeCreatedQuestions(ids, actor);
+      if (r.success) removedQuestions = ids.length; else errors.push(`questions: ${r.error}`);
+    }
+    await keep();
+    // 3. Chapter Library entries the import created and nothing uses
+    let removedChapters = 0, removedTopics = 0;
+    if (!errors.length) {
+      const r = await removeTaggedEntries(importId);
+      removedChapters = r.removedChapters.length; removedTopics = r.removedTopics.length;
+      for (const k of r.kept) errors.push(`${k} kept`);
+    }
+    // 4. journal: the record stays as the audit trail; the lease is released
+    const ok = errors.length === 0;
+    if (rec) await updateImport(importId, { status: ok ? 'ROLLED_BACK' : 'ROLLBACK_FAILED', rolledBackAt: new Date().toISOString(), rollbackReason: reason.slice(0, 500), rollbackErrors: errors, questionIds: [], testId: rec.target === 'existing-test' ? rec.testId : null, lease: null }, undefined, true);
+    return { ok, errors, removedQuestions, removedChapters, removedTopics, removedTests };
+  } catch (e: any) {
+    if (e instanceof LeaseLostError) return { ok: false, busy: true, errors: [e.message], ...none };
+    throw e;
   }
-  let blocked: Array<{ id: number; status: string }> = [];
-  if (qIds.size) {
-    const s = await stripQuestionsFromDraftPapers(qIds, actor);
-    blocked = s.blocked;
-    for (const b of blocked) errors.push(`test #${b.id} (${b.status}) holds questions of this import; they were kept`);
-  }
-  // 2. questions (also unlinked from every series list; migrated tests follow the series list)
-  let removedQuestions = 0;
-  if (qIds.size && !blocked.length) {
-    const present = new Set(readQuestionsFromDb().map((q) => Number(q.id)));
-    const ids = [...qIds].filter((id) => present.has(id));
-    const r = await removeCreatedQuestions(ids, actor);
-    if (r.success) removedQuestions = ids.length; else errors.push(`questions: ${r.error}`);
-  }
-  // 3. Chapter Library entries the import created and nothing uses
-  let removedChapters = 0, removedTopics = 0;
-  if (!errors.length) {
-    const r = await removeTaggedEntries(importId);
-    removedChapters = r.removedChapters.length; removedTopics = r.removedTopics.length;
-    for (const k of r.kept) errors.push(`${k} kept`);
-  }
-  // 4. journal: the record stays as the audit trail
-  const ok = errors.length === 0;
-  if (rec) await updateImport(importId, { status: ok ? 'ROLLED_BACK' : 'ROLLBACK_FAILED', rolledBackAt: new Date().toISOString(), rollbackReason: reason.slice(0, 500), rollbackErrors: errors, questionIds: [], testId: rec.target === 'existing-test' ? rec.testId : null });
-  return { ok, errors, removedQuestions, removedChapters, removedTopics, removedTests };
 }
 
 /**
- * Roll back every PENDING import. Called inside the import lock (before each commit, when the
- * history is read) and once at server start, so no PENDING record found here can still be running in
- * this instance. Returns what was recovered.
+ * Roll back every PENDING import that is not running in this process, and finish the mirrored-test
+ * refresh of committed imports interrupted after their commit point. Called inside the import lock
+ * (before each commit, when the history is read) and at server start. Imports held by another live
+ * process are skipped (their lease decides). Returns what was handled.
  */
-export async function recoverInterruptedImports(reason = 'recovery'): Promise<Array<{ importId: string; ok: boolean; errors: string[] }>> {
-  const out: Array<{ importId: string; ok: boolean; errors: string[] }> = [];
+export async function recoverInterruptedImports(reason = 'recovery'): Promise<Array<{ importId: string; ok: boolean; busy?: boolean; errors: string[] }>> {
+  const out: Array<{ importId: string; ok: boolean; busy?: boolean; errors: string[] }> = [];
   for (const b of pendingImports()) {
     if (!b.importId || importsInFlight().has(b.importId)) continue;
     const r = await rollbackImport(b.importId, 'import-recovery', `${reason}: the import (started ${b.createdAt}) did not reach its commit point`);
+    if (r.busy) { console.warn(`[import-recovery] ${b.importId}: skipped, ${r.errors[0]}`); out.push({ importId: b.importId, ok: false, busy: true, errors: r.errors }); continue; }
     out.push({ importId: b.importId, ok: r.ok, errors: r.errors });
     console.warn(`[import-recovery] ${b.importId} (series ${b.seriesId}, ${b.fileName}): ${r.ok ? `rolled back (${r.removedQuestions} questions, ${r.removedChapters} chapters, ${r.removedTopics} topics, tests ${r.removedTests.join(',') || '-'})` : `INCOMPLETE: ${r.errors.join('; ')}`}`);
   }
+  for (const b of listBatches().filter((x) => x.importId && x.mirrorsSynced === false && isCommittedStatus(x.status))) {
+    const ok = await finishMirrors(b.importId!, Number(b.seriesId));
+    console.warn(`[import-recovery] ${b.importId}: mirrored test refresh after commit ${ok ? 'completed' : 'still failing'}`);
+  }
   return out;
 }
+const isCommittedStatus = (s: unknown) => s === 'COMMITTED' || s === 'COMMITTED_TEST_NOT_UPDATED';
