@@ -45,12 +45,13 @@ export function useLoad<T>(url: string | null) {
 }
 
 /**
- * The five primary Test Series sections. Older configuration screens stay available (linked from Exam
+ * The primary Test Series sections. Older configuration screens stay available (linked from Exam
  * Categories → Advanced) and highlight the section they belong to.
  */
 export const TS_NAV = [
   { href: '/admin/test-series/categories', label: 'Exam Categories', also: ['/admin/test-series/patterns', '/admin/test-series/marking-schemes'] },
   { href: '/admin/test-series/series', label: 'Test Series', also: ['/admin/test-series/library', '/admin/test-series/overview', '/admin/test-series/pages', '/admin/test-series/sales', '/admin/test-series/create-test', '/admin/test-series/tests', '/admin/test-series/assign', '/admin/test-series/imports'] },
+  { href: '/admin/test-series/chapter-library', label: 'Chapter Library', also: [] as string[] },
   { href: '/admin/test-series/results', label: 'Results & Reports', also: ['/admin/test-series/attempts', '/admin/test-series/analytics'] },
 ];
 /** Shown under "Test Series". */
@@ -76,7 +77,7 @@ export function TsHeader({ title, subtitle, actions }: { title: string; subtitle
           </Link>
         ))}
       </nav>
-      {active(TS_NAV[1]) && (
+      {active(TS_NAV.find((n) => n.href === '/admin/test-series/series')!) && (
         <nav aria-label="Test Series menu" className="-mx-1 -mt-1 flex gap-1 overflow-x-auto pb-1">
           {TS_SERIES_NAV.map((n) => {
             const on = n.exact ? path === n.href : (under(n.href) && !(n.href === '/admin/test-series/series' && path === '/admin/test-series/series/new')) || ((n as any).also || []).some(under);

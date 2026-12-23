@@ -218,6 +218,27 @@ export async function bulkCreateQuestionsInSeries(rows: QuestionInput[], user = 
   });
 }
 
+/**
+ * Rollback for an import whose later step failed: unlinks exactly these (just created) questions from
+ * every series list that holds them, then deletes the question records. Nothing else is touched.
+ */
+export async function removeCreatedQuestions(ids: number[], user = 'Administrator'): Promise<{ success: boolean; error?: string }> {
+  if (!ids.length) return { success: true };
+  return relationMutex.run(async () => {
+    const set = new Set(ids.map(Number));
+    const errors: string[] = [];
+    for (const t of readTestSeriesFromDb()) {
+      const list = (t.questionIds || []).map(Number);
+      if (!list.some((id) => set.has(id))) continue;
+      const r = await setSeriesList(Number(t.id), list.filter((id) => !set.has(id)), user);
+      if (!r.success) errors.push(`series #${t.id}: ${r.error}`);
+    }
+    const q = await mutateQuestionRecords((all) => all.filter((x) => !set.has(Number(x.id))));
+    if (!q.success) errors.push(`questions: ${q.error}`);
+    return errors.length ? { success: false, error: errors.join('; ') } : { success: true };
+  });
+}
+
 // ------------------------------------------------------------------------------------------------
 // Test-paper question list (order / adopt unassigned questions) — the Test Series questions screen
 // ------------------------------------------------------------------------------------------------

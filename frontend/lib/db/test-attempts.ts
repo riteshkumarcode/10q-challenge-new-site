@@ -13,6 +13,7 @@ import { readSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
 import { evaluateTestAttempt, AttemptEvaluationResult } from './test-evaluation';
 import { finalizeV2, isV2, v2SubmitBlock } from '../testseries/engine';
+import { chapterLabel } from './question-identity';
 
 export interface MarkingScheme {
   positiveMarks: number;
@@ -25,7 +26,7 @@ export interface QuestionSnapshot {
   questionType: 'objective' | 'numerical';
   subjectId: number;
   subjectName: string;
-  chapterId: number;
+  chapterId: number | null;
   chapterName: string;
   questionContent: string;
   optionA?: string;
@@ -462,7 +463,7 @@ export async function createTestAttempt(input: CreateAttemptInput): Promise<{
               subjectId: q.subjectId,
               subjectName: sMap.get(Number(q.subjectId)) || `Subject #${q.subjectId}`,
               chapterId: q.chapterId,
-              chapterName: cMap.get(Number(q.chapterId)) || `Chapter #${q.chapterId}`,
+              chapterName: chapterLabel(q.chapterId, cMap.get(Number(q.chapterId))),
               questionContent: q.questionContent,
               optionA: q.optionA,
               optionB: q.optionB,

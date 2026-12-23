@@ -43,6 +43,7 @@ function WorkspaceInner() {
       <TsHeader title={s ? s.title : 'Test series'} subtitle={s ? `#${s.id} · ${cat ? cat.name : `exam tag “${s.examTag}”`}` : undefined}
         actions={s && <>
           <Link className={btnPrimary} href={`/admin/test-series/create-test?seriesId=${s.id}`}><Plus className="h-4 w-4" aria-hidden="true" />Add test</Link>
+          <Link className={btnGhost} href={`/admin/test-series/series/${s.id}/questions`}>Questions by chapter</Link>
           <Link className={btnGhost} href={`/admin/test-series/imports?seriesId=${s.id}`}>Import questions (Excel)</Link>
           {cat && <Link className={btnGhost} href={`/admin/test-series/series?category=${cat.key}`}>All {cat.name} series</Link>}
         </>} />

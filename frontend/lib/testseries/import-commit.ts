@@ -1,0 +1,224 @@
+// ==============================================================================
+// 10Q CHALLENGE — Excel import commit: everything or nothing.
+//
+// One confirmed import writes, in this order, each step through its owning module (and its locks):
+//   1. new Chapter Library chapters / topics          (chapter-library.createImportEntries)
+//   2. the questions + the series' question list      (question-series.bulkCreateQuestionsInSeries)
+//   3. placement in a draft test (new or existing)    (papers.createPaper / setSectionQuestions)
+//   4. the import batch record                        (question-import.recordBatch)
+// Every row is validated again (import analysis, then the question-bank dry run) before step 1 writes.
+// If any step fails, the steps already done are undone in reverse order (the test is deleted or put
+// back exactly as it was, the questions are unlinked and deleted, the new chapters / topics removed),
+// so a failed import leaves no partial data. The response says if an undo step itself failed.
+// Limitation: an application crash between two steps is not undone automatically (the import history
+// and the audit log show what was written).
+// ==============================================================================
+import { getTestSeriesById } from '@/lib/db/test-series';
+import { bulkCreateQuestionsInSeries, removeCreatedQuestions } from '@/lib/db/question-series';
+import { createPaper, deletePaper, getPaper, papersForSeries, restorePaperRecord, setSectionQuestions } from './papers';
+import { getPattern } from './library';
+import { bundlesForSeries } from './selling';
+import { createImportEntries, removeImportEntries, type CreatedEntries } from './chapter-library';
+import {
+  analyse, buildContext, categoryOfSeries, categoryPatternIds, findBatch, readUploadSheets, recordBatch, removeBatch, toQuestionInput,
+  type ImportAnalysis, type ImportRow, type RowIssue,
+} from './question-import';
+
+export const IMPORT_TEST_TYPES = ['FULL_MOCK', 'SUBJECT', 'CHAPTER', 'CUSTOM'] as const;
+export type FaultPoint = 'after-library' | 'after-questions' | 'after-paper' | 'after-batch';
+
+/** The series an import belongs to, with its category, configuration (stream) and course links. */
+export function seriesContext(seriesId: number) {
+  const series = getTestSeriesById(seriesId) as any;
+  if (!series) return { error: 'Test series not found.' as string };
+  if (series.status === 'Archived') return { error: `Test series "${series.title}" is archived; questions cannot be added to it.` };
+  const cat = categoryOfSeries(series);
+  if (!cat) return { error: `Test series "${series.title}" has no exam category (exam tag "${series.examTag || ''}").` };
+  const courseIds = [...new Set([...(series.courseId ? [Number(series.courseId)] : []), ...bundlesForSeries(seriesId).map((b) => Number(b.courseId))])];
+  const ctx = buildContext(cat.key, { courseIds, patternId: series.patternId ?? null, seriesId, seriesCourseId: Number(series.courseId) || null });
+  if (!ctx) return { error: 'Exam category not found.' };
+  return { series, cat, ctx };
+}
+
+/**
+ * Migrated tests of the series that mirror the series question list: adding questions to the series
+ * also adds them to these tests (for NEW attempts when the test is published). Attempts already
+ * started keep their own snapshot.
+ */
+export function mirroringTests(seriesId: number) {
+  return papersForSeries(seriesId).filter((p) => p.legacy && !p.detached && p.status !== 'Archived').map((p) => ({ id: Number(p.id), title: p.title, status: p.status }));
+}
+
+/**
+ * Section of a test that takes one group of imported rows: the section with the same key (exam pattern
+ * part), else the only main section of that subject, else the test's only main section when it has no
+ * subject. Bonus rows go only into the bonus part.
+ */
+export function placeFor(sections: any[], key: string, subjectId: number | null): any | null {
+  const byKey = sections.find((x) => x.key === key);
+  if (byKey) return byKey;
+  if (key === 'BONUS') return null;
+  const main = sections.filter((x) => !x.isBonus);
+  const bySubject = subjectId ? main.filter((x) => Number(x.subjectId) === Number(subjectId)) : [];
+  if (bySubject.length === 1) return bySubject[0];
+  return main.length === 1 && !(Number(main[0].subjectId) > 0) ? main[0] : null;
+}
+
+export interface CommitInput {
+  seriesId: number;
+  batchId: string;
+  fileName: string;
+  buf: Buffer;
+  category?: string | null;
+  target: string;
+  testType?: string | null;
+  testId?: number | null;
+  testTitle?: string | null;
+  durationMinutes?: number | null;
+  /** Required when the series has a published migrated test that mirrors its question list. */
+  confirmLiveTest?: boolean;
+  /** The administrator may create Chapter Library entries (CHAPTERS / TOPICS create permission). */
+  canCreateLibrary: boolean;
+}
+export type CommitResult =
+  | { ok: true; data: { batchId: string; created: number; testId: number | null; createdChapters: number; createdTopics: number; fullMockReady: boolean; bySection: ImportAnalysis['bySection']; liveTests: Array<{ id: number; title: string }> } }
+  | { ok: false; status: number; error: string; extra?: Record<string, unknown> };
+
+const fail = (status: number, error: string, extra: Record<string, unknown> = {}): CommitResult => ({ ok: false, status, error, extra });
+class StepError extends Error { constructor(message: string, public status = 400, public errors: RowIssue[] = []) { super(message); } }
+
+export async function commitImport(input: CommitInput, actor: string, opts: { failAt?: FaultPoint } = {}): Promise<CommitResult> {
+  const seriesId = Number(input.seriesId) || 0;
+  const target = String(input.target || 'new-test');
+  if (!['new-test', 'existing-test', 'bank'].includes(target)) return fail(400, 'Choose where the questions go.');
+  const testType = (IMPORT_TEST_TYPES as readonly string[]).includes(String(input.testType)) ? (input.testType as (typeof IMPORT_TEST_TYPES)[number]) : 'FULL_MOCK';
+  const sc = seriesContext(seriesId);
+  if ('error' in sc) return fail(404, sc.error!);
+  const { series, cat, ctx } = sc;
+  if (input.category && input.category !== cat.key) return fail(400, `This series belongs to ${cat.name}, not to the exam chosen for the file.`);
+  let sheets;
+  try { sheets = readUploadSheets(input.fileName, input.buf); } catch (e: any) { return fail(400, e?.message || 'The file could not be read.'); }
+  const an = analyse(sheets, ctx);
+  if (an.batchId !== String(input.batchId || '')) return fail(409, 'The file or the exam configuration changed since it was validated. Validate it again.');
+  const prior = findBatch(an.batchId, seriesId);
+  if (prior) return fail(409, `This file was already imported into this series on ${prior.createdAt.slice(0, 10)} (${prior.questionIds.length} questions). Nothing was imported again.`);
+  if (an.errors.length) return fail(400, `The file has ${an.errors.length} error(s); nothing was imported.`, { errors: an.errors.slice(0, 200) });
+  if (!an.rows.length) return fail(400, 'The file has no valid question rows.');
+  if ((an.newChapters.length || an.newTopics.length) && !input.canCreateLibrary) return fail(403, `The file adds ${an.newChapters.length} chapter(s) and ${an.newTopics.length} topic(s) to the Chapter Library, which your role cannot create. Ask an academic manager, or use existing chapters.`);
+  const patternId = an.configuration.patternId;
+  const pat = patternId ? getPattern(patternId) : null;
+  if (patternId && !categoryPatternIds(cat).includes(patternId)) return fail(400, 'The series uses an exam configuration of another exam.');
+  const live = mirroringTests(seriesId).filter((t) => t.status === 'Published');
+  if (live.length && !input.confirmLiveTest) {
+    return fail(409, `This series has a published test that shows every question of the series (${live.map((t) => `#${t.id} "${t.title}"`).join(', ')}). Importing adds these ${an.rows.length} questions to it for new attempts. Confirm to continue.`, { code: 'CONFIRM_LIVE_TEST', liveTests: live });
+  }
+
+  // ---- where the questions go (checked before anything is written)
+  const bonusRows = an.rows.filter((r) => r.isBonus);
+  const keyOf = (r: ImportRow) => r.sectionKey || 'MAIN';
+  const grouped = new Map<string, ImportRow[]>();
+  for (const r of an.rows) grouped.set(keyOf(r), [...(grouped.get(keyOf(r)) || []), r]);
+  let existing: any = null;
+  if (target === 'existing-test') {
+    existing = getPaper(Number(input.testId));
+    if (!existing || Number(existing.seriesId) !== seriesId) return fail(404, 'Choose a test of this series.');
+    if (existing.status !== 'Draft') return fail(409, 'Questions can only be imported into a draft test. Unpublish it first or import into a new test.');
+    for (const [k, list] of grouped) {
+      const s = placeFor(existing.sections, k, list[0].subjectId);
+      if (!s) return fail(400, `The test has no place for ${k === 'BONUS' ? 'bonus' : list[0].sectionName || list[0].subjectName} questions. Import into a new test instead.`);
+      const ps = pat?.sections.find((x) => x.key === k);
+      const cap = k === 'BONUS' ? pat?.bonus.questionCount : ps?.questionCount;
+      if (existing.testType === 'FULL_MOCK' && cap && s.questionIds.length + list.length > cap) return fail(400, `"${s.name}" would have ${s.questionIds.length + list.length} questions; the full mock allows ${cap}.`);
+    }
+  } else if (target === 'new-test') {
+    if (testType === 'FULL_MOCK') {
+      if (!pat) return fail(400, `${cat.name} has no exam configuration, so a full mock cannot be built. Choose another test type.`);
+      for (const g of an.bySection) if (g.configured !== null && g.imported > g.configured) return fail(400, `${g.name}: ${g.imported} questions, but a full mock has ${g.configured}. Remove the extra rows or choose another test type.`);
+    } else if (bonusRows.length) return fail(400, 'Bonus questions can only be imported into a full mock.');
+  }
+
+  // ---- write, undoing every completed step if a later one fails
+  const undo: Array<{ what: string; run: () => Promise<void> }> = [];
+  const fault = (p: FaultPoint) => { if (opts.failAt === p) throw new StepError(`Injected failure (${p}).`, 500); };
+  const where = (i: number) => { const r = an.rows[i - 1]; return r ? { sheet: r.sheet, row: r.row } : { row: 0 }; };
+  try {
+    // 1. Chapter Library entries
+    let created: CreatedEntries = { chapterIds: {}, topicIds: {}, createdChapterIds: [], createdTopicIds: [] };
+    if (an.newChapters.length || an.newTopics.length) {
+      created = await createImportEntries({
+        chapters: an.newChapters.map((c) => ({ ref: c.ref, examKey: cat.key, subjectId: c.subjectId, name: c.name })),
+        topics: an.newTopics.map((t) => ({ ref: t.ref, chapterId: t.chapterId, chapterRef: t.chapterRef, name: t.name })),
+      }, actor);
+      undo.push({ what: 'Chapter Library entries', run: () => removeImportEntries(created) });
+    }
+    fault('after-library');
+
+    // 2. questions (validated again by the bank writer, written in one store write)
+    const inputs = an.rows.map((r) => toQuestionInput(r, seriesId, series.examId ? Number(series.examId) : null, {
+      chapterId: r.chapterId ?? (r.chapterRef ? created.chapterIds[r.chapterRef] ?? null : null),
+      topicId: r.topicId ?? (r.topicRef ? created.topicIds[r.topicRef] ?? null : null),
+    }));
+    if (inputs.some((x, i) => (an.rows[i].chapterRef && !x.chapterId) || (an.rows[i].topicRef && !x.topicId))) throw new StepError('A new chapter or topic could not be created.', 500);
+    const dry = await bulkCreateQuestionsInSeries(inputs, actor, { dryRun: true });
+    if (!dry.success) throw new StepError('The questions did not pass the question bank checks; nothing was imported.', 400, dry.errors.slice(0, 200).map((x) => ({ ...where(x.row), message: x.error })));
+    const res = await bulkCreateQuestionsInSeries(inputs, actor);
+    if (!res.success || !res.written) throw new StepError('The questions could not be written; nothing was imported.', 400, res.errors.slice(0, 200).map((x) => ({ ...where(x.row), message: x.error })));
+    const ids = res.created.map((q) => Number(q.id));
+    undo.push({ what: 'questions', run: async () => { const r = await removeCreatedQuestions(ids, actor); if (!r.success) throw new Error(r.error); } });
+    fault('after-questions');
+    const idsBy = new Map<string, number[]>();
+    an.rows.forEach((r, i) => idsBy.set(keyOf(r), [...(idsBy.get(keyOf(r)) || []), ids[i]]));
+
+    // 3. placement in a draft test
+    let testId: number | null = null;
+    if (target !== 'bank') {
+      let paper: any = existing;
+      if (target === 'new-test') {
+        const title = String(input.testTitle || '').trim().slice(0, 200) || `${series.title} — ${testType === 'FULL_MOCK' ? 'Full mock' : 'Test'} (${new Date().toISOString().slice(0, 10)})`;
+        const p: any = { seriesId, title, testType, patternId: pat ? pat.id : null };
+        if (testType === 'FULL_MOCK') p.durationMinutes = pat!.durationMinutes;
+        else {
+          const used = pat ? pat.sections.filter((s) => idsBy.has(s.key)) : [];
+          p.durationMinutes = Math.min(600, Math.max(1, Math.floor(Number(input.durationMinutes) || 60)));
+          p.navigation = { mode: 'FREE', allowSectionSwitch: true, allowReturnToCompletedSections: false, allowEarlySectionSubmit: true };
+          p.bonus = { enabled: false };
+          if (pat) { p.defaultMarkingSchemeId = pat.defaultMarkingSchemeId; p.sections = used.map((s) => ({ key: s.key, name: s.name, subjectId: s.subjectId, durationMinutes: null, markingSchemeId: s.markingSchemeId })); }
+        }
+        const cr = await createPaper(p, actor);
+        if (!cr.ok) throw new StepError(`The draft test could not be created: ${cr.error}`, cr.status);
+        paper = cr.value;
+        const newId = Number(paper.id);
+        undo.push({ what: 'draft test', run: async () => { const r = await deletePaper(newId, 0); if (!r.ok) throw new Error(r.error); } });
+      }
+      testId = Number(paper.id);
+      const before = getPaper(testId)!;
+      let version = Number(before.version);
+      if (target === 'existing-test') undo.push({ what: 'existing test', run: async () => { const r = await restorePaperRecord(before, version); if (!r.ok) throw new Error(r.error); } });
+      for (const [k, qids] of idsBy) {
+        const sec = placeFor(paper.sections, k, grouped.get(k)?.[0]?.subjectId ?? null);
+        if (!sec) throw new StepError(`The test has no place for "${k}" questions.`, 400);
+        const current = (getPaper(testId)!.sections.find((s: any) => s.key === sec.key)?.questionIds || []) as number[];
+        const r = await setSectionQuestions(testId, sec.key, [...current, ...qids], version, actor);
+        if (!r.ok) throw new StepError(`The questions could not be placed in the test: ${r.error}`, r.status);
+        version = Number(r.value.version);
+      }
+    }
+    fault('after-paper');
+
+    // 4. batch record (also refuses a concurrent second import of the same file)
+    await recordBatch({
+      batchId: an.batchId, categoryKey: cat.key, patternId: patternId ?? null, seriesId, testId, fileName: input.fileName, questionIds: ids,
+      createdChapterIds: created.createdChapterIds, createdTopicIds: created.createdTopicIds, rows: an.rows.length,
+      status: 'COMMITTED', note: null, createdAt: new Date().toISOString(), createdBy: actor,
+    });
+    undo.push({ what: 'import record', run: () => removeBatch(an.batchId, seriesId) });
+    fault('after-batch');
+    return { ok: true, data: { batchId: an.batchId, created: ids.length, testId, createdChapters: created.createdChapterIds.length, createdTopics: created.createdTopicIds.length, fullMockReady: an.fullMockReady, bySection: an.bySection, liveTests: live.map((t) => ({ id: t.id, title: t.title })) } };
+  } catch (err: any) {
+    const undoErrors: string[] = [];
+    for (const u of undo.reverse()) { try { await u.run(); } catch (e: any) { undoErrors.push(`${u.what}: ${e?.message || 'failed'}`); } }
+    const se = err instanceof StepError ? err : new StepError(err?.message || 'The import failed.', 500);
+    if (undoErrors.length) console.error('[commitImport] rollback incomplete', undoErrors);
+    return fail(se.status, undoErrors.length ? `${se.message} The undo was incomplete (${undoErrors.join('; ')}); check the import history.` : `${se.message}${/nothing was imported/i.test(se.message) ? '' : ' Nothing was imported.'}`, { errors: se.errors, rolledBack: true, undoErrors });
+  }
+}

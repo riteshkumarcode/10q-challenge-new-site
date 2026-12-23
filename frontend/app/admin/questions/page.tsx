@@ -54,7 +54,7 @@ interface Question {
   subjectId: number;
   subjectName: string;
   subjectCode?: string;
-  chapterId: number;
+  chapterId: number | null;
   chapterName: string;
   chapterCode?: string;
   topicId?: number;
@@ -117,6 +117,9 @@ interface ChapterOption {
   subjectId: number;
   chapterName: string;
   chapterCode?: string;
+  /** Test Series Chapter Library chapters have no course and carry their exam instead. */
+  examKey?: string;
+  archived?: boolean;
 }
 
 interface TopicOption {
@@ -305,14 +308,17 @@ export default function AdminQuestionsPage() {
 
   const formAvailableChapters = useMemo(() => {
     if (!formData.subjectId) return [];
+    const examOf = (v?: string) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const seriesExam = examOf(formSeries?.examTag);
     return chapters.filter((ch) => {
       const matchSub = String(ch.subjectId) === formData.subjectId;
-      if (formCourseId && ch.courseId) {
-        return matchSub && String(ch.courseId) === formCourseId;
-      }
-      return matchSub;
+      if (!matchSub) return false;
+      if (ch.archived && String(ch.id) !== formData.chapterId) return false;
+      if (!ch.courseId) return !ch.examKey || !seriesExam || examOf(ch.examKey) === seriesExam;
+      if (formCourseId) return String(ch.courseId) === formCourseId;
+      return true;
     });
-  }, [formCourseId, formData.subjectId, chapters]);
+  }, [formCourseId, formSeries, formData.subjectId, formData.chapterId, chapters]);
 
   // Test series grouped by their course for the selector.
   const seriesGroups = useMemo(() => {
@@ -457,7 +463,7 @@ export default function AdminQuestionsPage() {
       // Load the existing test series link (empty only for a legacy unassigned question).
       testSeriesId: q.testSeriesId && q.relationshipIssue !== 'SERIES_MISSING' ? String(q.testSeriesId) : '',
       subjectId: String(q.subjectId),
-      chapterId: String(q.chapterId),
+      chapterId: q.chapterId ? String(q.chapterId) : '',
       topicId: q.topicId ? String(q.topicId) : '',
       questionContent: q.questionContent,
       optionA: q.optionA || '',
@@ -500,8 +506,8 @@ export default function AdminQuestionsPage() {
       setFormError('Please select a valid Subject.');
       return;
     }
-    if (!formData.chapterId) {
-      setFormError('Please select a valid Chapter.');
+    if (formData.topicId && !formData.chapterId) {
+      setFormError('A topic needs a chapter. Choose the chapter, or clear the topic.');
       return;
     }
     if (!formData.questionContent.trim()) {
@@ -545,8 +551,9 @@ export default function AdminQuestionsPage() {
         questionType: formData.questionType,
         testSeriesId: Number(formData.testSeriesId),
         subjectId: Number(formData.subjectId),
-        chapterId: Number(formData.chapterId),
-        topicId: formData.topicId ? Number(formData.topicId) : undefined,
+        // No chapter = a subject-level question (chapter and topic are optional).
+        chapterId: formData.chapterId ? Number(formData.chapterId) : null,
+        topicId: formData.topicId ? Number(formData.topicId) : null,
         questionContent: formData.questionContent.trim(),
         difficulty: formData.difficulty,
         marks: Number(formData.marks) || 3,
@@ -1279,7 +1286,7 @@ export default function AdminQuestionsPage() {
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Chapter <span className="text-red-500">*</span>
+                    Chapter <span className="text-slate-400 font-normal">(Optional)</span>
                   </label>
                   <select
                     value={formData.chapterId}
@@ -1290,12 +1297,11 @@ export default function AdminQuestionsPage() {
                         topicId: '',
                       });
                     }}
-                    required
                     disabled={!formData.subjectId}
                     className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white font-medium disabled:opacity-50"
                   >
                     <option value="">
-                      {!formData.subjectId ? 'Select Subject First' : 'Select Chapter'}
+                      {!formData.subjectId ? 'Select Subject First' : 'No chapter (subject level)'}
                     </option>
                     {formAvailableChapters.map((ch) => (
                       <option key={ch.id} value={ch.id}>

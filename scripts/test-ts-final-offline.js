@@ -107,7 +107,8 @@ function xlsx(sheets) {
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
   return Buffer.concat([...locals, cd, end]);
 }
-const H = ['exam', 'subject', 'section', 'chapter', 'topic', 'question', 'question_type', 'option_a', 'option_b', 'option_c', 'option_d', 'correct_answer', 'explanation', 'difficulty', 'image_url', 'solution_image_url'];
+// New import format (no section column; is_bonus only where the configuration has bonus questions).
+const H = ['exam', 'subject', 'chapter', 'topic', 'question', 'question_type', 'option_a', 'option_b', 'option_c', 'option_d', 'correct_answer', 'explanation', 'difficulty', 'image_url', 'solution_image_url', 'is_bonus'];
 const row = (o) => H.map((h) => (o[h] === undefined ? '' : o[h]));
 const mcqRow = (exam, subject, chapter, text, extra = {}) => row({ exam, subject, chapter, question: text, question_type: 'MCQ', option_a: `${text} A`, option_b: `${text} B`, option_c: `${text} C`, option_d: `${text} D`, correct_answer: 'B', difficulty: 'Easy', ...extra });
 
@@ -287,15 +288,21 @@ const mcqRow = (exam, subject, chapter, text, extra = {}) => row({ exam, subject
 
   // ================================================================== F. Excel import (analysis only; writing is covered by the HTTP suite)
   const ctxB = () => IMP.buildContext('BITSAT', { patternId: 9101 });
-  await t('F1 template: one sheet per subject + Bonus + Instructions; header exactly the template columns; read back by the importer', () => {
+  // Chapter Library identity is exam + subject + name: the fixture chapters become BITSAT library chapters, plus one JEE Main chapter.
+  w('chapters.json', [...r('chapters.json').map((c) => ({ ...c, examKey: 'BITSAT' })), { id: 300, chapterName: 'Mathematics Basics', subjectId: 3, courseId: null, examKey: 'JEE_MAIN', isActive: true }]);
+  await t('F1 template: one Questions sheet + Instructions; header = template columns (is_bonus only for BITSAT); example rows marked and refused; read back by the importer', () => {
     const c = ctxB();
-    const buf = IMP.buildTemplateXlsx(IMP.templateSheets(c), IMP.templateHelp(c));
-    const sheets = IMP.readUploadSheets('t.xlsx', buf);
-    assert.deepStrictEqual(sheets.map((s) => s.name), ['Physics', 'Chemistry', 'English Proficiency', 'Logical Reasoning', 'Mathematics', 'Bonus'], 'Instructions sheet skipped');
-    assert.deepStrictEqual(sheets[0].rows[0], IMP.TEMPLATE_COLUMNS.slice());
+    const cols = IMP.templateColumns(c);
+    assert.deepStrictEqual(cols, [...IMP.BASE_COLUMNS, 'is_bonus']);
+    assert.ok(!cols.includes('section') && !cols.includes('marks') && !cols.includes('negative_marks'));
+    const sheets = IMP.readUploadSheets('t.xlsx', IMP.buildTemplateXlsx(cols, IMP.templateExamples(c), IMP.templateHelp(c)));
+    assert.deepStrictEqual(sheets.map((x) => x.name), ['Questions'], 'Instructions sheet skipped');
+    assert.deepStrictEqual(sheets[0].rows[0], cols);
+    const back = IMP.analyse(sheets, c);
+    assert.ok(back.validRows === 0 && back.errors.length > 0 && back.errors.every((e) => e.code === 'EXAMPLE_ROW' || back.errors.some((x) => x.row === e.row && x.code === 'EXAMPLE_ROW')), 'example rows refused until deleted');
     const j = IMP.buildContext('JEE_MAIN', {});
-    assert.deepStrictEqual(IMP.templateSheets(j).map((s) => s.name), ['Mathematics', 'Physics', 'Chemistry']);
-    const csv = IMP.buildTemplateCsv([]); assert.ok(csv.startsWith('\ufeffexam,subject,section,chapter'));
+    assert.deepStrictEqual(IMP.templateColumns(j), IMP.BASE_COLUMNS.slice(), 'no is_bonus for JEE Main');
+    assert.ok(IMP.buildTemplateCsv(IMP.templateColumns(j), []).startsWith('\ufeffexam,subject,chapter,topic,question'));
   });
   await t('F2 BITSAT workbook (Excel-style shared strings, multiple sheets): sheet name as subject, Unicode + LaTeX kept, images embedded, bonus tagging, counts per section', () => {
     const wb = xlsx([
@@ -316,53 +323,60 @@ const mcqRow = (exam, subject, chapter, text, extra = {}) => row({ exam, subject
     assert.strictEqual(a.batchId.length, 32);
     assert.strictEqual(IMP.analyse(IMP.readUploadSheets('b.xlsx', wb), ctxB()).batchId, a.batchId, 'batch id is deterministic');
   });
-  await t('F3 validation errors: wrong exam, English bonus, other stream (Biology), unknown chapter / topic, bad answer, duplicates (file + bank), non-https image, marks columns ignored with a warning', () => {
-    const H2 = [...H, 'marks', 'negative_marks'];
+  await t('F3 validation errors: wrong exam, English bonus, other stream (Biology), new chapter/topic listed, topic without chapter, bad answer, duplicates in file, non-https image, marks columns ignored, retired section column', () => {
+    const H2 = [...H, 'marks', 'negative_marks', 'section'];
     const wb = xlsx([{ name: 'Questions', rows: [H2,
-      [...mcqRow('JEE Main', 'Physics', 'Physics Basics', 'Wrong exam'), '', ''],
-      [...mcqRow('BITSAT', 'English Proficiency', 'LR & English Basics', 'English bonus', { section: 'Bonus' }), '', ''],
-      [...mcqRow('BITSAT', 'Biology', 'Physics Basics', 'Bio row'), '', ''],
-      [...mcqRow('BITSAT', 'Physics', 'No Such Chapter', 'Chapter row'), '', ''],
-      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Topic row', { topic: 'Nope' }), '', ''],
-      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Answer row', { correct_answer: 'E' }), '', ''],
-      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Dup row'), '', ''],
-      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Dup row'), '', ''],
-      [...row({ exam: 'BITSAT', subject: 'Physics', chapter: 'Physics Basics', question: 'Generated question 1', question_type: 'MCQ', option_a: 'x', option_b: 'y', option_c: 'z', option_d: 'w', correct_answer: 'A' }), '', ''],
-      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Image row', { image_url: 'http://insecure.test/a.png' }), '', ''],
-      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Marks row'), 5, -2],
-      [...mcqRow('BITSAT', 'LR & English', 'LR & English Basics', 'Ambiguous subject'), '', ''],
+      [...mcqRow('JEE Main', 'Physics', 'Physics Basics', 'Wrong exam'), '', '', ''],
+      [...mcqRow('BITSAT', 'English Proficiency', 'LR & English Basics', 'English bonus', { is_bonus: 'YES' }), '', '', ''],
+      [...mcqRow('BITSAT', 'Biology', 'Physics Basics', 'Bio row'), '', '', ''],
+      [...mcqRow('BITSAT', 'Physics', 'No Such Chapter', 'Chapter row'), '', '', ''],
+      [...mcqRow('BITSAT', 'Physics', '', 'Topic row', { topic: 'Nope' }), '', '', ''],
+      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Answer row', { correct_answer: 'E' }), '', '', ''],
+      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Dup row'), '', '', ''],
+      [...mcqRow('BITSAT', 'Physics', 'physics  BASICS', 'dup   ROW'), '', '', ''],
+      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Section row'), '', '', 'A'],
+      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Image row', { image_url: 'http://insecure.test/a.png' }), '', '', ''],
+      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Marks row'), 5, -2, ''],
+      [...mcqRow('BITSAT', 'LR & English', 'LR & English Basics', 'Ambiguous subject'), '', '', ''],
+      [...mcqRow('BITSAT', 'Physics', 'Physics Basics', 'Bad bonus', { is_bonus: 'maybe' }), '', '', ''],
     ] }]);
     const a = IMP.analyse(IMP.readUploadSheets('e.xlsx', wb), ctxB());
     const msg = (row) => a.errors.filter((e) => e.row === row).map((e) => e.message).join(' | ');
+    const code = (row) => a.errors.filter((e) => e.row === row).map((e) => e.code);
     assert.match(msg(2), /not BITSAT/);
-    assert.match(msg(3), /bonus has no English Proficiency/);
+    assert.match(msg(3), /bonus has no English Proficiency/); assert.ok(code(3).includes('INVALID_BONUS'));
     assert.match(msg(4), /other stream/);
-    assert.match(msg(5), /does not exist/);
-    assert.match(msg(6), /Topic "Nope" does not exist/);
-    assert.match(msg(7), /exactly one of A, B, C, D/);
-    assert.match(msg(9), /Duplicate of row 8/);
-    assert.match(msg(10), /Already in the question bank as question #1/);
+    assert.strictEqual(msg(5), '', 'an unknown chapter is a NEW library chapter, not an error');
+    assert.deepStrictEqual(a.newChapters.map((c) => c.name), ['No Such Chapter']);
+    assert.ok(code(6).includes('TOPIC_WITHOUT_CHAPTER'));
+    assert.ok(code(7).includes('INVALID_ANSWER'), msg(7));
+    assert.match(msg(9), /Duplicate of .*row 8/); assert.ok(code(9).includes('DUPLICATE_IN_FILE'), 'case and whitespace do not hide a duplicate');
+    assert.ok(code(10).includes('RETIRED_COLUMN'));
     assert.match(msg(11), /https/);
     assert.strictEqual(msg(12), '', 'marks values do not fail the row'); assert.ok(a.warnings.some((x) => x.row === 12 && /ignored/.test(x.message)));
-    assert.match(msg(13), /matches several BITSAT sections/);
-    assert.strictEqual(a.validRows, 2); assert.strictEqual(a.duplicateRows, 2);
-    const rep = IMP.errorReportCsv(a); assert.ok(rep.includes('sheet,row,column,severity,message') && rep.includes('ERROR') && rep.includes('WARNING'));
+    assert.match(msg(13), /covers several BITSAT subjects/);
+    assert.ok(code(14).includes('INVALID_BONUS'));
+    assert.strictEqual(a.validRows, 3); assert.strictEqual(a.duplicateRows, 1);
+    const rep = IMP.errorReportCsv(a); assert.ok(rep.includes('ERROR') && rep.includes('WARNING'));
   });
-  await t('F4 JEE Main: section derived from type (MCQ → A, NUMERICAL → B) or written; non-integer numerical refused; VITEEE rejects numerical', () => {
+  await t('F4 JEE Main: Section A / B derived from type (MCQ → A, NUMERICAL → B), never typed; non-integer numerical refused; is_bonus refused; VITEEE rejects numerical', () => {
     const j = IMP.buildContext('JEE_MAIN', { patternId: 9111 });
     const wb = xlsx([{ name: 'Mathematics', rows: [H,
       mcqRow('JEE Main', '', 'Mathematics Basics', 'jee mcq'),
       row({ exam: 'JEE Main', chapter: 'Mathematics Basics', question: 'jee num', question_type: 'NUMERICAL', correct_answer: 12 }),
-      row({ exam: 'JEE Main', chapter: 'Mathematics Basics', section: 'Section B', question: 'jee num 2', question_type: 'Numerical', correct_answer: '2.5' }),
-      row({ exam: 'JEE Main', chapter: 'Mathematics Basics', section: 'Section A', question: 'jee num 3', question_type: 'NUMERICAL', correct_answer: '7' }),
+      row({ exam: 'JEE Main', chapter: 'Mathematics Basics', question: 'jee num 2', question_type: 'Numerical', correct_answer: '2.5' }),
+      row({ exam: 'JEE Main', question: 'jee num 3', question_type: 'NUMERICAL', correct_answer: '7', is_bonus: 'YES' }),
+      row({ exam: 'JEE Main', question: 'jee msq', question_type: 'MSQ', option_a: 'p', option_b: 'q', option_c: 'r', option_d: 's', correct_answer: 'A,B' }),
     ] }]);
     const a = IMP.analyse(IMP.readUploadSheets('j.xlsx', wb), j);
     assert.deepStrictEqual(a.rows.map((x) => x.sectionKey), ['MAT_A', 'MAT_B']);
     assert.ok(a.errors.some((e) => e.row === 4 && /whole numbers/.test(e.message)));
-    assert.ok(a.errors.some((e) => e.row === 5 && /MCQ questions only/.test(e.message)));
+    assert.ok(a.errors.some((e) => e.row === 5 && e.code === 'INVALID_BONUS'), 'JEE Main has no bonus questions');
+    assert.ok(a.errors.some((e) => e.row === 6 && e.code === 'UNSUPPORTED_TYPE'), 'MSQ is not in the JEE Main configuration');
+    assert.strictEqual(a.rows[0].chapterId, 300, 'the JEE Main chapter, not the BITSAT one with the same name'); assert.strictEqual(a.withoutChapter, 0);
     const v = IMP.buildContext('VITEEE', { patternId: 9121 });
     const b = IMP.analyse([{ name: 'CSV', rows: [H, row({ exam: 'VITEEE', subject: 'Physics', chapter: 'Physics Basics', question: 'v num', question_type: 'NUMERICAL', correct_answer: '3' })] }], v);
-    assert.ok(b.errors.some((e) => /MCQ questions only/.test(e.message)));
+    assert.ok(b.errors.some((e) => e.code === 'UNSUPPORTED_TYPE' && /not used by the VITEEE configuration/.test(e.message)), JSON.stringify(b.errors));
   });
   await t('F5 file safety: not a workbook, oversized, too many rows, CSV with BOM, missing columns', () => {
     assert.throws(() => IMP.readUploadSheets('x.xlsx', Buffer.from('not a zip at all')), /not a valid/);
@@ -378,9 +392,9 @@ const mcqRow = (exam, subject, chapter, text, extra = {}) => row({ exam, subject
   });
   await t('F6 a complete BITSAT file is recognised as a full mock (130 main + 12 bonus with the right distribution)', () => {
     const rows = [H];
-    const add = (subject, chapter, n, extra = {}) => { for (let i = 0; i < n; i++) rows.push(mcqRow('BITSAT', subject, chapter, `${subject} ${extra.section || 'main'} ${i}`, extra)); };
+    const add = (subject, chapter, n, extra = {}) => { for (let i = 0; i < n; i++) rows.push(mcqRow('BITSAT', subject, chapter, `${subject} ${extra.is_bonus ? 'bonus' : 'main'} ${i}`, extra)); };
     add('Physics', 'Physics Basics', 30); add('Chemistry', 'Chemistry Basics', 30); add('English Proficiency', 'LR & English Basics', 10); add('Logical Reasoning', 'LR & English Basics', 20); add('Mathematics', 'Mathematics Basics', 40);
-    for (const [s, c] of [['Physics', 'Physics Basics'], ['Chemistry', 'Chemistry Basics'], ['Mathematics', 'Mathematics Basics'], ['Logical Reasoning', 'LR & English Basics']]) add(s, c, 3, { section: 'Bonus' });
+    for (const [s, c] of [['Physics', 'Physics Basics'], ['Chemistry', 'Chemistry Basics'], ['Mathematics', 'Mathematics Basics'], ['Logical Reasoning', 'LR & English Basics']]) add(s, c, 3, { is_bonus: 'YES' });
     const a = IMP.analyse([{ name: 'Questions', rows }], ctxB());
     assert.deepStrictEqual(a.errors, []); assert.strictEqual(a.validRows, 142); assert.strictEqual(a.fullMockReady, true);
   });

@@ -85,7 +85,6 @@ function WizardInner() {
       });
       if (!c.ok) return stop(`The series was created as a draft, but the questions were not imported: ${c.error}`, ((c as any).details || []).map((d: any) => `${d.sheet ? `${d.sheet} ` : ''}row ${d.row}: ${d.message}`));
       testId = c.data.testId;
-      if (c.data.note) return stop(c.data.note, undefined, testId);
     }
     if (!publish) { router.push(`/admin/test-series/series/${id}?created=1`); return; }
     // 4. publish the test, then the series (each step refuses if incomplete; nothing is forced)

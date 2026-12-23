@@ -8,7 +8,10 @@ import { readJsonArraySafe } from '../academic/json-store';
 
 export interface ChapterRecord {
   id: number;
+  /** 0 / absent for Test Series Chapter Library chapters (no course). */
   courseId: number;
+  /** Test Series Chapter Library: the exam category key (BITSAT, JEE_MAIN, …). Course chapters derive their exam from the course. */
+  examKey?: string;
   subjectId: number;
   chapterName: string;
   chapterCode?: string;
@@ -387,7 +390,7 @@ export function getAdminChapters(filters?: {
       const sInfo = subjectMap.get(Number(ch.subjectId));
       return {
         ...ch,
-        courseTitle: cInfo ? cInfo.title : `Course #${ch.courseId}`,
+        courseTitle: cInfo ? cInfo.title : Number(ch.courseId) > 0 ? `Course #${ch.courseId}` : 'Test Series Chapter Library',
         courseExam: cInfo?.exam,
         subjectName: sInfo ? sInfo.name : `Subject #${ch.subjectId}`,
         subjectCode: sInfo?.code,

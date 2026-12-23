@@ -15,6 +15,7 @@ import { requireAdmin } from '@/lib/auth/serverAuth';
 import { AuthDb } from '@/lib/auth/database';
 import { withAudit } from '@/lib/admin/with-audit';
 import { auditLoaders } from '@/lib/admin/audit-loaders';
+import { chapterLabel } from '@/lib/db/question-identity';
 
 export const dynamic = 'force-dynamic';
 
@@ -88,7 +89,7 @@ export async function GET(
         ...q,
         courseName: paper.courseId ? courseMap.get(Number(paper.courseId)) : undefined,
         subjectName: subjectMap.get(Number(q.subjectId)) || `Subject #${q.subjectId}`,
-        chapterName: chapterMap.get(Number(q.chapterId)) || `Chapter #${q.chapterId}`,
+        chapterName: chapterLabel(q.chapterId, chapterMap.get(Number(q.chapterId))),
         topicName: q.topicId ? topicMap.get(Number(q.topicId)) : undefined,
       });
     }
@@ -102,7 +103,7 @@ export async function GET(
       ...q,
       courseName: undefined,
       subjectName: subjectMap.get(Number(q.subjectId)) || `Subject #${q.subjectId}`,
-      chapterName: chapterMap.get(Number(q.chapterId)) || `Chapter #${q.chapterId}`,
+      chapterName: chapterLabel(q.chapterId, chapterMap.get(Number(q.chapterId))),
       topicName: q.topicId ? topicMap.get(Number(q.topicId)) : undefined,
     }));
 

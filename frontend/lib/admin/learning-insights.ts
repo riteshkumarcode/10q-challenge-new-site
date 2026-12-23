@@ -28,6 +28,7 @@ import { ACCESS_GRANTING_ENROLMENT_SQL, parseProductKey } from '@/lib/commerce/p
 import { LearningProgressService } from '@/lib/learning/progress-service';
 import { storeFilePaths } from '@/lib/storage/runtime-store';
 import { genuineStudentPopulation } from '@/lib/admin/learning-analytics';
+import { chapterLabel } from '../db/question-identity';
 
 export type AnalyticsScope = { kind: 'ALL' } | { kind: 'COURSES'; courseIds: Set<number> };
 export interface AnalyticsActor { userId: number; role: string; adminRole?: string | null; scope: AnalyticsScope }
@@ -177,7 +178,7 @@ function performance(attempts: any[], ds: DS, subjectId?: number) {
   }
   return {
     subjectWise: [...subj.entries()].map(([id, v]) => ({ subjectId: id, subject: ds.subjects.get(id) || `Subject #${id}`, attempted: v.attempted, correct: v.correct, accuracy: pct(v.correct, v.attempted) })).sort((a, b) => a.subjectId - b.subjectId),
-    chapterWise: [...chap.entries()].map(([id, v]) => ({ chapterId: id, chapter: ds.chapters.get(id) || `Chapter #${id}`, subjectId: v.subjectId, attempted: v.attempted, correct: v.correct, accuracy: pct(v.correct, v.attempted) })).sort((a, b) => a.chapterId - b.chapterId),
+    chapterWise: [...chap.entries()].map(([id, v]) => ({ chapterId: id, chapter: chapterLabel(id, ds.chapters.get(id)), subjectId: v.subjectId, attempted: v.attempted, correct: v.correct, accuracy: pct(v.correct, v.attempted) })).sort((a, b) => a.chapterId - b.chapterId),
   };
 }
 

@@ -232,6 +232,12 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
         icon: ListOrdered
       },
       {
+        id: 'TS Chapter Library',
+        name: 'Chapter Library',
+        href: '/admin/test-series/chapter-library',
+        icon: BookOpen
+      },
+      {
         id: 'TS Results',
         name: 'Results & Reports',
         href: '/admin/test-series/results',

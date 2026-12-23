@@ -95,7 +95,8 @@ function xlsx(sheets) {
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
   return Buffer.concat([...L, cd, end]);
 }
-const H = ['exam', 'subject', 'section', 'chapter', 'topic', 'question', 'question_type', 'option_a', 'option_b', 'option_c', 'option_d', 'correct_answer', 'explanation', 'difficulty', 'image_url', 'solution_image_url'];
+// New import format: no section column; is_bonus (BITSAT only) marks bonus questions.
+const H = ['exam', 'subject', 'chapter', 'topic', 'question', 'question_type', 'option_a', 'option_b', 'option_c', 'option_d', 'correct_answer', 'explanation', 'difficulty', 'image_url', 'solution_image_url', 'is_bonus'];
 const row = (o) => H.map((h) => (o[h] === undefined ? '' : o[h]));
 let qn = 0;
 const mcq = (exam, subject, chapter, extra = {}) => { const t = `${TAG} ${RUN} ${exam} ${subject} q${++qn}`; return row({ exam, subject, chapter, question: t, question_type: 'MCQ', option_a: `${t} opt A`, option_b: `${t} opt B`, option_c: `${t} opt C`, option_d: `${t} opt D`, correct_answer: 'A', explanation: `Because ${qn}`, difficulty: 'Medium', ...extra }); };
@@ -161,14 +162,14 @@ const file = (name, buf) => ({ fileName: name, contentBase64: buf.toString('base
     assert.ok(readStore('exam-patterns').every((x) => !(x.id >= 9001 && x.id <= 9199)), 'built-ins are never written to the store');
   });
 
-  await step('H03', 'templates: .xlsx (one sheet per subject + Bonus + Instructions) and .csv download with the template header', async () => {
+  await step('H03', 'templates: .xlsx (one Questions sheet + Instructions; is_bonus only for BITSAT) and .csv download with the template header', async () => {
     const x = await A.req('GET', '/api/admin/ts/imports?template=xlsx&category=BITSAT&patternId=9101');
     ok(x, 200, 'xlsx'); assert.ok(x.type.includes('spreadsheetml')); assert.ok(/attachment; filename="10q-bitsat-questions-template\.xlsx"/.test(x.disposition));
     const sheets = IMP.readUploadSheets('t.xlsx', x.buf);
-    assert.deepStrictEqual(sheets.map((s) => s.name), ['Physics', 'Chemistry', 'English Proficiency', 'Logical Reasoning', 'Mathematics', 'Bonus']);
+    assert.deepStrictEqual(sheets.map((s) => s.name), ['Questions']);
     assert.deepStrictEqual(sheets[0].rows[0], H);
     const c = await A.req('GET', '/api/admin/ts/imports?template=csv&category=VITEEE');
-    ok(c, 200, 'csv'); assert.ok(c.text.replace(/^\ufeff/, '').startsWith(H.join(',')));
+    ok(c, 200, 'csv'); assert.ok(c.text.replace(/^\ufeff/, '').startsWith(H.slice(0, -1).join(',') + '\r\n'), 'VITEEE: no is_bonus column');
     ok(await A.req('GET', '/api/admin/ts/imports?template=xlsx&category=NOPE'), 400, 'unknown exam');
   });
 
@@ -184,10 +185,10 @@ const file = (name, buf) => ({ fileName: name, contentBase64: buf.toString('base
   const bitsFile = () => {
     const P = chapterName(1, 1), C = chapterName(2, 1), M = chapterName(3, 1), E = chapterName(4, 1);
     const sh = (name, subject, chapter, n, extra = {}) => ({ name, rows: [H, ...Array.from({ length: n }, () => mcq('BITSAT', subject, chapter, extra))] });
-    const bonus = { name: 'Bonus', rows: [H, ...['Physics', 'Chemistry', 'Mathematics', 'Logical Reasoning'].flatMap((s) => Array.from({ length: 3 }, () => mcq('BITSAT', s, { Physics: P, Chemistry: C, Mathematics: M, 'Logical Reasoning': E }[s]))) ] };
+    const bonus = { name: 'Extra', rows: [H, ...['Physics', 'Chemistry', 'Mathematics', 'Logical Reasoning'].flatMap((s) => Array.from({ length: 3 }, () => mcq('BITSAT', s, { Physics: P, Chemistry: C, Mathematics: M, 'Logical Reasoning': E }[s], { is_bonus: 'YES' }))) ] };
     const phy = sh('Physics', '', P, 30);
-    phy.rows[1][14] = 'https://cdn.example.test/diagram.png'; // image_url
-    phy.rows[2][5] = `${TAG} ${RUN} त्वरण \\(a = \\frac{dv}{dt}\\) Unicode + LaTeX`;
+    phy.rows[1][H.indexOf('image_url')] = 'https://cdn.example.test/diagram.png';
+    phy.rows[2][H.indexOf('question')] = `${TAG} ${RUN} त्वरण \\(a = \\frac{dv}{dt}\\) Unicode + LaTeX`;
     return xlsx([phy, sh('Chemistry', '', C, 30), sh('English Proficiency', '', E, 10), sh('Logical Reasoning', '', E, 20), sh('Mathematics', '', M, 40), bonus]);
   };
   await step('H05', 'BITSAT wizard (Independent ₹499): preview of a 142-row multi-sheet workbook = complete full mock; Save → series + draft full mock; questions linked; marks from the configuration', async () => {
@@ -224,7 +225,7 @@ const file = (name, buf) => ({ fileName: name, contentBase64: buf.toString('base
     ok(await A.req('POST', '/api/admin/ts/imports', { mode: 'commit', seriesId: ctx.bitsSeries, batchId: pv.batchId, target: 'bank', ...file('bitsat.xlsx', ctx.bitsBuf) }), 409, 'repeat');
     const other = xlsx([{ name: 'Physics', rows: [H, mcq('BITSAT', 'Physics', chapterName(1, 1))] }]);
     ok(await A.req('POST', '/api/admin/ts/imports', { mode: 'commit', seriesId: ctx.bitsSeries, batchId: pv.batchId, target: 'bank', ...file('other.xlsx', other) }), 409, 'stale batch id');
-    const bad = xlsx([{ name: 'Questions', rows: [H, mcq('BITSAT', 'Physics', chapterName(1, 1)), mcq('BITSAT', 'English Proficiency', chapterName(4, 1), { section: 'Bonus' }), mcq('BITSAT', 'Biology', chapterName(1, 1)), mcq('JEE Main', 'Physics', chapterName(1, 1))] }]);
+    const bad = xlsx([{ name: 'Questions', rows: [H, mcq('BITSAT', 'Physics', chapterName(1, 1)), mcq('BITSAT', 'English Proficiency', chapterName(4, 1), { is_bonus: 'YES' }), mcq('BITSAT', 'Biology', chapterName(1, 1)), mcq('JEE Main', 'Physics', chapterName(1, 1))] }]);
     const bp = (await A.req('POST', '/api/admin/ts/imports', { mode: 'preview', seriesId: ctx.bitsSeries, ...file('bad.xlsx', bad) })).json.data;
     assert.strictEqual(bp.validRows, 1); assert.strictEqual(bp.failedRows, 3); assert.ok(bp.errorReport.includes('ERROR'));
     const bc = await A.req('POST', '/api/admin/ts/imports', { mode: 'commit', seriesId: ctx.bitsSeries, batchId: bp.batchId, target: 'bank', ...file('bad.xlsx', bad) });
@@ -317,7 +318,7 @@ const file = (name, buf) => ({ fileName: name, contentBase64: buf.toString('base
     const a = (await A.req('POST', '/api/admin/ts/imports', { mode: 'preview', category: 'VITEEE', patternId: 9121, courseIds: [2], ...file('vit.xlsx', buf) })).json.data;
     assert.deepStrictEqual(a.errors, [], JSON.stringify(a.errors.slice(0, 3))); assert.strictEqual(a.fullMockReady, true);
     const badNum = xlsx([{ name: 'Physics', rows: [H, num('VITEEE', '', P, 3)] }]);
-    assert.ok((await A.req('POST', '/api/admin/ts/imports', { mode: 'preview', category: 'VITEEE', ...file('n.xlsx', badNum) })).json.data.errors.some((e) => /MCQ questions only/.test(e.message)));
+    assert.ok((await A.req('POST', '/api/admin/ts/imports', { mode: 'preview', category: 'VITEEE', ...file('n.xlsx', badNum) })).json.data.errors.some((e) => e.code === 'UNSUPPORTED_TYPE'));
     ctx.vitSeries = await wizard({ category: 'VITEEE', patternId: 9121, title: 'VITEEE Both', access: 'BOTH', price: 299, courseIds: [2] });
     const c = await A.req('POST', '/api/admin/ts/imports', { mode: 'commit', seriesId: ctx.vitSeries, batchId: a.batchId, target: 'new-test', testType: 'FULL_MOCK', ...file('vit.xlsx', buf) });
     ok(c, 201, 'commit'); ctx.vitTest = c.json.data.testId;

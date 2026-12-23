@@ -20,6 +20,7 @@ import { isAnswered, parseNumericResponse, r2 } from './marking';
 import { questionType } from './papers';
 import { scoreAttempt, type AttemptScore } from './score';
 import type { AttemptV2State, PaperSnapshot, TestPaper, TestSection } from './types';
+import { chapterLabel } from '../db/question-identity';
 
 export const ENGINE_VERSION = 2;
 export const EVALUATOR_V2 = '2.0.0';
@@ -135,7 +136,7 @@ function snapshotQuestion(q: QuestionRecord, n: number, sMap: Map<number, string
     subjectId: q.subjectId,
     subjectName: sMap.get(Number(q.subjectId)) || `Subject #${q.subjectId}`,
     chapterId: q.chapterId,
-    chapterName: cMap.get(Number(q.chapterId)) || `Chapter #${q.chapterId}`,
+    chapterName: chapterLabel(q.chapterId, cMap.get(Number(q.chapterId))),
     topicId: (q as any).topicId ?? null,
     questionContent: q.questionContent,
     optionA: q.optionA, optionB: q.optionB, optionC: q.optionC, optionD: q.optionD,

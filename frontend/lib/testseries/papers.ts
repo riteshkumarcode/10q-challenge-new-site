@@ -385,6 +385,21 @@ export async function deletePaper(id: number, attemptCount: number): Promise<R<{
   return mutateJsonStores<any>([PAPERS], (rows) => ({ rows: { [PAPERS]: (rows[PAPERS] as TestPaper[]).filter((x) => Number(x.id) !== Number(id)) }, result: { ok: true as const, value: { id } } }));
 }
 
+/**
+ * Rollback of an import step: put a test back exactly as it was, but only while it is still at the
+ * version the import left it at (someone else's later edit is never overwritten).
+ */
+export async function restorePaperRecord(before: TestPaper, expectedVersion: number): Promise<R<TestPaper>> {
+  return mutateJsonStores<any>([PAPERS], (rows) => {
+    const list = rows[PAPERS] as TestPaper[];
+    const i = list.findIndex((x) => Number(x.id) === Number(before.id));
+    if (i < 0) return { rows: null, result: fail(404, 'Test not found.') };
+    if (Number(list[i].version) !== Number(expectedVersion)) return { rows: null, result: fail(409, `Test #${before.id} was changed meanwhile (version ${list[i].version}).`) };
+    const out = [...list]; out[i] = before;
+    return { rows: { [PAPERS]: out }, result: { ok: true as const, value: before } };
+  });
+}
+
 // ------------------------------------------------------------------ legacy migration (pure planner)
 export interface LegacyPlanProblem { seriesId: number | null; code: string; detail: string }
 

@@ -8,6 +8,7 @@ import { readJsonArrayUnion } from './dependency-scan';
 import { readCoursesFromDb } from './courses';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict, readStoreJsonStrict } from '../storage/runtime-store';
 import { readJsonArraySafe } from '../academic/json-store';
+import { chapterLabel } from './question-identity';
 
 /** Does the series have at least one Published individual test (test-papers.json)? */
 export function hasPublishedIndividualTest(seriesId: number): boolean {
@@ -106,7 +107,7 @@ export interface SanitizedQuestion {
   questionType: 'objective' | 'numerical';
   subjectId: number;
   subjectName: string;
-  chapterId: number;
+  chapterId: number | null;
   chapterName: string;
   questionContent: string;
   optionA?: string;
@@ -505,7 +506,7 @@ export function captureQuestionSnapshotsForPaper(
         subjectId: q.subjectId,
         subjectName: sMap.get(Number(q.subjectId)) || `Subject #${q.subjectId}`,
         chapterId: q.chapterId,
-        chapterName: cMap.get(Number(q.chapterId)) || `Chapter #${q.chapterId}`,
+        chapterName: chapterLabel(q.chapterId, cMap.get(Number(q.chapterId))),
         questionContent: q.questionContent,
         optionA: q.optionA,
         optionB: q.optionB,
@@ -640,7 +641,7 @@ export function calculateTestPaperMetrics(
 
       // Chapter count
       const chId = Number(q.chapterId);
-      const chName = cMap.get(chId) || `Chapter #${chId}`;
+      const chName = chapterLabel(chId, cMap.get(chId));
       const chapEntry = chapCountMap.get(chId) || { chapterId: chId, chapterName: chName, count: 0 };
       chapEntry.count++;
       chapCountMap.set(chId, chapEntry);
@@ -1056,7 +1057,7 @@ export function getQuestionsForTestPaper(
     const snapshots = Object.values(versionConfig.questionSnapshots);
     sanitizedQuestions = snapshots.map((s: any, idx: number) => {
       const sName = s.subjectName || subjectMap.get(Number(s.subjectId)) || `Subject #${s.subjectId}`;
-      const chName = s.chapterName || chapterMap.get(Number(s.chapterId)) || `Chapter #${s.chapterId}`;
+      const chName = s.chapterName || chapterLabel(s.chapterId, chapterMap.get(Number(s.chapterId)));
 
       const item: SanitizedQuestion = {
         id: s.id,
@@ -1108,7 +1109,7 @@ export function getQuestionsForTestPaper(
     // Sanitize questions: STRICTLY STRIP correctOption, rangeFrom, rangeTo, tolerance, explanation, createdBy, updatedBy
     sanitizedQuestions = assigned.map((q, idx) => {
       const sName = subjectMap.get(Number(q.subjectId)) || `Subject #${q.subjectId}`;
-      const chName = chapterMap.get(Number(q.chapterId)) || `Chapter #${q.chapterId}`;
+      const chName = chapterLabel(q.chapterId, chapterMap.get(Number(q.chapterId)));
 
       const item: SanitizedQuestion = {
         id: q.id,

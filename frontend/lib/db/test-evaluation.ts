@@ -8,6 +8,7 @@ import { TestAttemptRecord, StudentQuestionResponse, MarkingScheme } from './tes
 import { getTestSeriesById, getTestPaperVersion } from './test-series';
 import { readSubjectsFromDb } from './subjects';
 import { readChaptersFromDb } from './chapters';
+import { chapterLabel } from './question-identity';
 
 export type QuestionEvaluationStatus = 'CORRECT' | 'INCORRECT' | 'UNATTEMPTED' | 'PARTIAL';
 
@@ -559,7 +560,7 @@ export function buildAttemptScorecard(attempt: TestAttemptRecord): AttemptScorec
 
     const chId = Number(q.chapterId);
     const chInfo = chapterMap.get(chId);
-    const chName = chInfo?.name || `Chapter #${chId}`;
+    const chName = chapterLabel(chId, chInfo?.name);
 
     const evalDetail = evalDetailsMap.get(q.id);
     const status: QuestionEvaluationStatus = evalDetail?.evaluationStatus || 'UNATTEMPTED';

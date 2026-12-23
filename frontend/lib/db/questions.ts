@@ -1,3 +1,4 @@
+import { seriesDuplicateKey } from './question-identity';
 import fs from 'fs';
 import path from 'path';
 import { readCoursesFromDb } from './courses';
@@ -6,6 +7,7 @@ import { readChaptersFromDb } from './chapters';
 import { readTopicsFromDb } from './topics';
 import { readJsonArrayUnion } from './dependency-scan';
 import { storeFilePaths, mutableStoreRoot, readStoreArrayStrict } from '../storage/runtime-store';
+import { chapterLabel } from './question-identity';
 
 /** 'multiple' = one or more correct options (Test Series platform engine only). */
 export type QuestionType = 'objective' | 'numerical' | 'multiple';
@@ -24,7 +26,8 @@ export interface QuestionRecord {
   /** @deprecated legacy direct course link; never written any more (removed by the data migration). */
   courseId?: number;
   subjectId: number;
-  chapterId: number;
+  /** null = subject-level question (no chapter). A topic always needs a chapter. */
+  chapterId: number | null;
   topicId?: number;
   examId?: number;
   questionContent: string;
@@ -456,7 +459,7 @@ export function getAdminQuestions(filters?: {
         courseExam: cInfo?.exam,
         subjectName: sInfo ? sInfo.name : `Subject #${item.subjectId}`,
         subjectCode: sInfo?.code,
-        chapterName: chInfo ? chInfo.name : `Chapter #${item.chapterId}`,
+        chapterName: chapterLabel(item.chapterId, chInfo?.name),
         chapterCode: chInfo?.code,
         topicName: tInfo ? tInfo.name : undefined,
         topicCode: tInfo?.code,
@@ -493,7 +496,8 @@ export interface QuestionInput {
   /** Ignored: the course is derived from the test series. */
   courseId?: number;
   subjectId: number;
-  chapterId: number;
+  /** Optional: empty / null = subject-level question. */
+  chapterId?: number | null;
   topicId?: number;
   examId?: number;
   questionContent: string;
@@ -546,14 +550,16 @@ export function buildValidatedQuestion(
   }
 
   const subjectId = Number(data.subjectId);
-  const chapterId = Number(data.chapterId);
+  const rawChapter = data.chapterId as unknown;
+  const hasChapter = !(rawChapter === undefined || rawChapter === null || String(rawChapter).trim() === '' || Number(rawChapter) === 0);
+  const chapterId: number | null = hasChapter ? Number(rawChapter) : null;
   const questionContent = String(data.questionContent || '').trim();
 
   if (!subjectId || isNaN(subjectId)) {
     return { success: false, error: 'Subject is required.' };
   }
-  if (!chapterId || isNaN(chapterId)) {
-    return { success: false, error: 'Chapter is required.' };
+  if (hasChapter && (!Number.isInteger(chapterId) || (chapterId as number) <= 0)) {
+    return { success: false, error: 'Chapter must be a valid chapter, or empty for a subject-level question.' };
   }
   if (!questionContent) {
     return { success: false, error: 'Question Content is required.' };
@@ -581,24 +587,19 @@ export function buildValidatedQuestion(
     }
   }
 
-  // 4. Verify that Chapter exists
-  const chapters = readChaptersFromDb();
-  const chapter = chapters.find((ch) => Number(ch.id) === chapterId);
-  if (!chapter) {
-    return { success: false, error: `Chapter with ID ${chapterId} does not exist.` };
-  }
-
-  // 5. Verify that Chapter belongs to the selected Subject
-  if (Number(chapter.subjectId) !== subjectId) {
-    return {
-      success: false,
-      error: `Chapter '${chapter.chapterName}' belongs to a different subject. Please select a valid chapter for '${subject.subjectName}'.`,
-    };
-  }
-
-  // 6. Verify Chapter belongs to the series' course (if the Chapter is course-scoped)
-  if (targetCourseId && course) {
-    if (chapter.courseId && Number(chapter.courseId) !== targetCourseId) {
+  // 4–6. Chapter (optional): must exist, belong to the subject and, if course-scoped, to the series' course.
+  const chapter = chapterId !== null ? readChaptersFromDb().find((ch) => Number(ch.id) === chapterId) : undefined;
+  if (chapterId !== null) {
+    if (!chapter) {
+      return { success: false, error: `Chapter with ID ${chapterId} does not exist.` };
+    }
+    if (Number(chapter.subjectId) !== subjectId) {
+      return {
+        success: false,
+        error: `Chapter '${chapter.chapterName}' belongs to a different subject. Please select a valid chapter for '${subject.subjectName}'.`,
+      };
+    }
+    if (targetCourseId && course && chapter.courseId && Number(chapter.courseId) !== targetCourseId) {
       return {
         success: false,
         error: `Chapter '${chapter.chapterName}' does not belong to course '${course.title}' (the course of the selected test series).`,
@@ -607,8 +608,11 @@ export function buildValidatedQuestion(
   }
 
   // 7. Academic Hierarchy: Topic validation (if provided)
-  let targetTopicId = data.topicId !== undefined && data.topicId !== null ? Number(data.topicId) : undefined;
+  let targetTopicId = data.topicId !== undefined && data.topicId !== null && String(data.topicId).trim() !== '' ? Number(data.topicId) : undefined;
   if (targetTopicId && !isNaN(targetTopicId)) {
+    if (!chapter) {
+      return { success: false, error: 'A topic needs a chapter: select the chapter first, or remove the topic.' };
+    }
     const topics = readTopicsFromDb();
     const topic = topics.find((t) => Number(t.id) === targetTopicId);
     if (!topic) {
@@ -617,7 +621,7 @@ export function buildValidatedQuestion(
     if (Number(topic.chapterId) !== chapterId) {
       return {
         success: false,
-        error: `Topic '${topic.topicName}' does not belong to chapter '${chapter.chapterName}'.`,
+        error: `Topic '${topic.topicName}' does not belong to chapter '${chapter!.chapterName}'.`,
       };
     }
   }
@@ -734,11 +738,10 @@ export async function createQuestion(
   });
 }
 
-const normaliseQuestionText = (v: unknown) => String(v ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
-
 /**
  * All-or-nothing bulk import. Every row is validated with buildValidatedQuestion plus duplicate
- * detection (same normalised text in the same chapter, against the bank and within the file).
+ * detection (lib/db/question-identity.ts: same test series, subject, type, normalised text, image(s)
+ * and option set — against the bank and within the file). Other series are independent.
  * If ANY row fails, nothing is written and every row error is returned. dryRun validates only.
  */
 export async function bulkCreateQuestions(
@@ -754,7 +757,7 @@ export async function bulkCreateQuestions(
       const working = [...all];
       const now = new Date().toISOString();
       const seen = new Map<string, string>();
-      for (const q of all) seen.set(`${Number(q.chapterId)}|${normaliseQuestionText(q.questionContent)}`, `existing question #${q.id}`);
+      for (const q of all) seen.set(seriesDuplicateKey(q), `existing question #${q.id}`);
       const created: QuestionRecord[] = [];
       const errors: { row: number; error: string }[] = [];
       rows.forEach((data, i) => {
@@ -763,9 +766,9 @@ export async function bulkCreateQuestions(
         if (ctx && 'error' in ctx) { errors.push({ row: rowNo, error: ctx.error }); return; }
         const built = buildValidatedQuestion(data, working, user, now, { series: ctx });
         if (!built.success) { errors.push({ row: rowNo, error: built.error }); return; }
-        const key = `${Number(built.question.chapterId)}|${normaliseQuestionText(data.questionContent)}`;
+        const key = seriesDuplicateKey(built.question);
         const dup = seen.get(key);
-        if (dup) { errors.push({ row: rowNo, error: `Duplicate question: same text in the same chapter as ${dup}.` }); return; }
+        if (dup) { errors.push({ row: rowNo, error: `Duplicate question: same subject, type, text and options in the same test series as ${dup}.` }); return; }
         seen.set(key, `row ${rowNo}`);
         working.push(built.question);
         created.push(built.question);
@@ -811,7 +814,8 @@ export async function updateQuestion(
       const targetCourseId: number | undefined = opts.series.courseId;
       const seriesChanged = Number(existing.testSeriesId) !== opts.series.testSeriesId;
       const targetSubjectId = data.subjectId !== undefined ? Number(data.subjectId) : existing.subjectId;
-      const targetChapterId = data.chapterId !== undefined ? Number(data.chapterId) : existing.chapterId;
+      const chapterOf = (v: unknown): number | null => (v === undefined || v === null || String(v).trim() === '' || Number(v) === 0 ? null : Number(v));
+      const targetChapterId: number | null = data.chapterId !== undefined ? chapterOf(data.chapterId) : chapterOf(existing.chapterId);
       const targetTopicId = data.topicId !== undefined ? (data.topicId ? Number(data.topicId) : undefined) : existing.topicId;
       const targetContent = data.questionContent !== undefined ? String(data.questionContent).trim() : existing.questionContent;
 
@@ -820,7 +824,7 @@ export async function updateQuestion(
       }
 
       // If chapter changed or subject changed, verify relationship
-      if (targetSubjectId !== existing.subjectId || targetChapterId !== existing.chapterId || seriesChanged) {
+      if (targetSubjectId !== existing.subjectId || targetChapterId !== chapterOf(existing.chapterId) || seriesChanged) {
         const subjects = readSubjectsFromDb();
         const sub = subjects.find((s) => Number(s.id) === targetSubjectId);
         if (!sub) {
@@ -828,11 +832,11 @@ export async function updateQuestion(
         }
 
         const chapters = readChaptersFromDb();
-        const ch = chapters.find((c) => Number(c.id) === targetChapterId);
-        if (!ch) {
+        const ch = targetChapterId === null ? null : chapters.find((c) => Number(c.id) === targetChapterId);
+        if (targetChapterId !== null && (!Number.isInteger(targetChapterId) || !ch)) {
           return { success: false, error: `Chapter with ID ${targetChapterId} does not exist.` };
         }
-        if (Number(ch.subjectId) !== targetSubjectId) {
+        if (ch && Number(ch.subjectId) !== targetSubjectId) {
           return { success: false, error: `Selected chapter '${ch.chapterName}' does not belong to subject '${sub.subjectName}'.` };
         }
 
@@ -846,13 +850,16 @@ export async function updateQuestion(
           if (!isAssigned) {
             return { success: false, error: `Subject '${sub.subjectName}' is not assigned to course '${c.title}'.` };
           }
-          if (ch.courseId && Number(ch.courseId) !== targetCourseId) {
+          if (ch && ch.courseId && Number(ch.courseId) !== targetCourseId) {
             return { success: false, error: `Chapter '${ch.chapterName}' does not belong to course '${c.title}' (the course of the selected test series).` };
           }
         }
       }
 
       if (targetTopicId) {
+        if (targetChapterId === null) {
+          return { success: false, error: 'A topic needs a chapter: select the chapter first, or remove the topic.' };
+        }
         const topics = readTopicsFromDb();
         const t = topics.find((top) => Number(top.id) === targetTopicId);
         if (!t) {

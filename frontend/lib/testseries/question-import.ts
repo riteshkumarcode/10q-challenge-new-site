@@ -1,23 +1,28 @@
 // ==============================================================================
 // 10Q CHALLENGE — Test Series question import (Excel .xlsx / .csv).
 //
-// Flow: template → upload → validate + preview (writes nothing) → commit (all rows or nothing).
+// Flow: select test series → template → upload → validate + preview (writes nothing) → confirm
+// (everything or nothing, lib/testseries/import-commit.ts).
 //
-//   * One sheet or several (for example one per subject). The "Instructions" sheet is ignored. When a
-//     row has no subject, the sheet name is used as the subject.
-//   * Rows are matched to EXISTING records by name: the exam (exam column), the configured section
-//     (subject + optional section column), the chapter of that subject and an optional topic. Nothing in
-//     the academic hierarchy is created here; unknown names are row errors.
-//   * Exam rules come from the built-in exam configuration of the series (BITSAT / JEE Main / VITEEE):
-//     allowed sections and question types, the stream (Mathematics or Biology), JEE Section A (MCQ) and
-//     Section B (numerical), and the BITSAT bonus distribution (section column "Bonus").
+//   * One worksheet with every subject (the template), or several (for example one per subject). The
+//     "Instructions" sheet is ignored. When a row has no subject, the sheet name is used as the subject.
+//   * Columns: exam, subject, chapter, topic, question, question_type, option_a … option_d,
+//     correct_answer, explanation, difficulty, image_url, solution_image_url and, for BITSAT only,
+//     is_bonus. There is no section column: where a question sits in the exam pattern follows from
+//     its subject and question type (JEE Main: MCQ → Section A, NUMERICAL → Section B) and, for
+//     BITSAT, from is_bonus. A file that still fills a "section" column is refused (never guessed).
+//   * Chapter and topic are optional. They are matched against the Chapter Library by exam, subject
+//     and normalised name (lib/testseries/chapter-library.ts); a chapter or topic that does not exist
+//     yet is listed as NEW in the preview and created when the import is confirmed. No chapter: the
+//     question is a subject-level question (chapterId null). A topic always needs a chapter.
+//   * Exam rules come from the exam configuration of the series (BITSAT / JEE Main / VITEEE): subjects,
+//     question types, the stream (Mathematics or Biology) and the BITSAT bonus distribution.
 //   * Marks always come from the configuration's marking scheme. marks / negative_marks columns are
 //     accepted but NOT applied (each value is reported as a warning): the file can never override marks.
-//   * Duplicates are refused: within the file, and against active questions of the same subject.
-//   * The same file cannot be imported twice: the batch id is the sha-256 of the exam configuration and
-//     the normalised rows, recorded in ts-question-imports.json. Existing questions are never changed.
-//   * Writes go through bulkCreateQuestionsInSeries (validated again, written in one store write, rolled
-//     back if linking fails); questions are then placed in a DRAFT test. Nothing is published here.
+//   * Duplicates are refused: within the file, and against the questions already in the TARGET test
+//     series (same subject, type, text, options and image). Other series are independent.
+//   * The same file cannot be imported twice into the same series (batch id = sha-256 of the exam
+//     configuration and the normalised rows, recorded in ts-question-imports.json).
 //
 // The .xlsx reader / writer is self-contained (zip + SpreadsheetML via node:zlib): no third-party
 // spreadsheet dependency, bounded sizes, no formulas evaluated, no external references followed.
@@ -25,42 +30,61 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { parseCsv } from '@/lib/admin/csv';
-import { readSubjectsFromDb } from '@/lib/db/subjects';
-import { readChaptersFromDb } from '@/lib/db/chapters';
-import { readTopicsFromDb } from '@/lib/db/topics';
+import { readSubjectsFromDb, isSubjectAssignedToCourse } from '@/lib/db/subjects';
 import { readQuestionsFromDb, type QuestionInput } from '@/lib/db/questions';
+import { normText, duplicateKey } from '@/lib/db/question-identity';
 import { mutateJsonStores, readJsonArraySafe } from '../academic/json-store';
 import { configurationOf, listCategories, categoryForTag, type ExamCategory } from './categories';
 import { readPatterns } from './library';
+import { readLibrary, matchChapter, matchTopic, libKey, cleanName, MAX_NAME, type LibChapter } from './chapter-library';
 
 export const IMPORTS = 'ts-question-imports.json';
-export const TEMPLATE_COLUMNS = ['exam', 'subject', 'section', 'chapter', 'topic', 'question', 'question_type', 'option_a', 'option_b', 'option_c', 'option_d', 'correct_answer', 'explanation', 'difficulty', 'image_url', 'solution_image_url'] as const;
+export const BASE_COLUMNS = ['exam', 'subject', 'chapter', 'topic', 'question', 'question_type', 'option_a', 'option_b', 'option_c', 'option_d', 'correct_answer', 'explanation', 'difficulty', 'image_url', 'solution_image_url'] as const;
+/** BITSAT only (configurations with bonus questions). */
+export const BONUS_COLUMN = 'is_bonus' as const;
+export const TEMPLATE_COLUMNS = [...BASE_COLUMNS, BONUS_COLUMN] as const;
 /** Accepted for compatibility but never applied (reported as warnings). */
 const IGNORED_COLUMNS = ['marks', 'negative_marks'] as const;
-const ALL_COLUMNS = [...TEMPLATE_COLUMNS, ...IGNORED_COLUMNS] as const;
+/** No longer part of the format; a filled value is an error (bonus / section placement is never guessed). */
+const RETIRED_COLUMNS = ['section'] as const;
+const ALL_COLUMNS = [...TEMPLATE_COLUMNS, ...IGNORED_COLUMNS, ...RETIRED_COLUMNS] as const;
 type Col = (typeof ALL_COLUMNS)[number];
-const REQUIRED_COLUMNS = ['exam', 'chapter', 'question', 'question_type', 'correct_answer'];
+const REQUIRED_COLUMNS = ['exam', 'subject', 'question', 'question_type', 'correct_answer'];
 export const MAX_ROWS = 2000;
 export const MAX_FILE_BYTES = 3 * 1024 * 1024;
 const MAX_SHEETS = 20;
 const MAX_TEXT = 20000;
 const MAX_URL = 1000;
+/** Marks the template's example rows; a row that still carries it is refused. */
+export const EXAMPLE_MARK = '[EXAMPLE – DELETE THIS ROW]';
 
 export type TsType = 'objective' | 'multiple' | 'numerical';
-export interface RowIssue { sheet?: string; row: number; column?: string; message: string }
+export type IssueCode =
+  | 'MISSING_REQUIRED' | 'WRONG_EXAM' | 'UNSUPPORTED_TYPE' | 'INVALID_ANSWER' | 'INVALID_OPTIONS' | 'INVALID_SUBJECT'
+  | 'TOPIC_WITHOUT_CHAPTER' | 'ARCHIVED_CHAPTER' | 'ARCHIVED_TOPIC' | 'INVALID_BONUS' | 'DUPLICATE_IN_FILE' | 'DUPLICATE_IN_SERIES'
+  | 'INVALID_URL' | 'INVALID_DIFFICULTY' | 'RETIRED_COLUMN' | 'EXAMPLE_ROW' | 'TOO_LONG' | 'FILE' | 'OTHER';
+export interface RowIssue { sheet?: string; row: number; column?: string; message: string; code?: IssueCode }
 export interface Sheet { name: string; rows: string[][] }
 export interface ImportRow {
   sheet: string;
   row: number;                // spreadsheet row number (header = 1)
   subjectId: number;
   subjectName: string;
-  sectionKey: string | null;  // configured section (BONUS for bonus rows)
+  /** Exam-pattern placement derived from subject + type (+ is_bonus); BONUS for bonus rows. Never typed by the admin. */
+  sectionKey: string | null;
   sectionName: string;
+  isBonus: boolean;
   bonusLabel: string | null;  // BITSAT bonus group (Physics, Chemistry, …)
-  chapterId: number;
-  chapterName: string;
+  /** Existing library chapter, or null (subject-level question, or a NEW chapter: see chapterRef). */
+  chapterId: number | null;
+  /** Key of a chapter created by this import (null when existing or none). */
+  chapterRef: string | null;
+  chapterName: string | null;
+  chapterIsNew: boolean;
   topicId: number | null;
+  topicRef: string | null;
   topicName: string | null;
+  topicIsNew: boolean;
   type: TsType;
   question: string;           // stored content (image appended when given)
   options: [string, string, string, string] | null;
@@ -71,10 +95,14 @@ export interface ImportRow {
   solutionImageUrl: string | null;
 }
 export interface SectionCount { sectionKey: string | null; name: string; subjectId: number | null; imported: number; configured: number | null; types: Record<string, number>; bonus: boolean }
+export interface NewChapter { ref: string; subjectId: number; subjectName: string; name: string; rows: number }
+export interface NewTopic { ref: string; chapterId: number | null; chapterRef: string | null; chapterName: string; subjectName: string; name: string; rows: number }
+export interface DuplicateIssue { sheet?: string; row: number; kind: 'IN_FILE' | 'IN_SERIES'; duplicateOf: string; existingQuestionId: number | null }
 export interface ImportAnalysis {
   batchId: string;
   category: { key: string; name: string };
   configuration: { state: string; lifecycle: string | null; patternId: number | null; patternName: string | null; bonusEnabled: boolean; bonusCount: number };
+  seriesId: number | null;
   sheets: string[];
   totalRows: number;
   validRows: number;
@@ -86,7 +114,15 @@ export interface ImportAnalysis {
   bySection: SectionCount[];
   bySubject: Record<string, number>;
   byType: Record<string, number>;
-  fullMockReady: boolean;     // every configured section (and the bonus) has exactly its configured count
+  byChapter: Array<{ subjectName: string; chapterName: string; isNew: boolean; count: number }>;
+  byTopic: Array<{ subjectName: string; chapterName: string; topicName: string; isNew: boolean; count: number }>;
+  withoutChapter: number;
+  newChapters: NewChapter[];
+  newTopics: NewTopic[];
+  bonusCount: number;
+  duplicates: DuplicateIssue[];
+  issueCounts: Partial<Record<IssueCode, number>>;
+  fullMockReady: boolean;     // every configured part (and the bonus) has exactly its configured count
   alreadyImported: ImportBatch | null;
 }
 export interface ImportBatch {
@@ -97,6 +133,9 @@ export interface ImportBatch {
   testId: number | null;
   fileName: string;
   questionIds: number[];
+  /** Library entries this import created. */
+  createdChapterIds?: number[];
+  createdTopicIds?: number[];
   rows: number;
   status: 'COMMITTED' | 'COMMITTED_TEST_NOT_UPDATED';
   note: string | null;
@@ -227,31 +266,33 @@ function sheetXml(rows: string[][], widths: number[]) {
   const body = rows.map((cells, r) => `<row r="${r + 1}">${cells.map((v, c) => `<c r="${colName(c)}${r + 1}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(v)}</t></is></c>`).join('')}</row>`).join('');
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${body}</sheetData></worksheet>`;
 }
-const COL_WIDTHS = [12, 20, 12, 24, 20, 60, 14, 24, 24, 24, 24, 16, 40, 12, 30, 30];
 
-/** Template workbook: one question sheet per subject (header row + one example row), and "Instructions". */
-export function buildTemplateXlsx(sheets: Array<{ name: string; example: string[] | null }>, help: string[][]): Buffer {
+const WIDTH: Record<string, number> = { exam: 12, subject: 20, chapter: 28, topic: 24, question: 60, question_type: 14, option_a: 24, option_b: 24, option_c: 24, option_d: 24, correct_answer: 16, explanation: 40, difficulty: 12, image_url: 30, solution_image_url: 30, is_bonus: 10 };
+
+/** Template workbook: ONE "Questions" sheet (header + example rows) and an "Instructions" sheet. */
+export function buildTemplateXlsx(columns: readonly string[], examples: string[][], help: string[][]): Buffer {
   const W = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-  const all = [...sheets.map((s) => ({ name: sheetName(s.name), xml: sheetXml(s.example ? [[...TEMPLATE_COLUMNS], s.example] : [[...TEMPLATE_COLUMNS]], COL_WIDTHS) })), { name: 'Instructions', xml: sheetXml(help, [28, 110]) }];
-  const seen = new Set<string>();
-  for (const s of all) { let n = s.name, k = 2; while (seen.has(n.toLowerCase())) n = `${s.name.slice(0, 28)} ${k++}`; s.name = n; seen.add(n.toLowerCase()); }
+  const all = [
+    { name: 'Questions', xml: sheetXml([[...columns], ...examples], columns.map((c) => WIDTH[c] || 16)) },
+    { name: 'Instructions', xml: sheetXml(help, [30, 120]) },
+  ];
   return writeZip([
     ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${all.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`],
     ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
-    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${W}" xmlns:r="${R}"><sheets>${all.map((s, i) => `<sheet name="${xmlEsc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`],
+    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${W}" xmlns:r="${R}"><sheets>${all.map((s, i) => `<sheet name="${xmlEsc(sheetName(s.name))}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`],
     ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${all.map((_, i) => `<Relationship Id="rId${i + 1}" Type="${R}/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}</Relationships>`],
     ...all.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, s.xml] as [string, string]),
   ]);
 }
 
 /** CSV template: header row + example rows. */
-export function buildTemplateCsv(examples: string[][]): string {
+export function buildTemplateCsv(columns: readonly string[], examples: string[][]): string {
   const q = (s: string) => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-  return '\ufeff' + [[...TEMPLATE_COLUMNS], ...examples].map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
+  return '\ufeff' + [[...columns], ...examples].map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
 }
 
 // ---------------------------------------------------------------------------------------------- reading
-const key = (s: unknown) => String(s ?? '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '');
+const key = (s: unknown) => libKey(s);
 const plain = (html: unknown) => String(html ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim().toLowerCase();
 const htmlAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -272,6 +313,9 @@ export function readUploadSheets(fileName: string, buf: Buffer): Sheet[] {
   throw new Error('Upload an .xlsx or .csv file (old .xls files: save as .xlsx first).');
 }
 
+// duplicate identity: lib/db/question-identity.ts (shared with the question-bank writer)
+export { normText, duplicateKey };
+
 // ---------------------------------------------------------------------------------------------- context
 export interface Ctx {
   cat: ExamCategory;
@@ -279,10 +323,15 @@ export interface Ctx {
   /** Other built-in streams of this exam (for the stream message). */
   otherStreams: Array<{ id: number; name: string; sectionNames: string[] }>;
   subjects: Array<{ id: number; name: string }>;
-  chapters: Array<{ id: number; subjectId: number; courseId: number | null; name: string }>;
-  topics: Array<{ id: number; chapterId: number; name: string }>;
-  bank: Map<string, number>;   // subjectId|normalised text -> existing question id
-  courseIds: number[];         // courses of the target series (chapter disambiguation)
+  /** Chapter Library (every chapter / topic master with its exam scope). */
+  library: LibChapter[];
+  /** Target series (null in the create-series wizard, before the series exists). */
+  seriesId: number | null;
+  /** duplicateKey -> existing question of the target series. */
+  seriesBank: Map<string, { id: number; active: boolean }>;
+  courseIds: number[];         // courses of the target series (chapter preference)
+  /** The series' own course: the question bank requires each subject to be assigned to it. */
+  seriesCourse: { id: number; title: string } | null;
 }
 
 /** Patterns a category may use: its default configuration and the other built-in streams of the same exam. */
@@ -292,78 +341,127 @@ export function categoryPatternIds(cat: ExamCategory): number[] {
   return [cfg.pattern.id, ...(cfg.pattern.alternatives || []).map((a: any) => Number(a.id))];
 }
 
-export function buildContext(categoryKey: string, opts: { courseIds?: number[]; patternId?: number | null } = {}): Ctx | null {
-  const cat = listCategories().find((c) => c.key === categoryKey);
+export function buildContext(categoryKey: string, opts: { courseIds?: number[]; patternId?: number | null; seriesId?: number | null; seriesCourseId?: number | null } = {}): Ctx | null {
+  const cats = listCategories();
+  const cat = cats.find((c) => c.key === categoryKey);
   if (!cat) return null;
   const allowed = categoryPatternIds(cat);
   const pid = opts.patternId && allowed.includes(Number(opts.patternId)) ? Number(opts.patternId) : cat.defaultPatternId;
   const config = configurationOf({ ...cat, defaultPatternId: pid });
   const patterns = readPatterns();
   const otherStreams = allowed.filter((id) => id !== pid).map((id) => patterns.find((p) => Number(p.id) === id)).filter(Boolean).map((p) => ({ id: p!.id, name: p!.name, sectionNames: p!.sections.map((s) => s.name) }));
-  const bank = new Map<string, number>();
-  for (const q of readQuestionsFromDb()) if (q.isActive !== false) bank.set(`${Number(q.subjectId)}|${plain(q.questionContent)}`, Number(q.id));
+  const questions = readQuestionsFromDb();
+  const seriesId = opts.seriesId ? Number(opts.seriesId) : null;
+  const seriesBank = new Map<string, { id: number; active: boolean }>();
+  if (seriesId) {
+    for (const q of questions) {
+      if (Number(q.testSeriesId) !== seriesId) continue;
+      const opt = q.questionType === 'numerical' ? null : [q.optionA, q.optionB, q.optionC, q.optionD];
+      const k = duplicateKey(Number(q.subjectId), q.questionType, q.questionContent, opt);
+      const prev = seriesBank.get(k);
+      if (!prev || (!prev.active && q.isActive !== false)) seriesBank.set(k, { id: Number(q.id), active: q.isActive !== false });
+    }
+  }
   return {
     cat, config, otherStreams,
     subjects: readSubjectsFromDb().map((s: any) => ({ id: Number(s.id), name: String(s.subjectName) })),
-    chapters: readChaptersFromDb().map((c: any) => ({ id: Number(c.id), subjectId: Number(c.subjectId), courseId: c.courseId ? Number(c.courseId) : null, name: String(c.chapterName) })),
-    topics: readTopicsFromDb().map((t: any) => ({ id: Number(t.id), chapterId: Number(t.chapterId), name: String(t.topicName) })),
-    bank, courseIds: opts.courseIds || [],
+    library: readLibrary({ categories: cats, questions }).chapters,
+    seriesId, seriesBank, courseIds: opts.courseIds || [],
+    seriesCourse: Number(opts.seriesCourseId) > 0
+      ? { id: Number(opts.seriesCourseId), title: String(readJsonArraySafe<any>('courses.json').find((c) => Number(c.id) === Number(opts.seriesCourseId))?.title || `Course #${opts.seriesCourseId}`) }
+      : null,
   };
 }
 
 const usable = (ctx: Ctx) => (ctx.config.pattern && ctx.config.state !== 'ARCHIVED' ? ctx.config.pattern : null);
 const TYPE_LABEL: Record<TsType, string> = { objective: 'MCQ', multiple: 'MSQ', numerical: 'NUMERICAL' };
+const baseName = (sectionName: string) => sectionName.split(' — ')[0];
+const bonusOn = (ctx: Ctx) => !!usable(ctx)?.bonus?.enabled;
 
-/** Template sheets: one per subject of the configuration (+ Bonus for BITSAT), with an example row each. */
-export function templateSheets(ctx: Ctx): Array<{ name: string; example: string[] | null }> {
+/** Columns of this exam's template (is_bonus only where the configuration has bonus questions). */
+export function templateColumns(ctx: Ctx): string[] {
+  return bonusOn(ctx) ? [...TEMPLATE_COLUMNS] : [...BASE_COLUMNS];
+}
+/** Subjects of the exam configuration, in pattern order (or every subject when there is none). */
+export function examSubjects(ctx: Ctx): string[] {
   const p = usable(ctx);
-  const exam = ctx.cat.name;
-  const ex = (subject: string, section: string, type: TsType): string[] => {
-    const numerical = type === 'numerical';
-    return [exam, subject, section, 'Example chapter (use an existing chapter name)', '', numerical ? 'Example: the value of \\(2^5\\) is ____. (delete this row)' : 'Example: which of these is a vector quantity? (delete this row)', TYPE_LABEL[type],
-      numerical ? '' : 'Mass', numerical ? '' : 'Speed', numerical ? '' : 'Velocity', numerical ? '' : 'Energy', numerical ? '32' : 'C', 'Optional explanation.', 'Medium', '', ''];
+  return p ? [...new Set((p.sections as any[]).map((s) => baseName(s.name)))] : ctx.subjects.map((s) => s.name);
+}
+/** Question types the exam configuration uses. No configuration: MCQ and NUMERICAL. */
+export function allowedTypes(ctx: Ctx): TsType[] {
+  const p = usable(ctx);
+  if (!p) return ['objective', 'numerical'];
+  return (['objective', 'numerical', 'multiple'] as TsType[]).filter((t) => (p.sections as any[]).some((s) => s.questionTypes.includes(t)));
+}
+
+/** Example rows (clearly marked, refused if left in): subject only, subject + chapter, + topic, numerical, bonus. */
+export function templateExamples(ctx: Ctx): string[][] {
+  const cols = templateColumns(ctx);
+  const subjects = examSubjects(ctx);
+  const types = allowedTypes(ctx);
+  const subj = (i: number) => subjects[Math.min(i, subjects.length - 1)] || 'Physics';
+  const row = (r: { subject: string; chapter?: string; topic?: string; type: TsType; bonus?: boolean; note: string }) => {
+    const num = r.type === 'numerical';
+    const v: Record<string, string> = {
+      exam: ctx.cat.name, subject: r.subject, chapter: r.chapter || '', topic: r.topic || '',
+      question: `${EXAMPLE_MARK} ${num ? 'Example: the value of \\(2^5\\) is ____.' : 'Example: which of these is a vector quantity?'} (${r.note})`,
+      question_type: TYPE_LABEL[r.type], option_a: num ? '' : 'Mass', option_b: num ? '' : 'Speed', option_c: num ? '' : 'Velocity', option_d: num ? '' : 'Energy',
+      correct_answer: num ? '32' : 'C', explanation: 'Optional explanation.', difficulty: 'Medium', image_url: '', solution_image_url: '', is_bonus: r.bonus ? 'YES' : 'NO',
+    };
+    return cols.map((c) => v[c] ?? '');
   };
-  if (!p) return [{ name: 'Questions', example: null }];
-  const bySubject = new Map<string, any[]>();
-  for (const s of p.sections as any[]) { const n = s.name.split(' — ')[0]; bySubject.set(n, [...(bySubject.get(n) || []), s]); }
-  const out = [...bySubject.entries()].map(([name, secs]) => ({ name, example: ex(name, secs.length > 1 ? 'Section A' : '', secs[0].questionTypes.includes('objective') ? 'objective' : secs[0].questionTypes[0]) }));
-  if (p.bonus?.enabled) out.push({ name: 'Bonus', example: ex((p.bonus.distribution[0]?.label as string) || 'Physics', 'Bonus', 'objective') });
+  const out = [
+    row({ subject: subj(0), type: 'objective', note: 'subject only: no chapter, no topic' }),
+    row({ subject: subj(1), chapter: 'Example chapter (replace with your chapter)', type: types.includes('numerical') ? 'numerical' : 'objective', note: 'with a chapter' }),
+    row({ subject: subj(2), chapter: 'Example chapter (replace with your chapter)', topic: 'Example topic (replace with your topic)', type: 'objective', note: 'with a chapter and a topic' }),
+  ];
+  if (bonusOn(ctx)) {
+    const d = (usable(ctx)!.bonus.distribution as any[]).find((x) => Number(x.count) > 0);
+    out.push(row({ subject: d?.label || subj(0), type: 'objective', bonus: true, note: 'a bonus question: is_bonus YES' }));
+  }
   return out;
 }
 
 /** Instructions sheet for the template (only values that exist; nothing invented). */
 export function templateHelp(ctx: Ctx): string[][] {
   const p = usable(ctx);
+  const types = allowedTypes(ctx);
   const rows: string[][] = [
-    ['10Q Challenge question import', `Exam: ${ctx.cat.name}. Fill one sheet per subject (or a single sheet), one question per row. Keep the header row exactly as it is. Delete the example rows.`],
-    ['Configuration', p ? `${p.name} (version ${p.version}, ${String(p.lifecycle || '').replace(/_/g, ' ').toLowerCase()}). Marks come from this configuration only.` : `${ctx.cat.name} has no exam configuration.`],
-    ['exam', `Must be "${ctx.cat.name}" on every row.`],
-  ];
-  if (p) {
-    const names = [...new Set((p.sections as any[]).map((s) => s.name.split(' — ')[0]))];
-    rows.push(['subject', `One of: ${names.join(', ')}. If empty, the sheet name is used.`]);
-    for (const s of p.sections as any[]) rows.push([`  ${s.name}`, `${s.questionCount} questions in a full mock; type ${s.questionTypes.map((t: TsType) => TYPE_LABEL[t] || t).join(' / ')}${s.subjectId ? '' : ' — NO SUBJECT LINKED YET: create the subject under Academic → Subjects first'}.`]);
-    if ((p.sections as any[]).some((s) => / — Section [AB]/.test(s.name))) rows.push(['section', 'JEE Main: "Section A" (MCQ) or "Section B" (numerical). If empty, MCQ rows go to Section A and NUMERICAL rows to Section B.']);
-    else if (p.bonus?.enabled) rows.push(['section', `Empty for main questions. "Bonus" for bonus questions: ${p.bonus.questionCount} in a full mock — ${p.bonus.distribution.map((d: any) => `${d.label} ${d.count}`).join(', ')}; no bonus questions in other subjects.`]);
-    else rows.push(['section', 'Leave empty.']);
-    if (ctx.otherStreams.length) rows.push(['Stream', `This configuration is one stream; ${ctx.otherStreams.map((o) => o.name).join(', ')} is a separate configuration. Questions of the other stream are refused.`]);
-  } else {
-    rows.push(['subject', `Any existing subject: ${ctx.subjects.map((s) => s.name).join(', ')}.`]);
-  }
-  rows.push(['chapter', 'Required. Must already exist for that subject (Academic → Chapters). Existing chapters:']);
-  for (const s of ctx.subjects) { const ch = ctx.chapters.filter((c) => c.subjectId === s.id).map((c) => c.name); if (ch.length) rows.push([`  ${s.name}`, [...new Set(ch)].join(' | ')]); }
-  rows.push(
-    ['topic', 'Optional. If given, must already exist in that chapter.'],
-    ['question', 'Required. Plain text, simple HTML or LaTeX between \\( and \\). Unicode (Hindi, symbols) is kept as typed.'],
-    ['question_type', 'MCQ (one correct option) or NUMERICAL. MSQ (one or more correct options) only where the configuration allows it.'],
-    ['option_a … option_d', 'All four required for MCQ; leave empty for NUMERICAL.'],
-    ['correct_answer', 'MCQ: A, B, C or D. NUMERICAL: a number (JEE Main: a whole number such as 25) or, outside JEE Main, a range written 2.4..2.6.'],
+    ['10Q Challenge question import', `Exam: ${ctx.cat.name}. One question per row on the "Questions" sheet, all subjects on the same sheet (separate sheets per subject also work). Keep the header row exactly as it is.`],
+    ['Before uploading', `Delete the example rows (they start with ${EXAMPLE_MARK}); a file that still contains one is refused.`],
+    ['Configuration', p ? `${p.name} (version ${p.version}, ${String(p.lifecycle || '').replace(/_/g, ' ').toLowerCase()}). Marks, negative marks, duration and question counts come from this configuration only.` : `${ctx.cat.name} has no exam configuration.`],
+    ['', ''],
+    ['Column', 'Rule'],
+    ['exam', `Required. "${ctx.cat.name}" on every row.`],
+    ['subject', `Required. One of: ${examSubjects(ctx).join(', ')}. If empty, the sheet name is used.`],
+    ['chapter', 'Optional. Leave empty for a subject-level question. Chapters are matched to the Chapter Library by name (capitals and extra spaces do not matter); a chapter that is not in the library yet is created when you confirm the import.'],
+    ['topic', 'Optional. Needs a chapter on the same row. Matched to the topics of that chapter, or created on import.'],
+    ['question', 'Required. Plain text, simple HTML or LaTeX between \\( and \\). Unicode (Hindi, mathematical symbols) is kept as typed.'],
+    ['question_type', `Required. ${types.map((t) => TYPE_LABEL[t]).join(' or ')}. ${types.includes('multiple') ? 'MSQ: one or more correct options.' : 'MSQ is not used by this exam.'}`],
+    ['option_a … option_d', `All four required for MCQ${types.includes('multiple') ? ' and MSQ' : ''}; leave empty for NUMERICAL.`],
+    ['correct_answer', `Required. MCQ: A, B, C or D.${types.includes('multiple') ? ' MSQ: letters separated by commas (A,C).' : ''}${types.includes('numerical') ? (p?.marking?.rules?.some((x: any) => x.questionType === 'numerical' && x.integerOnly) ? ' NUMERICAL: a whole number (for example 25).' : ' NUMERICAL: a number, or a range written 2.4..2.6.') : ''}`],
     ['explanation', 'Optional. Shown with the solution after the test.'],
-    ['difficulty', 'Easy, Medium or Hard (empty = Medium).'],
-    ['image_url / solution_image_url', 'Optional https:// link to an image shown under the question / the explanation.'],
-    ['marks / negative_marks', 'Do not add these columns: marks always come from the exam configuration. If present they are ignored and reported.'],
-    ['Limits', `At most ${MAX_ROWS} rows, ${MAX_SHEETS} sheets and ${MAX_FILE_BYTES / 1024 / 1024} MB per file. A file is imported completely or not at all, and the same file cannot be imported twice.`],
-  );
+    ['difficulty', 'Optional: Easy, Medium or Hard (empty = Medium).'],
+    ['image_url / solution_image_url', 'Optional. One https:// link to an image shown under the question / the explanation.'],
+  ];
+  if (bonusOn(ctx)) {
+    const b = p!.bonus;
+    rows.push(['is_bonus', `Optional: YES for a bonus question, NO or empty for a main question. ${b.questionCount} bonus questions in a full mock: ${(b.distribution as any[]).filter((d) => Number(d.count) > 0).map((d) => `${d.label} ${d.count}`).join(', ')}; no bonus questions in other subjects. Bonus questions are MCQ and go into a full mock only.`]);
+  }
+  rows.push(['marks / negative_marks', 'Do not add these columns: scoring always comes from the exam configuration. If present they are ignored and reported.']);
+  if (p) {
+    rows.push(['', ''], ['Full mock pattern', 'Question counts of one complete full mock (from the configuration):']);
+    for (const s of p.sections as any[]) rows.push([`  ${s.name}`, `${s.questionCount} × ${s.questionTypes.map((t: TsType) => TYPE_LABEL[t] || t).join(' / ')}${s.subjectId ? '' : ' — NO SUBJECT LINKED YET: create the subject under Academic → Subjects first'}`]);
+    if ((p.sections as any[]).some((s) => / — Section [AB]/.test(s.name))) rows.push(['  JEE Main sections', 'You do not choose the section: MCQ questions count toward Section A and NUMERICAL questions toward Section B of their subject.']);
+    if (p.bonus?.enabled) rows.push([`  Bonus`, `${p.bonus.questionCount} (is_bonus YES)`]);
+    if (ctx.otherStreams.length) rows.push(['Stream', `This configuration is one stream; ${ctx.otherStreams.map((o) => o.name).join(', ')} is a separate configuration. Questions of the other stream are refused.`]);
+  }
+  const lib = ctx.library.filter((c) => c.examKey === ctx.cat.key && !c.archived);
+  if (lib.length) {
+    rows.push(['', ''], ['Chapter Library', `Existing ${ctx.cat.name} chapters (reuse these names to reuse the chapter):`]);
+    for (const s of ctx.subjects) { const names = [...new Set(lib.filter((c) => c.subjectId === s.id).map((c) => c.name))]; if (names.length) rows.push([`  ${s.name}`, names.slice(0, 80).join(' | ')]); }
+  }
+  rows.push(['', ''], ['Limits', `At most ${MAX_ROWS} rows, ${MAX_SHEETS} sheets and ${MAX_FILE_BYTES / 1024 / 1024} MB per file. A file is imported completely or not at all, and the same file cannot be imported twice into one series.`]);
   return rows;
 }
 
@@ -375,38 +473,49 @@ function parseType(v: string): TsType | null {
   if (['numerical', 'numeric', 'integer', 'nat', 'integertype'].includes(k)) return 'numerical';
   return null;
 }
+function parseBonus(v: string): boolean | null | 'invalid' {
+  const k = key(v);
+  if (!k) return null;
+  if (['yes', 'y', 'true', '1', 'bonus'].includes(k)) return true;
+  if (['no', 'n', 'false', '0'].includes(k)) return false;
+  return 'invalid';
+}
 const NUM = /^-?\d+(\.\d+)?$/;
 const URL_RE = /^https:\/\/[^\s"'<>`\\]+$/i;
-const isBonusWord = (v: string) => ['bonus', 'bonusquestions', 'bonussection', 'bonusquestion'].includes(key(v));
 const STREAM_WORDS = new Set(['mathematics', 'maths', 'math', 'biology', 'bio']);
-const baseName = (sectionName: string) => sectionName.split(' — ')[0];
 
 export function analyse(sheets: Sheet[], ctx: Ctx): ImportAnalysis {
   const errors: RowIssue[] = [], warnings: RowIssue[] = [], rows: ImportRow[] = [];
   const pattern = usable(ctx);
   const sections: any[] = pattern ? pattern.sections : [];
   const bonus = pattern?.bonus?.enabled ? pattern.bonus : null;
+  const types = allowedTypes(ctx);
   const fileKeys = new Map<string, string>();
   const canonical: string[] = [];
   const dupRows = new Set<string>(), failedRows = new Set<string>();
+  const duplicates: DuplicateIssue[] = [];
+  const newChapters = new Map<string, NewChapter>(), newTopics = new Map<string, NewTopic>();
   let total = 0;
   const multiSheet = sheets.length > 1;
+  const subjectName = (id: number) => ctx.subjects.find((x) => x.id === id)?.name || `Subject #${id}`;
 
   for (const sh of sheets) {
     const raw = sh.rows;
     const headerIdx = raw.findIndex((r) => r.some((c) => String(c).trim()));
-    if (headerIdx < 0) { if (!multiSheet) errors.push({ sheet: sh.name, row: 0, message: 'The file has no header row.' }); continue; }
+    if (headerIdx < 0) { if (!multiSheet) errors.push({ sheet: sh.name, row: 0, message: 'The file has no header row.', code: 'FILE' }); continue; }
     const header = raw[headerIdx].map((h) => String(h).trim().toLowerCase().replace(/[\s-]+/g, '_'));
     const col = new Map<string, number>(); header.forEach((h, i) => { if (h && !col.has(h)) col.set(h, i); });
     const missing = REQUIRED_COLUMNS.filter((c) => !col.has(c));
     const dupCols = header.filter((h, i) => h && header.indexOf(h) !== i);
     if (missing.length || dupCols.length) {
-      if (missing.length) errors.push({ sheet: sh.name, row: headerIdx + 1, message: `Missing required column(s): ${missing.join(', ')}. Download the template for the exact header row.` });
-      if (dupCols.length) errors.push({ sheet: sh.name, row: headerIdx + 1, message: `Duplicate column(s): ${[...new Set(dupCols)].join(', ')}.` });
+      if (missing.length) errors.push({ sheet: sh.name, row: headerIdx + 1, message: `Missing required column(s): ${missing.join(', ')}. Download the template for the exact header row.`, code: 'FILE' });
+      if (dupCols.length) errors.push({ sheet: sh.name, row: headerIdx + 1, message: `Duplicate column(s): ${[...new Set(dupCols)].join(', ')}.`, code: 'FILE' });
       continue;
     }
     const unknown = header.filter((h) => h && !(ALL_COLUMNS as readonly string[]).includes(h));
     if (unknown.length) warnings.push({ sheet: sh.name, row: headerIdx + 1, message: `Column(s) not in the template are ignored: ${unknown.join(', ')}.` });
+    if (col.has('section')) warnings.push({ sheet: sh.name, row: headerIdx + 1, column: 'section', message: 'The section column is no longer used and must stay empty. Subjects and question types decide the exam pattern placement; BITSAT bonus questions use is_bonus.' });
+    if (col.has(BONUS_COLUMN) && !bonus) warnings.push({ sheet: sh.name, row: headerIdx + 1, column: BONUS_COLUMN, message: `${ctx.cat.name} has no bonus questions: is_bonus must be empty or NO.` });
     const get = (r: string[], c: string) => { const i = col.get(c); return i === undefined ? '' : String(r[i] ?? '').trim(); };
     const sheetSubject = ['questions', 'sheet1', 'csv', 'bonus'].includes(key(sh.name)) ? '' : sh.name;
     const sheetIsBonus = key(sh.name) === 'bonus';
@@ -417,177 +526,224 @@ export function analyse(sheets: Sheet[], ctx: Ctx): ImportAnalysis {
       total++;
       const rowNo = i + 1;
       const rid = `${sh.name}|${rowNo}`;
-      if (total > MAX_ROWS) { errors.push({ sheet: sh.name, row: rowNo, message: `At most ${MAX_ROWS} question rows per file; split the file.` }); break; }
+      if (total > MAX_ROWS) { errors.push({ sheet: sh.name, row: rowNo, message: `At most ${MAX_ROWS} question rows per file; split the file.`, code: 'FILE' }); break; }
       const before = errors.length;
-      const e = (column: string, message: string) => { errors.push({ sheet: sh.name, row: rowNo, column, message }); failedRows.add(rid); };
+      const e = (column: string, message: string, code: IssueCode) => { errors.push({ sheet: sh.name, row: rowNo, column, message, code }); failedRows.add(rid); };
       const v = Object.fromEntries(ALL_COLUMNS.map((c) => [c, get(r, c)])) as Record<Col, string>;
       if (!v.subject && sheetSubject) v.subject = sheetSubject;
-      if (!v.section && sheetIsBonus) v.section = 'Bonus';
+      if (!v.is_bonus && sheetIsBonus) v.is_bonus = 'YES';
       canonical.push([sh.name, ...ALL_COLUMNS.map((c) => v[c])].join('\u0001'));
-      for (const c of ALL_COLUMNS) if (v[c].length > MAX_TEXT) e(c, `Longer than ${MAX_TEXT} characters.`);
+      for (const c of ALL_COLUMNS) if (v[c].length > MAX_TEXT) e(c, `Longer than ${MAX_TEXT} characters.`, 'TOO_LONG');
+      if (v.question.includes(EXAMPLE_MARK)) e('question', 'This is an example row from the template. Delete it before uploading.', 'EXAMPLE_ROW');
+      if (v.section) e('section', `The section column is no longer used (got "${v.section}"). Leave it empty: ${bonus ? 'mark bonus questions with is_bonus YES; ' : ''}${sections.some((s) => / — Section [AB]/.test(s.name)) ? 'MCQ and NUMERICAL questions go to Section A and Section B automatically; ' : ''}the subject decides the rest.`, 'RETIRED_COLUMN');
 
       // exam
-      if (!v.exam) e('exam', 'Required.');
-      else if (![ctx.cat.name, ctx.cat.key, ...ctx.cat.examTags].some((x) => key(x) === key(v.exam))) e('exam', `"${v.exam}" is not ${ctx.cat.name}. Every row must belong to the exam selected for this import.`);
+      if (!v.exam) e('exam', 'Required.', 'MISSING_REQUIRED');
+      else if (![ctx.cat.name, ctx.cat.key, ...ctx.cat.examTags].some((x) => key(x) === key(v.exam))) e('exam', `"${v.exam}" is not ${ctx.cat.name}. Every row must belong to the exam selected for this import.`, 'WRONG_EXAM');
 
-      const type = parseType(v.question_type);
-      if (!v.question_type) e('question_type', 'Required.');
-      else if (!type) e('question_type', `"${v.question_type}" is not a supported type. Use MCQ or NUMERICAL${sections.some((s) => s.questionTypes.includes('multiple')) ? ' (or MSQ)' : ''}.`);
+      // question type (only the types the exam configuration uses)
+      let type = parseType(v.question_type);
+      if (!v.question_type) e('question_type', 'Required.', 'MISSING_REQUIRED');
+      else if (!type) e('question_type', `"${v.question_type}" is not a question type. Use ${types.map((t) => TYPE_LABEL[t]).join(' or ')}.`, 'UNSUPPORTED_TYPE');
+      else if (!types.includes(type)) { e('question_type', `${TYPE_LABEL[type]} questions are not used by ${pattern ? `the ${ctx.cat.name} configuration` : ctx.cat.name}. Use ${types.map((t) => TYPE_LABEL[t]).join(' or ')}.`, 'UNSUPPORTED_TYPE'); type = null; }
 
-      // subject / section
-      let subjectId: number | null = null, sectionKey: string | null = null, sectionName = '', allowed: TsType[] | null = null, bonusLabel: string | null = null;
-      const isBonus = !!v.section && isBonusWord(v.section);
-      if (!v.subject) e('subject', 'Required (or name the sheet after the subject).');
+      // bonus flag
+      const bonusFlag = parseBonus(v.is_bonus);
+      const isBonus = bonusFlag === true;
+      if (bonusFlag === 'invalid') e(BONUS_COLUMN, `Use YES or NO (got "${v.is_bonus}").`, 'INVALID_BONUS');
+      else if (isBonus && !bonus) e(BONUS_COLUMN, `${ctx.cat.name} has no bonus questions; leave is_bonus empty or NO.`, 'INVALID_BONUS');
+
+      // subject → exam-pattern placement (derived, never typed)
+      let subjectId: number | null = null, sectionKey: string | null = null, sectionName = '', bonusLabel: string | null = null;
+      if (!v.subject) e('subject', 'Required (or name the sheet after the subject).', 'MISSING_REQUIRED');
       else if (sections.length) {
-        // candidate sections for this subject: by section name / key, by the subject linked to the section, or by the name before " — "
         let cand = sections.filter((s) => key(s.name) === key(v.subject) || key(s.key) === key(v.subject) || key(baseName(s.name)) === key(v.subject));
         if (!cand.length) cand = sections.filter((s) => s.subjectId && key(ctx.subjects.find((x) => x.id === Number(s.subjectId))?.name) === key(v.subject));
-        if (cand.length > 1 && v.section && !isBonus) {
-          const sk = key(v.section).replace(/^section/, '');
-          const narrowed = cand.filter((s) => key(s.key) === key(v.section) || key(s.name) === key(v.section) || (sk.length === 1 && s.key.toLowerCase().endsWith(`_${sk}`)));
-          if (narrowed.length) cand = narrowed;
-          else e('section', `"${v.section}" is not a section of ${v.subject}. Use ${cand.map((s) => (/_([AB])$/.test(s.key) ? `Section ${s.key.slice(-1)}` : s.name)).join(' or ')}.`);
-        } else if (cand.length === 1 && v.section && !isBonus && !(key(cand[0].key) === key(v.section) || key(cand[0].name) === key(v.section) || (key(v.section).replace(/^section/, '').length === 1 && cand[0].key.toLowerCase().endsWith(`_${key(v.section).replace(/^section/, '')}`)))) {
-          e('section', `"${v.section}" is not a section of ${ctx.cat.name} ${baseName(cand[0].name)}. ${bonus ? 'Use "Bonus" for bonus questions or leave it empty.' : 'Leave it empty.'}`);
+        const known = cand.length > 0;
+        if (cand.length && type) {
+          const t = cand.filter((s) => s.questionTypes.includes(type));
+          if (!t.length) e('question_type', `${baseName(cand[0].name)} takes ${[...new Set(cand.flatMap((s) => s.questionTypes as TsType[]))].map((x) => TYPE_LABEL[x]).join(' / ')} questions only (got ${TYPE_LABEL[type]}).`, 'UNSUPPORTED_TYPE');
+          cand = t;
         }
-        if (cand.length > 1 && type) { const t = cand.filter((s) => s.questionTypes.includes(type)); if (t.length) cand = t; }
-        if (cand.length === 1) {
+        if (known && !cand.length) { /* type error already reported */ }
+        else if (cand.length === 1) {
           const s = cand[0];
-          if (!s.subjectId) e('subject', `${ctx.cat.name} section "${s.name}" has no subject: create a subject named "${baseName(s.name)}" under Academic → Subjects first.`);
-          else { subjectId = Number(s.subjectId); sectionKey = s.key; sectionName = s.name; allowed = s.questionTypes; }
-        } else if (cand.length > 1) e('subject', `"${v.subject}" matches several ${ctx.cat.name} sections (${cand.map((s) => s.name).join(', ')}); write the section name (for example "${cand[0].name}").`);
-        else if (STREAM_WORDS.has(key(v.subject)) && ctx.otherStreams.some((o) => o.sectionNames.some((n) => key(baseName(n)) === key(v.subject) || (key(v.subject).startsWith('math') && key(n) === 'mathematics') || (key(v.subject) === 'bio' && key(n) === 'biology')))) {
-          e('subject', `${v.subject} belongs to the other stream. This test series uses "${pattern!.name}"; import ${v.subject} questions into a series of the other stream.`);
-        } else e('subject', `"${v.subject}" is not a ${ctx.cat.name} subject. Use one of: ${[...new Set(sections.map((s) => baseName(s.name)))].join(', ')}.`);
-        if (isBonus) {
-          if (!bonus) e('section', `${ctx.cat.name} has no bonus questions; leave the section empty.`);
-          else if (sectionKey) {
-            const d = (bonus.distribution as any[]).find((x) => key(x.label) === key(baseName(sectionName)));
-            if (!d || !(Number(d.count) > 0)) e('section', `The ${ctx.cat.name} bonus has no ${baseName(sectionName)} questions (bonus: ${(bonus.distribution as any[]).map((x) => `${x.label} ${x.count}`).join(', ')}).`);
-            else { bonusLabel = d.label; sectionKey = 'BONUS'; sectionName = `Bonus — ${d.label}`; allowed = ['objective']; }
-          }
+          if (!s.subjectId) e('subject', `${ctx.cat.name} "${baseName(s.name)}" has no subject: create a subject named "${baseName(s.name)}" under Academic → Subjects first.`, 'INVALID_SUBJECT');
+          else { subjectId = Number(s.subjectId); sectionKey = s.key; sectionName = s.name; }
+        } else if (cand.length > 1) {
+          if (type) e('subject', `"${v.subject}" covers several ${ctx.cat.name} subjects (${[...new Set(cand.map((s) => baseName(s.name)))].join(', ')}); write one of them.`, 'INVALID_SUBJECT');
+        } else {
+          if (STREAM_WORDS.has(key(v.subject)) && ctx.otherStreams.some((o) => o.sectionNames.some((nm) => key(baseName(nm)) === key(v.subject) || (key(v.subject).startsWith('math') && key(nm) === 'mathematics') || (key(v.subject) === 'bio' && key(nm) === 'biology')))) {
+            e('subject', `${v.subject} belongs to the other stream. This test series uses "${pattern!.name}"; import ${v.subject} questions into a series of the other stream.`, 'INVALID_SUBJECT');
+          } else e('subject', `"${v.subject}" is not a ${ctx.cat.name} subject. Use one of: ${examSubjects(ctx).join(', ')}.`, 'INVALID_SUBJECT');
+        }
+        if (isBonus && bonus && sectionKey) {
+          const d = (bonus.distribution as any[]).find((x) => key(x.label) === key(baseName(sectionName)));
+          if (!d || !(Number(d.count) > 0)) e(BONUS_COLUMN, `The ${ctx.cat.name} bonus has no ${baseName(sectionName)} questions (bonus: ${(bonus.distribution as any[]).filter((x) => Number(x.count) > 0).map((x) => `${x.label} ${x.count}`).join(', ')}).`, 'INVALID_BONUS');
+          else if (type && type !== 'objective') e(BONUS_COLUMN, `Bonus questions are MCQ only (got ${TYPE_LABEL[type]}).`, 'INVALID_BONUS');
+          else { bonusLabel = d.label; sectionKey = 'BONUS'; sectionName = `Bonus — ${d.label}`; }
         }
       } else {
         const s = ctx.subjects.filter((x) => key(x.name) === key(v.subject));
         if (s.length === 1) { subjectId = s[0].id; sectionName = s[0].name; }
-        else e('subject', `Subject "${v.subject}" does not exist. Existing subjects: ${ctx.subjects.map((x) => x.name).join(', ')}.`);
-        if (isBonus) e('section', `${ctx.cat.name} has no bonus questions; leave the section empty.`);
+        else e('subject', `Subject "${v.subject}" does not exist. Existing subjects: ${ctx.subjects.map((x) => x.name).join(', ')}.`, 'INVALID_SUBJECT');
       }
-      if (type && allowed && !allowed.includes(type)) e('question_type', `${sectionName} takes ${allowed.map((t) => TYPE_LABEL[t]).join(' / ')} questions only (got ${TYPE_LABEL[type]}).`);
 
-      // chapter / topic (existing records only)
-      let chapterId: number | null = null, chapterName = '', topicId: number | null = null;
-      if (!v.chapter) e('chapter', 'Required.');
-      else if (subjectId) {
-        const all = ctx.chapters.filter((c) => c.subjectId === subjectId && key(c.name) === key(v.chapter));
-        const inCourse = all.filter((c) => c.courseId && ctx.courseIds.includes(c.courseId));
-        const pick = inCourse[0] || all.find((c) => !c.courseId) || [...all].sort((a, b) => a.id - b.id)[0];
-        if (!pick) e('chapter', `Chapter "${v.chapter}" does not exist for ${ctx.subjects.find((x) => x.id === subjectId)?.name}. Create it under Academic → Chapters, or correct the name.`);
-        else { chapterId = pick.id; chapterName = pick.name; }
+      // Same rule as the question bank: the subject must be assigned to the series' course.
+      if (subjectId && ctx.seriesCourse && !isSubjectAssignedToCourse(ctx.seriesCourse.id, subjectId)) {
+        e('subject', `${ctx.subjects.find((x) => x.id === subjectId)?.name || v.subject} is not assigned to course "${ctx.seriesCourse.title}", which this test series belongs to. Assign the subject to the course first (Academic → Courses).`, 'INVALID_SUBJECT');
       }
-      if (v.topic && chapterId) {
-        const t = ctx.topics.find((x) => x.chapterId === chapterId && key(x.name) === key(v.topic));
-        if (!t) e('topic', `Topic "${v.topic}" does not exist in chapter "${chapterName}". Leave it empty or create the topic first.`);
-        else topicId = t.id;
+
+      // chapter / topic (optional; matched to the Chapter Library or created on import)
+      const chapterText = cleanName(v.chapter), topicText = cleanName(v.topic);
+      let chapterId: number | null = null, chapterRef: string | null = null, chapterName: string | null = null, chapterIsNew = false;
+      let topicId: number | null = null, topicRef: string | null = null, topicName: string | null = null, topicIsNew = false;
+      if (topicText && !chapterText) e('topic', `Topic "${topicText}" needs a chapter: fill the chapter column, or leave the topic empty.`, 'TOPIC_WITHOUT_CHAPTER');
+      if (chapterText.length > MAX_NAME) e('chapter', `Chapter names are at most ${MAX_NAME} characters.`, 'TOO_LONG');
+      if (topicText.length > MAX_NAME) e('topic', `Topic names are at most ${MAX_NAME} characters.`, 'TOO_LONG');
+      if (chapterText && subjectId && chapterText.length <= MAX_NAME) {
+        const m = matchChapter(ctx.library, ctx.cat.key, subjectId, chapterText, ctx.courseIds);
+        if (m.kind === 'archived') e('chapter', `Chapter "${m.chapter.name}" is archived in the Chapter Library. Restore it there, or use another chapter.`, 'ARCHIVED_CHAPTER');
+        else if (m.kind === 'existing') {
+          chapterId = m.chapter.id; chapterName = m.chapter.name;
+          if (topicText && topicText.length <= MAX_NAME) {
+            const t = matchTopic(m.chapter, topicText);
+            if (t.kind === 'archived') e('topic', `Topic "${t.topic.name}" is archived in the Chapter Library. Restore it there, or use another topic.`, 'ARCHIVED_TOPIC');
+            else if (t.kind === 'existing') { topicId = t.topic.id; topicName = t.topic.name; }
+            else { topicRef = `${chapterId}|${key(topicText)}`; topicIsNew = true; topicName = newTopics.get(topicRef)?.name || topicText; }
+          }
+        } else {
+          chapterRef = `${subjectId}|${key(chapterText)}`; chapterIsNew = true; chapterName = newChapters.get(chapterRef)?.name || chapterText;
+          if (topicText && topicText.length <= MAX_NAME) { topicRef = `${chapterRef}|${key(topicText)}`; topicIsNew = true; topicName = newTopics.get(topicRef)?.name || topicText; }
+        }
       }
 
       // question / options / answer
-      if (!v.question) e('question', 'Required.');
+      if (!v.question) e('question', 'Required.', 'MISSING_REQUIRED');
       const opts = [v.option_a, v.option_b, v.option_c, v.option_d] as [string, string, string, string];
       let correct = '';
       const ans = v.correct_answer.replace(/\s+/g, '');
       const integerOnly = !!pattern?.marking?.rules?.some((x: any) => x.questionType === 'numerical' && x.integerOnly);
       if (type === 'objective' || type === 'multiple') {
-        opts.forEach((o, k) => { if (!o) e(`option_${'abcd'[k]}`, `Option ${'ABCD'[k]} is required for ${TYPE_LABEL[type]} questions.`); });
-        const filled = opts.filter(Boolean).map(plain);
-        if (filled.length === 4 && new Set(filled).size < 4) e('option_a', 'Two or more options are identical.');
+        opts.forEach((o, k) => { if (!o) e(`option_${'abcd'[k]}`, `Option ${'ABCD'[k]} is required for ${TYPE_LABEL[type!]} questions.`, 'MISSING_REQUIRED'); });
+        const filled = opts.filter(Boolean).map(normText);
+        if (filled.length === 4 && new Set(filled).size < 4) e('option_a', 'Two or more options are identical.', 'INVALID_OPTIONS');
         const letters = ans.toUpperCase().replace(/^OPTION/, '').split(/[,;/|]+/).filter(Boolean);
-        if (!ans) e('correct_answer', 'Required.');
-        else if (type === 'objective') { if (letters.length !== 1 || !/^[ABCD]$/.test(letters[0])) e('correct_answer', `MCQ needs exactly one of A, B, C, D (got "${v.correct_answer}").`); else correct = letters[0]; }
-        else { const ok = letters.length >= 1 && letters.every((l) => /^[ABCD]$/.test(l)) && new Set(letters).size === letters.length; if (!ok) e('correct_answer', `MSQ needs one or more of A, B, C, D separated by commas (got "${v.correct_answer}").`); else correct = [...letters].sort().join(','); }
+        if (!ans) e('correct_answer', 'Required.', 'MISSING_REQUIRED');
+        else if (type === 'objective') { if (letters.length !== 1 || !/^[ABCD]$/.test(letters[0])) e('correct_answer', `MCQ needs exactly one of A, B, C, D (got "${v.correct_answer}").`, 'INVALID_ANSWER'); else correct = letters[0]; }
+        else { const ok = letters.length >= 1 && letters.every((l) => /^[ABCD]$/.test(l)) && new Set(letters).size === letters.length; if (!ok) e('correct_answer', `MSQ needs one or more of A, B, C, D separated by commas (got "${v.correct_answer}").`, 'INVALID_ANSWER'); else correct = [...letters].sort().join(','); }
       } else if (type === 'numerical') {
-        if (opts.some(Boolean)) warnings.push({ sheet: sh.name, row: rowNo, column: 'option_a', message: 'Options are ignored for NUMERICAL questions.' });
+        if (opts.some(Boolean)) e('option_a', 'NUMERICAL questions have no options: leave option_a … option_d empty.', 'INVALID_OPTIONS');
         const m = ans.match(/^(-?\d+(?:\.\d+)?)(?:\.\.(-?\d+(?:\.\d+)?))?$/);
-        if (!ans) e('correct_answer', 'Required.');
-        else if (!m) e('correct_answer', `NUMERICAL needs a number (25) or a range written 2.4..2.6 (got "${v.correct_answer}").`);
-        else if (integerOnly && (m[2] !== undefined || !/^-?\d+$/.test(m[1]))) e('correct_answer', `${ctx.cat.name} numerical answers are whole numbers (got "${v.correct_answer}").`);
-        else if (m[2] !== undefined && Number(m[1]) > Number(m[2])) e('correct_answer', 'The range start is greater than its end.');
+        if (!ans) e('correct_answer', 'Required.', 'MISSING_REQUIRED');
+        else if (!m) e('correct_answer', `NUMERICAL needs a number${integerOnly ? '' : ' (25) or a range written 2.4..2.6'} (got "${v.correct_answer}").`, 'INVALID_ANSWER');
+        else if (integerOnly && (m[2] !== undefined || !/^-?\d+$/.test(m[1]))) e('correct_answer', `${ctx.cat.name} numerical answers are whole numbers (got "${v.correct_answer}").`, 'INVALID_ANSWER');
+        else if (m[2] !== undefined && Number(m[1]) > Number(m[2])) e('correct_answer', 'The range start is greater than its end.', 'INVALID_ANSWER');
         else correct = m[2] !== undefined ? `${m[1]}..${m[2]}` : m[1];
       }
 
       const d = key(v.difficulty);
       const difficulty = !d || d === 'medium' ? 'Medium' : d === 'easy' || d === 'low' ? 'Low' : d === 'hard' || d === 'high' ? 'High' : null;
-      if (!difficulty) e('difficulty', `Use Easy, Medium or Hard (got "${v.difficulty}").`);
+      if (!difficulty) e('difficulty', `Use Easy, Medium or Hard (got "${v.difficulty}").`, 'INVALID_DIFFICULTY');
       for (const c of ['image_url', 'solution_image_url'] as const) {
         if (!v[c]) continue;
-        if (v[c].length > MAX_URL || !URL_RE.test(v[c])) e(c, 'Must be a single https:// link to an image.');
+        if (v[c].length > MAX_URL || !URL_RE.test(v[c])) e(c, 'Must be a single https:// link to an image.', 'INVALID_URL');
       }
       for (const c of IGNORED_COLUMNS) {
         if (!v[c]) continue;
-        if (!NUM.test(v[c])) e(c, `Must be a number if given (got "${v[c]}").`);
+        if (!NUM.test(v[c])) e(c, `Must be a number if given (got "${v[c]}").`, 'OTHER');
         else warnings.push({ sheet: sh.name, row: rowNo, column: c, message: `${c} ${v[c]} is ignored: marks come from the ${ctx.cat.name} configuration.` });
       }
 
-      // duplicates
-      if (subjectId && v.question) {
-        const qk = `${subjectId}|${plain(v.question)}`;
-        const fk = `${qk}|${opts.map(plain).join('|')}`;
-        if (fileKeys.has(fk)) { e('question', `Duplicate of ${fileKeys.get(fk)} in this file.`); dupRows.add(rid); }
-        else fileKeys.set(fk, multiSheet ? `sheet "${sh.name}" row ${rowNo}` : `row ${rowNo}`);
-        const existing = ctx.bank.get(qk);
-        if (existing) { e('question', `Already in the question bank as question #${existing} (same subject and text).`); dupRows.add(rid); }
+      // duplicates: inside the file, and against the target series (other series are independent)
+      const img = v.image_url && URL_RE.test(v.image_url) ? `<p><img src="${htmlAttr(v.image_url)}" alt="Question image" loading="lazy" /></p>` : '';
+      if (subjectId && v.question && type) {
+        const dk = duplicateKey(subjectId, type, v.question + img, type === 'numerical' ? null : opts);
+        const at = multiSheet ? `sheet "${sh.name}" row ${rowNo}` : `row ${rowNo}`;
+        if (fileKeys.has(dk)) { e('question', `Duplicate of ${fileKeys.get(dk)} in this file.`, 'DUPLICATE_IN_FILE'); dupRows.add(rid); duplicates.push({ sheet: sh.name, row: rowNo, kind: 'IN_FILE', duplicateOf: fileKeys.get(dk)!, existingQuestionId: null }); }
+        else fileKeys.set(dk, at);
+        const existing = ctx.seriesBank.get(dk);
+        if (existing) { e('question', `Already in this test series as question #${existing.id}${existing.active ? '' : ' (inactive)'} (same subject, type, text and options).`, 'DUPLICATE_IN_SERIES'); dupRows.add(rid); duplicates.push({ sheet: sh.name, row: rowNo, kind: 'IN_SERIES', duplicateOf: `question #${existing.id}`, existingQuestionId: existing.id }); }
       }
 
-      if (errors.length === before && subjectId && chapterId && type && difficulty) {
-        const img = v.image_url ? `<p><img src="${htmlAttr(v.image_url)}" alt="Question image" loading="lazy" /></p>` : '';
+      if (errors.length === before && subjectId && type && difficulty) {
         const simg = v.solution_image_url ? `<p><img src="${htmlAttr(v.solution_image_url)}" alt="Solution image" loading="lazy" /></p>` : '';
+        if (chapterRef) { const nc = newChapters.get(chapterRef) || { ref: chapterRef, subjectId, subjectName: subjectName(subjectId), name: chapterName!, rows: 0 }; nc.rows++; newChapters.set(chapterRef, nc); }
+        if (topicRef) { const nt = newTopics.get(topicRef) || { ref: topicRef, chapterId, chapterRef, chapterName: chapterName!, subjectName: subjectName(subjectId), name: topicName!, rows: 0 }; nt.rows++; newTopics.set(topicRef, nt); }
         rows.push({
-          sheet: sh.name, row: rowNo, subjectId, subjectName: ctx.subjects.find((x) => x.id === subjectId)?.name || '', sectionKey, sectionName, bonusLabel,
-          chapterId, chapterName, topicId, topicName: topicId ? v.topic : null, type, question: v.question + img, options: type === 'numerical' ? null : opts, correct,
+          sheet: sh.name, row: rowNo, subjectId, subjectName: subjectName(subjectId), sectionKey, sectionName, isBonus: sectionKey === 'BONUS', bonusLabel,
+          chapterId, chapterRef, chapterName, chapterIsNew, topicId, topicRef, topicName, topicIsNew,
+          type, question: v.question + img, options: type === 'numerical' ? null : opts, correct,
           explanation: v.explanation + simg, difficulty, imageUrl: v.image_url || null, solutionImageUrl: v.solution_image_url || null,
         });
       }
     }
   }
-  if (total === 0 && !errors.length) errors.push({ row: 1, message: 'The file has a header row but no question rows.' });
+  if (total === 0 && !errors.length) errors.push({ row: 1, message: 'The file has a header row but no question rows.', code: 'FILE' });
 
   const batchId = crypto.createHash('sha256').update(`${ctx.cat.key}\n${pattern?.id ?? ''}\n${canonical.join('\n')}`).digest('hex').slice(0, 32);
   const groups = new Map<string, SectionCount>();
   for (const s of sections) groups.set(s.key, { sectionKey: s.key, name: s.name, subjectId: s.subjectId ? Number(s.subjectId) : null, imported: 0, configured: Number(s.questionCount) || 0, types: {}, bonus: false });
   if (bonus) for (const d of bonus.distribution as any[]) if (Number(d.count) > 0) groups.set(`BONUS:${d.label}`, { sectionKey: 'BONUS', name: `Bonus — ${d.label}`, subjectId: d.subjectId ?? null, imported: 0, configured: Number(d.count), types: {}, bonus: true });
   const bySubject: Record<string, number> = {}, byType: Record<string, number> = {};
+  const byChapter = new Map<string, { subjectName: string; chapterName: string; isNew: boolean; count: number }>();
+  const byTopic = new Map<string, { subjectName: string; chapterName: string; topicName: string; isNew: boolean; count: number }>();
+  let withoutChapter = 0;
   for (const r of rows) {
+    // a new chapter / topic takes the name of its first row everywhere
+    if (r.chapterRef) r.chapterName = newChapters.get(r.chapterRef)!.name;
+    if (r.topicRef) r.topicName = newTopics.get(r.topicRef)!.name;
     const k = r.sectionKey === 'BONUS' ? `BONUS:${r.bonusLabel}` : r.sectionKey || `subject-${r.subjectId}`;
     const g = groups.get(k) || { sectionKey: r.sectionKey, name: r.sectionName, subjectId: r.subjectId, imported: 0, configured: null, types: {}, bonus: false };
     g.imported++; g.types[TYPE_LABEL[r.type]] = (g.types[TYPE_LABEL[r.type]] || 0) + 1; groups.set(k, g);
     bySubject[r.subjectName] = (bySubject[r.subjectName] || 0) + 1;
     byType[TYPE_LABEL[r.type]] = (byType[TYPE_LABEL[r.type]] || 0) + 1;
+    if (!r.chapterName) { withoutChapter++; continue; }
+    const ck = `${r.subjectId}|${r.chapterId ?? r.chapterRef}`;
+    const c = byChapter.get(ck) || { subjectName: r.subjectName, chapterName: r.chapterName, isNew: r.chapterIsNew, count: 0 }; c.count++; byChapter.set(ck, c);
+    if (r.topicName) {
+      const tk = `${ck}|${r.topicId ?? r.topicRef}`;
+      const t = byTopic.get(tk) || { subjectName: r.subjectName, chapterName: r.chapterName, topicName: r.topicName, isNew: r.topicIsNew, count: 0 }; t.count++; byTopic.set(tk, t);
+    }
   }
+  const issueCounts: Partial<Record<IssueCode, number>> = {};
+  const rowsByCode = new Map<IssueCode, Set<string>>();
+  for (const x of errors) { const c = x.code || 'OTHER'; const s = rowsByCode.get(c) || new Set<string>(); s.add(`${x.sheet}|${x.row}`); rowsByCode.set(c, s); }
+  for (const [c, s] of rowsByCode) issueCounts[c] = s.size;
   const bySection = [...groups.values()];
-  const fullMockReady = !!pattern && errors.length === 0 && bySection.every((g) => g.configured !== null && g.imported === g.configured) && (!bonus || rows.filter((r) => r.sectionKey === 'BONUS').length === Number(bonus.questionCount));
+  const bonusCount = rows.filter((r) => r.isBonus).length;
+  const fullMockReady = !!pattern && errors.length === 0 && bySection.every((g) => g.configured !== null && g.imported === g.configured) && (!bonus || bonusCount === Number(bonus.questionCount));
+  const usedChapters = new Set(rows.map((r) => r.chapterRef).filter(Boolean)), usedTopics = new Set(rows.map((r) => r.topicRef).filter(Boolean));
   return {
     batchId,
     category: { key: ctx.cat.key, name: ctx.cat.name },
     configuration: { state: ctx.config.state, lifecycle: pattern?.lifecycle ?? null, patternId: pattern?.id ?? null, patternName: pattern?.name ?? null, bonusEnabled: !!bonus, bonusCount: bonus ? Number(bonus.questionCount) : 0 },
+    seriesId: ctx.seriesId,
     sheets: sheets.map((s) => s.name),
     totalRows: total, validRows: rows.length, failedRows: failedRows.size, duplicateRows: dupRows.size, errors, warnings, rows,
-    bySection, bySubject, byType, fullMockReady,
-    alreadyImported: readJsonArraySafe<ImportBatch>(IMPORTS).find((b) => b.batchId === batchId) || null,
+    bySection, bySubject, byType,
+    byChapter: [...byChapter.values()].sort((a, b) => a.subjectName.localeCompare(b.subjectName) || a.chapterName.localeCompare(b.chapterName)),
+    byTopic: [...byTopic.values()].sort((a, b) => a.subjectName.localeCompare(b.subjectName) || a.chapterName.localeCompare(b.chapterName) || a.topicName.localeCompare(b.topicName)),
+    withoutChapter,
+    newChapters: [...newChapters.values()].filter((c) => usedChapters.has(c.ref)),
+    newTopics: [...newTopics.values()].filter((t) => usedTopics.has(t.ref)),
+    bonusCount, duplicates, issueCounts, fullMockReady,
+    alreadyImported: ctx.seriesId ? findBatch(batchId, ctx.seriesId) : null,
   };
 }
 
 /** Error report (CSV text) for download. */
 export function errorReportCsv(a: Pick<ImportAnalysis, 'errors' | 'warnings'>): string {
-  const q = (s: unknown) => `"${String(s ?? '').replace(/"/g, '""')}"`;
-  const lines = ['sheet,row,column,severity,message', ...a.errors.map((x) => [x.sheet || '', x.row, x.column || '', 'ERROR', x.message].map(q).join(',')), ...a.warnings.map((x) => [x.sheet || '', x.row, x.column || '', 'WARNING', x.message].map(q).join(','))];
+  const q = (s: unknown) => `"${String(s ?? '').replace(/"/g, '""').replace(/^[=+\-@\t\r]/, "'$&")}"`;
+  const lines = ['sheet,row,column,severity,problem,message', ...a.errors.map((x) => [x.sheet || '', x.row, x.column || '', 'ERROR', x.code || '', x.message].map(q).join(',')), ...a.warnings.map((x) => [x.sheet || '', x.row, x.column || '', 'WARNING', x.code || '', x.message].map(q).join(','))];
   return '\ufeff' + lines.join('\r\n') + '\r\n';
 }
 
 /** QuestionInput for the existing bank validator / writer. Marks are never set here. */
-export function toQuestionInput(r: ImportRow, seriesId: number, examId: number | null): QuestionInput {
+export function toQuestionInput(r: ImportRow, seriesId: number, examId: number | null, ids: { chapterId: number | null; topicId: number | null }): QuestionInput {
   const base: QuestionInput = {
-    questionType: r.type, testSeriesId: seriesId, subjectId: r.subjectId, chapterId: r.chapterId,
-    ...(r.topicId ? { topicId: r.topicId } : {}), ...(examId ? { examId } : {}),
+    questionType: r.type, testSeriesId: seriesId, subjectId: r.subjectId, chapterId: ids.chapterId,
+    ...(ids.topicId ? { topicId: ids.topicId } : {}), ...(examId ? { examId } : {}),
     questionContent: r.question, explanation: r.explanation || undefined, difficulty: r.difficulty, isActive: true,
   };
   if (r.type === 'objective') return { ...base, optionA: r.options![0], optionB: r.options![1], optionC: r.options![2], optionD: r.options![3], correctOption: r.correct as any };
@@ -604,14 +760,23 @@ export function withImportLock<T>(fn: () => Promise<T>): Promise<T> {
   chain = run.catch(() => undefined);
   return run;
 }
-export const findBatch = (batchId: string) => readJsonArraySafe<ImportBatch>(IMPORTS).find((b) => b.batchId === batchId) || null;
+/** The batch of this file in this series (the same file may go into other, independent series). */
+export const findBatch = (batchId: string, seriesId: number) => readJsonArraySafe<ImportBatch>(IMPORTS).find((b) => b.batchId === batchId && Number(b.seriesId) === Number(seriesId)) || null;
 export const listBatches = () => readJsonArraySafe<ImportBatch>(IMPORTS);
 export function recordBatch(b: ImportBatch): Promise<ImportBatch> {
   return mutateJsonStores<ImportBatch>([IMPORTS], (rows) => {
     const list = rows[IMPORTS] as ImportBatch[];
-    const existing = list.find((x) => x.batchId === b.batchId);
-    if (existing) return { rows: null, result: existing };
+    const existing = list.find((x) => x.batchId === b.batchId && Number(x.seriesId) === Number(b.seriesId));
+    if (existing) throw new Error(`This file was already imported into this series on ${existing.createdAt.slice(0, 10)}.`);
     return { rows: { [IMPORTS]: [...list, b] }, result: b };
   });
 }
 export function categoryOfSeries(series: { examTag?: unknown }) { return categoryForTag(series?.examTag); }
+/** Rollback of recordBatch (the last step of a commit). */
+export function removeBatch(batchId: string, seriesId: number): Promise<void> {
+  return mutateJsonStores<void>([IMPORTS], (rows) => {
+    const list = rows[IMPORTS] as ImportBatch[];
+    const next = list.filter((x) => !(x.batchId === batchId && Number(x.seriesId) === Number(seriesId)));
+    return { rows: next.length === list.length ? null : { [IMPORTS]: next }, result: undefined };
+  });
+}
